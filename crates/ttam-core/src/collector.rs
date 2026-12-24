@@ -627,8 +627,8 @@ fn ancestors<'a>(
 }
 
 /// Move what each row that ended wrote to the nearest row above it that
-/// `stays`, or to the topmost, which can be parked. A row that comes back
-/// counts from then on.
+/// `stays`, or to the topmost, which can be parked. A subagent that comes
+/// back counts from then on.
 fn hand_on(rows: &mut HashMap<String, Seen>, stays: impl Fn(&str, &Seen) -> bool) {
     let ended = rows.iter().filter(|(id, seen)| !stays(id, seen));
     let heirs: Vec<(String, String)> = ended
@@ -4715,61 +4715,66 @@ mod tests {
             let c = (minute <= 33).then(|| session("c", None, Idle, 0));
             [a, b, c].into_iter().flatten().collect()
         };
-        let mut history = History::default();
-        let mut told = HashMap::new();
-        for minute in 0..=100 {
-            let mut snapshot = Snapshot::empty();
-            snapshot.captured_at_ms = at(minute);
-            snapshot.agents = rows(minute);
-            let wrote = |all: &[(u64, u64)]| {
-                let mut written = Written::default();
-                for &(_, tokens) in all.iter().filter(|(when, _)| *when == minute) {
-                    written.add(Some(at(minute)), tokens);
+        // What it wrote is known where that is nothing, too.
+        for writes in [1, 0] {
+            let mut history = History::default();
+            let mut told = HashMap::new();
+            for minute in 0..=100 {
+                let mut snapshot = Snapshot::empty();
+                snapshot.captured_at_ms = at(minute);
+                snapshot.agents = rows(minute);
+                let wrote = |all: &[(u64, u64)]| {
+                    let mut written = Written::default();
+                    for &(_, tokens) in all.iter().filter(|(when, _)| *when == minute) {
+                        written.add(Some(at(minute)), tokens * writes);
+                    }
+                    written
+                };
+                let written = HashMap::from([
+                    ("a".into(), wrote(&[(10, 5), (33, 70)])),
+                    ("b".into(), wrote(&[(10, 40)])),
+                ]);
+                // No pass can tell of `c` until one that comes after a gap.
+                let mut held = Held::default();
+                if (34..41).contains(&minute) {
+                    held.rows.insert("c".into());
                 }
-                written
-            };
-            let written = HashMap::from([
-                ("a".into(), wrote(&[(10, 5), (33, 70)])),
-                ("b".into(), wrote(&[(10, 40)])),
-            ]);
-            // No pass can tell of `c` until one that comes after a gap.
-            let mut held = Held::default();
-            if (34..41).contains(&minute) {
-                held.rows.insert("c".into());
+                let gap = minute == 41;
+                history.record(&mut snapshot, &written, gap, &held, &Paused::default());
+                let ago = |ms: u64| (ms - NOW) / 60_000;
+                let did = |timeline: Vec<Stretch>| {
+                    let did = timeline.iter().map(|s| (s.activity, ago(s.since_ms)));
+                    did.collect::<Vec<_>>()
+                };
+                let open = snapshot.agents.into_iter().find(|row| row.id == "a");
+                let open = open.map(|a| (did(a.timeline), a.usage.output_last_hour));
+                let ended = snapshot.ended_sessions.into_iter().map(|past| {
+                    let last = ago(past.last_seen_ms);
+                    (past.row_id, last, did(past.timeline), past.output_last_hour)
+                });
+                told.insert(minute, (open, ended.collect::<Vec<_>>()));
             }
-            let gap = minute == 41;
-            history.record(&mut snapshot, &written, gap, &held, &Paused::default());
-            let ago = |ms: u64| (ms - NOW) / 60_000;
-            let did = |timeline: Vec<Stretch>| {
-                let did = timeline.iter().map(|s| (s.activity, ago(s.since_ms)));
-                did.collect::<Vec<_>>()
+            let first = vec![(Working, 0)];
+            let whole = vec![(Working, 0), (Unknown, 20), (Idle, 30)];
+            let a = |last, did: &Vec<_>, tokens| {
+                ("a".to_owned(), last, did.clone(), Some(tokens * writes))
             };
-            let open = snapshot.agents.into_iter().find(|row| row.id == "a");
-            let open = open.map(|a| (did(a.timeline), a.usage.output_last_hour));
-            let ended = snapshot.ended_sessions.into_iter().map(|past| {
-                let last = ago(past.last_seen_ms);
-                (past.row_id, last, did(past.timeline), past.output_last_hour)
-            });
-            told.insert(minute, (open, ended.collect::<Vec<_>>()));
-        }
-        let first = vec![(Working, 0)];
-        let whole = vec![(Working, 0), (Unknown, 20), (Idle, 30)];
-        let a = |last, did: &Vec<_>, tokens| ("a".to_owned(), last, did.clone(), Some(tokens));
-        let c = || ("c".to_owned(), 33, vec![(Idle, 0)], None);
-        for (minute, open, ended) in [
-            (11, Some((first.clone(), Some(45))), vec![]),
-            (21, None, vec![a(20, &first, 45)]),
-            (30, Some((whole.clone(), Some(45))), vec![]),
-            (35, Some((whole.clone(), Some(115))), vec![]),
-            (36, None, vec![a(35, &whole, 115)]),
-            (40, None, vec![a(35, &whole, 115)]),
-            (41, None, vec![a(35, &whole, 115), c()]),
-            (93, None, vec![a(35, &whole, 70), c()]),
-            (94, None, vec![a(35, &whole, 0)]),
-            (95, None, vec![a(35, &whole, 0)]),
-            (96, None, vec![]),
-        ] {
-            assert_eq!(told[&minute], (open, ended), "{minute}");
+            let c = || ("c".to_owned(), 33, vec![(Idle, 0)], None);
+            for (minute, open, ended) in [
+                (11, Some((first.clone(), Some(45 * writes))), vec![]),
+                (21, None, vec![a(20, &first, 45)]),
+                (30, Some((whole.clone(), Some(45 * writes))), vec![]),
+                (35, Some((whole.clone(), Some(115 * writes))), vec![]),
+                (36, None, vec![a(35, &whole, 115)]),
+                (40, None, vec![a(35, &whole, 115)]),
+                (41, None, vec![a(35, &whole, 115), c()]),
+                (93, None, vec![a(35, &whole, 70), c()]),
+                (94, None, vec![a(35, &whole, 0)]),
+                (95, None, vec![a(35, &whole, 0)]),
+                (96, None, vec![]),
+            ] {
+                assert_eq!(told[&minute], (open, ended), "{minute}, {writes}");
+            }
         }
     }
 
