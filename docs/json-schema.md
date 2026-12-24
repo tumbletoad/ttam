@@ -261,7 +261,7 @@ A home that is not `true` is not read in that pass.
 | `shared_with` | ProcessKey or null | The process that accounts this conversation's transcript, when another process does. Usage on this row is then not counted. |
 | `activity` | `working`, `idle`, `waiting`, `shell`, `failed`, `suspended`, `unknown` | Latest persisted activity. `working` means a turn is in progress, not that tokens are being generated now. `failed`: an error ended the last turn. Only Claude and Codex rows tell it; other rows can be `idle` after an error. |
 | `activity_source` | string | Where `activity` came from. |
-| `failure` | `usage_limit`, `rate_limit`, `server_error`, `sign_in`, `other`, or null | The error that ended the last turn of a `failed` row, null in every other. `usage_limit` is a limit of the account's plan and `sign_in` a sign-in that was refused. |
+| `failure` | `usage_limit`, `rate_limit`, `server_error`, `sign_in`, `other`, or null | The error that ended the last turn of a `failed` row, null in every other. `usage_limit` is a limit of the account's plan, credit or spending and `sign_in` a sign-in that was refused. |
 | `activity_since_ms` | integer or null | When the present `activity` began (see below). |
 | `timeline` | Stretch[] | What the row did in the last hour, oldest first (see below). |
 | `evidence` | string | Why the row is shown. |

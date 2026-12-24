@@ -417,7 +417,7 @@ whose every source cannot be read stays a helper until one can.
 
 | Provider | Evidence of a prompt, any one enough |
 |---|---|
-| Claude Code | a child row, a registration that shows a turn, a model request or reply in a transcript |
+| Claude Code | a child row, a registration that shows a turn, a model request, its reply or its error in a transcript |
 | Codex | a thread row, a turn or a spawn edge, or a turn in its rollout |
 | Antigravity | a step, a user input or model reply in its transcript, or a summary that names a parent |
 | Cursor CLI | a chat shows only from its first prompt |

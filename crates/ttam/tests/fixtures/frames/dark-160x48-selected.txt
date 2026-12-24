@@ -36,7 +36,7 @@
  ╭ DETAILS · Garden planner ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                             ACTIVITY                                             RESOURCES AND USAGE                              │ 
  │ liveness  verified · exact live process identity     state     failed for 50m: usage limit                cpu/mem   0.4% · 170M                            │ 
- │ pid       9001                                       source    rollout turn events                        context   80k · window unknown · rollout token_… │ 
+ │ pid       9001                                       source    Codex thread_turns latest persisted st…    context   80k · window unknown · rollout token_… │ 
  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
  ╭ EVENTS · 18 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                                                                  │ 

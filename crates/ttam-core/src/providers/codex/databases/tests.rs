@@ -341,22 +341,34 @@ fn a_failed_turn_names_its_error_until_the_next_turn() {
     let fixture = Fixture::new();
     fixture.thread("session");
     fixture.turn("session", 1, "failed");
+    let named = |name: &str| Some(info(name.into()));
     for (error, failure) in [
+        (named("usageLimitExceeded"), TurnFailure::UsageLimit),
+        (named("apiKeySpendLimitExceeded"), TurnFailure::UsageLimit),
+        (named("projectSpendLimitExceeded"), TurnFailure::UsageLimit),
         (
-            Some(info("usageLimitExceeded".into())),
+            named("organizationSpendLimitExceeded"),
             TurnFailure::UsageLimit,
         ),
-        (
-            Some(info("internalServerError".into())),
-            TurnFailure::ServerError,
-        ),
+        (named("gatewaySpendLimitExceeded"), TurnFailure::UsageLimit),
+        (named("rateLimitExceeded"), TurnFailure::RateLimit),
+        (named("internalServerError"), TurnFailure::ServerError),
+        (named("serverOverloaded"), TurnFailure::ServerError),
+        (named("unauthorized"), TurnFailure::SignIn),
         (Some(answer(503.into())), TurnFailure::ServerError),
         (Some(answer(429.into())), TurnFailure::RateLimit),
         (Some(answer(401.into())), TurnFailure::SignIn),
         (Some(answer(404.into())), TurnFailure::Other),
         (Some(answer(serde_json::Value::Null)), TurnFailure::Other),
-        (Some(info("other".into())), TurnFailure::Other),
+        (named("contextWindowExceeded"), TurnFailure::Other),
         (Some(info(serde_json::json!([429]))), TurnFailure::Other),
+        (
+            Some(info(serde_json::json!({
+                "httpConnectionFailed": {"httpStatusCode": 429},
+                "another": {"httpStatusCode": 429},
+            }))),
+            TurnFailure::Other,
+        ),
         (Some(info(serde_json::Value::Null)), TurnFailure::Other),
         (Some("{}".into()), TurnFailure::Other),
         (Some("not JSON".into()), TurnFailure::Other),

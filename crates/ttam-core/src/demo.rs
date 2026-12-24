@@ -335,7 +335,7 @@ fn rows() -> Vec<Row> {
             pid: 9001,
             liveness: Confirmed,
             activity: Failed,
-            activity_source: rollout,
+            activity_source: crate::providers::codex::TURN_STATUS,
             since: Some(50 * MIN),
             project: "~/Projects/garden",
             surface: Some("cli"),

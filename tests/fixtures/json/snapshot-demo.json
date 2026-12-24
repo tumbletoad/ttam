@@ -643,7 +643,7 @@
       },
       "shared_with": null,
       "activity": "failed",
-      "activity_source": "rollout turn events",
+      "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
       "failure": "usage_limit",
       "activity_since_ms": 1794382800000,
       "timeline": [

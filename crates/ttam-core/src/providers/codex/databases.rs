@@ -12,6 +12,10 @@ use std::time::Instant;
 
 const MAX_SCHEMA_COLUMNS: usize = 128;
 
+/// The activity source of a thread whose state its newest turn's status gives.
+pub(crate) const TURN_STATUS: &str =
+    "Codex thread_turns latest persisted status (not live token generation)";
+
 #[derive(Default)]
 pub(super) struct DatabaseFiles {
     pub(super) state: Option<PathBuf>,
@@ -813,11 +817,20 @@ fn failure(error: Option<&str>) -> TurnFailure {
         return TurnFailure::Other;
     };
     match serde_json::from_str::<&str>(error) {
-        Ok("usageLimitExceeded") => TurnFailure::UsageLimit,
-        Ok("internalServerError") => TurnFailure::ServerError,
+        Ok(
+            "usageLimitExceeded"
+            | "apiKeySpendLimitExceeded"
+            | "projectSpendLimitExceeded"
+            | "organizationSpendLimitExceeded"
+            | "gatewaySpendLimitExceeded",
+        ) => TurnFailure::UsageLimit,
+        Ok("rateLimitExceeded") => TurnFailure::RateLimit,
+        Ok("internalServerError" | "serverOverloaded") => TurnFailure::ServerError,
+        Ok("unauthorized") => TurnFailure::SignIn,
         Ok(_) => TurnFailure::Other,
         Err(_) => serde_json::from_str::<HashMap<String, Answer>>(error)
             .ok()
+            .filter(|named| named.len() == 1)
             .and_then(|named| named.into_values().next()?.status)
             .map_or(TurnFailure::Other, TurnFailure::of_status),
     }
@@ -849,8 +862,7 @@ impl TurnMeta {
                 (Activity::Unknown, None)
             }
         };
-        agent.activity_source =
-            "Codex thread_turns latest persisted status (not live token generation)".into();
+        agent.activity_source = TURN_STATUS.into();
         agent.last_activity_ms = self.completed.or(self.started);
     }
 }

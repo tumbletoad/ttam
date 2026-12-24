@@ -2718,6 +2718,10 @@ impl PromptScan {
             #[serde(rename = "type")]
             kind: String,
             message: Option<Message>,
+            #[serde(rename = "isApiErrorMessage")]
+            api_error: Option<bool>,
+            #[serde(rename = "isSidechain")]
+            sidechain: Option<bool>,
         }
         #[derive(Deserialize)]
         struct Message {
@@ -2725,12 +2729,14 @@ impl PromptScan {
         }
         // Claude Code 2.1.330 writes a `user` record also for meta lines,
         // local commands, tool results and compaction summaries, so only a
-        // request to the model or its reply shows a turn. An `api-request`
-        // is written as a main or subagent request starts, where recording
-        // is on; a reply whose model is a placeholder such as `<synthetic>`
-        // came from no request.
+        // request to the model, its reply or the error that came instead of
+        // one shows a turn. An `api-request` is written as a main or
+        // subagent request starts, where recording is on; another reply
+        // whose model is a placeholder such as `<synthetic>` came from no
+        // request.
         let turn = |record: Kind| match record.kind.as_str() {
             "api-request" => true,
+            "assistant" if record.api_error == Some(true) => record.sidechain != Some(true),
             "assistant" => record
                 .message
                 .and_then(|m| m.model)
@@ -3353,8 +3359,9 @@ struct StreamData {
     /// its end.
     output_written: Option<Written>,
     model: Option<String>,
-    /// A reply of the model to this session was read: the session had a
-    /// turn, also where its model is no longer current.
+    /// A reply of the model to this session was read, or the error that came
+    /// instead of one: the session had a turn, also where its model is no
+    /// longer current.
     replied: bool,
     effort: Option<String>,
     last_tool: Option<String>,
@@ -3688,6 +3695,12 @@ impl Stream {
         self.state.failure = None;
     }
 
+    /// A record that is not read can be the session's next message.
+    fn record_lost(&mut self) {
+        self.state.invalid = true;
+        self.state.failure = None;
+    }
+
     /// A replay can fill the entire sample with older calls. Only a
     /// boundary in the sample itself makes an earlier boundary irrelevant.
     fn sampled_boundary(&self) -> bool {
@@ -3994,7 +4007,7 @@ impl Stream {
                     } else {
                         self.partial.clear();
                         self.skipping = true;
-                        self.state.invalid = true;
+                        self.record_lost();
                         warn(out, "oversized stream record skipped; coverage is partial");
                     }
                 }
@@ -4395,7 +4408,7 @@ impl Stream {
                 let record = match serde_json::from_slice::<TranscriptRecord>(line) {
                     Ok(record) => record,
                     Err(_) => {
-                        self.state.invalid = true;
+                        self.record_lost();
                         warn(out, "transcript record schema/JSON is invalid");
                         return;
                     }
@@ -4404,10 +4417,9 @@ impl Stream {
                     self.state.last_at = Some(self.state.last_at.unwrap_or(0).max(t));
                 }
                 let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
-                if record.sidechain != Some(true)
-                    && matches!(record.kind.as_str(), "user" | "assistant")
-                {
+                if record.of_a_turn() {
                     self.state.failure = record.failure();
+                    self.state.replied |= self.state.failure.is_some();
                 }
                 if record.unrelated(self.kind) {
                     return;
@@ -4593,6 +4605,8 @@ struct TranscriptRecord {
     api_error_params: Option<serde_json::Value>,
     #[serde(rename = "isSidechain")]
     sidechain: Option<bool>,
+    #[serde(rename = "isMeta")]
+    meta: Option<bool>,
     compact_metadata: Option<CompactMetadata>,
 }
 // Only the post-compaction count is decoded; summaries and lists are skipped.
@@ -4627,6 +4641,20 @@ impl TranscriptRecord {
             .as_ref()?
             .as_u64()
     }
+    /// Whether it is a message of the session's own turns. Claude Code also
+    /// writes `user` records for commands it runs itself, one of them on its
+    /// own after a limit of the plan, and `assistant` ones that answer no
+    /// request.
+    fn of_a_turn(&self) -> bool {
+        let command = || self.message.as_ref().is_some_and(|m| m.content.command);
+        self.sidechain != Some(true)
+            && match self.kind.as_str() {
+                "user" => self.meta != Some(true) && !command(),
+                "assistant" => self.api_error == Some(true) || !self.synthetic(),
+                _ => false,
+            }
+    }
+
     /// The error that this record says ended a turn.
     fn failure(&self) -> Option<TurnFailure> {
         if self.api_error != Some(true) {
@@ -4637,9 +4665,10 @@ impl TranscriptRecord {
             Some("rate_limit") if self.api_error_params.as_ref().is_some_and(of_plan) => {
                 TurnFailure::UsageLimit
             }
+            Some("billing_error") => TurnFailure::UsageLimit,
             Some("rate_limit") => TurnFailure::RateLimit,
             Some("server_error") => TurnFailure::ServerError,
-            Some("authentication_failed") => TurnFailure::SignIn,
+            Some("authentication_failed" | "oauth_org_not_allowed") => TurnFailure::SignIn,
             _ => TurnFailure::Other,
         })
     }
@@ -4666,11 +4695,14 @@ struct Message {
     content: ToolContent,
 }
 
-// Message content is a string or content-block array. Decode only tool names;
-// text, tool input and results are skipped by serde without retained values.
+// Message content is a string or content-block array. Decode only tool names
+// and whether a string is a command's; text, tool input and results are
+// skipped by serde without retained values.
 #[derive(Default)]
 struct ToolContent {
     last_tool: Option<String>,
+    /// A command that Claude Code runs itself, or its output.
+    command: bool,
 }
 impl<'de> Deserialize<'de> for ToolContent {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -4680,8 +4712,13 @@ impl<'de> Deserialize<'de> for ToolContent {
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
                 f.write_str("message content string or content block array")
             }
-            fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
-                Ok(ToolContent::default())
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Self::Value, E> {
+                Ok(ToolContent {
+                    command: ["<command-name>", "<local-command-"]
+                        .iter()
+                        .any(|tag| text.starts_with(tag)),
+                    ..ToolContent::default()
+                })
             }
             fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
                 Ok(ToolContent::default())
@@ -4699,7 +4736,10 @@ impl<'de> Deserialize<'de> for ToolContent {
                         last_tool = block.name.filter(|s| !s.is_empty());
                     }
                 }
-                Ok(ToolContent { last_tool })
+                Ok(ToolContent {
+                    last_tool,
+                    ..ToolContent::default()
+                })
             }
             fn visit_map<A: serde::de::MapAccess<'de>>(
                 self,
@@ -9308,8 +9348,9 @@ mod tests {
             == Prompt::Seen
     }
 
-    /// Only a turn writes a request to the model or its reply: `user`
-    /// records and a `<synthetic>` reply show no prompt.
+    /// Only a turn writes a request to the model, its reply or the error that
+    /// came instead: `user` records, another `<synthetic>` reply and the error
+    /// of a subagent show no prompt.
     #[test]
     fn a_request_to_the_model_or_its_reply_shows_a_prompt() {
         let f = Fixture::new();
@@ -9319,6 +9360,7 @@ mod tests {
         fs::write(&path, NO_TURN).unwrap();
         assert!(!seen(&f.collect(&mut collector), SESSION));
         append(&path, PROMPT);
+        append(&path, &api_error(json!({"isSidechain":true})));
         assert!(!seen(&f.collect(&mut collector), SESSION));
         append(&path, REPLY);
         assert!(seen(&f.collect(&mut collector), SESSION));
@@ -9383,8 +9425,9 @@ mod tests {
     }
 
     /// The read that builds the row starts at the transcript's end: a reply
-    /// there shows the prompt in that pass, however long the first prompt.
-    /// A placeholder reply shows none.
+    /// there shows the prompt in that pass, however long the first prompt, and
+    /// so does the error that came instead. Another placeholder reply shows
+    /// none.
     #[test]
     fn a_reply_the_row_reads_shows_a_prompt_in_its_first_pass() {
         let f = Fixture::new();
@@ -9392,7 +9435,25 @@ mod tests {
         let long = PROMPT.replace("synthetic prompt", &"x".repeat(MAX_PROMPT_RECORD));
         fs::write(&path, format!("{long}{NO_TURN}")).unwrap();
         assert!(!seen(&f.collect(&mut ClaudeCollector::new()), SESSION));
-        fs::write(&path, format!("{long}{REPLY}")).unwrap();
+        for answer in [REPLY, &api_error(json!({"error":"server_error"}))] {
+            fs::write(&path, format!("{long}{answer}")).unwrap();
+            assert!(seen(&f.collect(&mut ClaudeCollector::new()), SESSION));
+        }
+    }
+
+    /// A session whose first turn failed is no helper, also where the scan
+    /// from the start finds the error behind the transcript's recent end.
+    #[test]
+    fn a_session_whose_first_turn_failed_shows_a_prompt() {
+        let f = Fixture::new();
+        let error = api_error(json!({"error":"authentication_failed"}));
+        let path = transcript(&f, &[PROMPT.into(), error]);
+        assert_eq!(
+            failure_as(&f, &mut ClaudeCollector::new(), "idle"),
+            (Activity::Failed, Some(TurnFailure::SignIn))
+        );
+        assert!(seen(&f.collect(&mut ClaudeCollector::new()), SESSION));
+        append(&path, &filler(3100, 24 * 1024).repeat(3));
         assert!(seen(&f.collect(&mut ClaudeCollector::new()), SESSION));
     }
 
@@ -9683,9 +9744,14 @@ mod tests {
                 json!({"error":"rate_limit","apiErrorParams":{"rate_limit_info":null}}),
                 TurnFailure::RateLimit,
             ),
+            (json!({"error":"billing_error"}), TurnFailure::UsageLimit),
             (json!({"error":"server_error"}), TurnFailure::ServerError),
             (
                 json!({"error":"authentication_failed"}),
+                TurnFailure::SignIn,
+            ),
+            (
+                json!({"error":"oauth_org_not_allowed"}),
                 TurnFailure::SignIn,
             ),
             (json!({"error":"unknown"}), TurnFailure::Other),
@@ -9726,8 +9792,24 @@ mod tests {
         assert_eq!(then(&error, "busy"), (Activity::Working, None));
         assert_eq!(then("", "waiting"), (Activity::Waiting, None));
         assert_eq!(then("", "idle"), failed);
-        // What Claude Code itself notes after the turn is no message.
+        // What Claude Code itself notes after the turn is no message, nor is a
+        // command it runs, such as the menu it opens on a limit of the plan.
         assert_eq!(then(&filler(3100, 10), "idle"), failed);
+        for (note, content) in [
+            (
+                "\"isMeta\":true,",
+                "<local-command-caveat>synthetic</local-command-caveat>",
+            ),
+            ("", "<command-name>/synthetic</command-name>"),
+            ("", "<local-command-stdout>synthetic</local-command-stdout>"),
+            ("\"isMeta\":true,", "synthetic"),
+        ] {
+            let record = format!(
+                "{{\"type\":\"user\",{note}\"timestamp\":3150,\"message\":{{\"content\":\"{content}\"}}}}\n"
+            );
+            assert_eq!(then(&record, "idle"), failed, "{content}");
+        }
+        assert_eq!(then(&call("own", 3160, "<synthetic>", 0), "idle"), failed);
         let subagent_reply =
             call("child", 3200, "claude-opus-5-5", 1).replacen('{', "{\"isSidechain\":true,", 1);
         assert_eq!(then(&subagent_reply, "idle"), failed);
@@ -9736,6 +9818,37 @@ mod tests {
         assert_eq!(then(&error, "idle"), failed);
         let reply = call("next", 3400, "claude-opus-5-5", 1);
         assert_eq!(then(&reply, "idle"), (Activity::Idle, None));
+    }
+
+    /// A record that is too long, such as a prompt with images, or that TTAM
+    /// cannot read may be the next message, so the error is not the newest.
+    #[test]
+    fn an_error_does_not_come_back_after_a_message_that_is_not_read() {
+        let long = format!(
+            "{{\"type\":\"user\",\"message\":{{\"content\":\"{}\"}}}}\n",
+            "x".repeat(MAX_LINE)
+        );
+        for next in [long.as_str(), "{\"type\":\"user\",\"message\":7}\n"] {
+            let f = Fixture::new();
+            let mut collector = ClaudeCollector::new();
+            let error = api_error(json!({"error":"server_error"}));
+            let path = transcript(&f, &[call("real", 2000, "claude-opus-5-5", 1), error]);
+            assert_eq!(
+                failure_as(&f, &mut collector, "idle"),
+                (Activity::Failed, Some(TurnFailure::ServerError))
+            );
+            append(&path, next);
+            assert_eq!(
+                failure_as(&f, &mut collector, "busy"),
+                (Activity::Working, None)
+            );
+            for _ in 0..3 {
+                assert_eq!(
+                    failure_as(&f, &mut collector, "idle"),
+                    (Activity::Idle, None)
+                );
+            }
+        }
     }
 
     /// What a skip leaves unread can hold the next message.

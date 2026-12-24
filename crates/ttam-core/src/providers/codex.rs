@@ -12,6 +12,7 @@ use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, Prompt, Provider, ProviderResult,
     RowKind, SessionOwner, Usage, Verdict, VerdictStatus,
 };
+pub(crate) use databases::TURN_STATUS;
 use databases::{
     Edge, History, TurnMeta, discover_databases, is_root_source, read_history, read_state,
     thread_prompt,

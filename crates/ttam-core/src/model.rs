@@ -119,7 +119,7 @@ impl Activity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnFailure {
-    /// The account's plan has no usage left in one of its windows.
+    /// A limit of the account's plan, credit or spending is reached.
     UsageLimit,
     /// The provider turned the request away for now.
     RateLimit,

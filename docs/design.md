@@ -121,7 +121,10 @@ Claude Code 2.1.330:
   kind: `rate_limit` for a 429, `server_error` for a 500 or 529, `authentication_failed` for a 401
   and `unknown` for a 400. A limit of the plan is a `rate_limit` with `rate_limit_info` in its
   `apiErrorParams`. The registration goes back to `idle`, and the next prompt writes a `user` record
-  (2.1.357 with an invented server, Windows 11, 2026-12-24).
+  (2.1.357 with an invented server, Windows 11, 2026-12-24). Its SDK's reference also names
+  `billing_error` for a credit that is used up and `oauth_org_not_allowed`. After a limit of the plan
+  it can open its `/rate-limit-options` menu on its own, which then writes the records of a command
+  (public reports, not observed).
 - A process started with `--no-session-persistence` keeps no transcript; `/clear` is allowed in
   print mode with stream-json input, so such a process too can give itself another session (read in
   its program text, 2026-11-24).
@@ -310,7 +313,9 @@ tell.
 - A turn that an error ended is `failed` in `thread_turns`, and `codexErrorInfo` in its `error_json`
   names the error: `usageLimitExceeded`, `internalServerError` for a 500, or
   `responseTooManyFailedAttempts` with the `httpStatusCode` 429 (0.179.0 with an invented server,
-  Windows 11, 2026-12-24). A failed connection is `httpConnectionFailed` with its status.
+  Windows 11, 2026-12-24). A failed connection is `httpConnectionFailed` with its status. The names
+  of the spend limits, `rateLimitExceeded`, `serverOverloaded` and `unauthorized` are from the
+  public source of that version.
 - Its `threads.has_user_event` was 0 on a thread that had a first user message and a turn, so it is
   not read.
 - Codex 0.174.0 on macOS 27 (Apple silicon, 2026-12-07): the `codex exec` process holds its
