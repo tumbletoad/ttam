@@ -2047,7 +2047,7 @@ impl Monitor {
     pub(super) fn events(&mut self, pass: &mut Pass) {
         let (held, paused) = Default::default();
         self.history
-            .record(&mut pass.snapshot, &pass.written, pass.gap, &held, &paused);
+            .record(&mut pass.snapshot, &pass.written, pass.gap, held, &paused);
     }
 }
 

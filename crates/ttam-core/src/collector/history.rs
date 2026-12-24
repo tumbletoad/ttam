@@ -19,6 +19,9 @@ pub(crate) struct Held {
     pub(super) homes: HashSet<String>,
     pub(super) processes: HashSet<ProcessKey>,
     pub(super) rows: HashSet<String>,
+    /// See [`Snapshot::unobserved_parents`]: each is a child, although its row
+    /// names no parent.
+    orphans: HashSet<String>,
     /// The IDs of the homes the pass read.
     read: HashSet<String>,
 }
@@ -448,10 +451,12 @@ impl History {
         snapshot: &mut Snapshot,
         written: &HashMap<String, Written>,
         gap: bool,
-        held: &Held,
+        mut held: Held,
         paused: &Paused,
     ) {
-        self.observe(&snapshot.agents, snapshot.captured_at_ms, gap, held, paused);
+        held.orphans.clone_from(&snapshot.unobserved_parents);
+        let at_ms = snapshot.captured_at_ms;
+        self.observe(&snapshot.agents, at_ms, gap, &held, paused);
         self.read_output(written, snapshot.captured_at_ms);
         self.date(&mut snapshot.agents);
         snapshot.events = self.events();
@@ -472,7 +477,8 @@ impl History {
     /// waits nor resumes, after [`GRACE`] for the handoff from its last
     /// delegate to its next turn while its host runs, and at once when it
     /// does not. A session that ended and has its row again goes on with its
-    /// hour too, as when its process opens another one for a while.
+    /// hour and its question or error too, as when its process opens another
+    /// one for a while.
     pub(crate) fn observe(
         &mut self,
         agents: &[Agent],
@@ -575,14 +581,14 @@ impl History {
             let old = previous.as_ref().and_then(|rows| rows.get(id));
             let parked = seen.thread.as_ref().and_then(|t| resumed.get(t));
             let left = parked.or_else(|| back.get(id));
-            let wait = old.or(parked).and_then(|row| row.wait);
-            let (wait, asks) = Wait::after(wait, seen);
+            let before = old.or(left);
+            let (wait, asks) = Wait::after(before.and_then(|row| row.wait), seen);
             seen.wait = wait;
             // A row can show one error more than once: a dialog, or a part of
             // its transcript still to be read, comes in between.
-            let turned = old.is_none_or(|old| old.activity != seen.activity);
+            let turned = before.is_none_or(|row| row.activity != seen.activity);
             let failed = seen.activity == Activity::Failed;
-            let known = old.or(parked).and_then(|row| row.error.clone());
+            let known = before.and_then(|row| row.error.clone());
             let fails = failed
                 && match (&seen.error, &known) {
                     // What went back to an earlier turn has its older error.
@@ -598,7 +604,8 @@ impl History {
             // resumed shows the error it had before, and a long transcript can
             // take some passes to be read to an old one.
             let lately = |at| within(LATELY_MS, at, at_ms);
-            let news = seen.parent.is_none() && seen.since_ms.is_none_or(lately);
+            let child = seen.parent.is_some() || held.orphans.contains(id);
+            let news = !child && seen.since_ms.is_none_or(lately);
             self.calls += u64::from(previous.is_some() && (asks || fails && news));
 
             // Between two dated questions or errors we know when the second
@@ -620,7 +627,7 @@ impl History {
             if compare && seen.since_ms.is_none() {
                 seen.since_ms = seen.observed_since(old);
             }
-            seen.timeline = timeline(old.or(left), seen, at_ms, between);
+            seen.timeline = timeline(before, seen, at_ms, between);
             seen.output = match (old, left) {
                 (Some(old), _) => old.output.clone(),
                 (None, Some(left)) => left.output.resumed(),

@@ -782,7 +782,7 @@ are errors. Every key is optional; this shows the defaults, and the other keys c
 ```toml
 # interval_seconds = 3  # 0.25 to 60; the default is 3 on Windows and 1 elsewhere
 theme = "auto"          # auto, dark, light or ansi
-bell = false            # true rings the terminal's bell when a session starts to wait for you
+bell = false            # true rings the terminal's bell when a session waits for you or fails
 
 [panes]                # shown at start; AGENTS always shows, DETAILS while a session is selected
 plan = true

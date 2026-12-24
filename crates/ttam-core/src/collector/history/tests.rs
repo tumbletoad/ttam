@@ -99,7 +99,7 @@ fn after_turns(
             &mut snapshot,
             &HashMap::new(),
             gap,
-            &Held::default(),
+            Held::default(),
             &Paused::default(),
         );
     }
@@ -750,7 +750,7 @@ fn a_session_that_ended_keeps_its_hour() {
                 held.rows.insert("c".into());
             }
             let gap = minute == 41;
-            history.record(&mut snapshot, &written, gap, &held, &Paused::default());
+            history.record(&mut snapshot, &written, gap, held, &Paused::default());
             let ago = |ms: u64| (ms - NOW) / 60_000;
             let did = |timeline: Vec<Stretch>| {
                 let did = timeline.iter().map(|s| (s.activity, ago(s.since_ms)));
@@ -930,7 +930,7 @@ fn an_account_tells_which_sessions_wrote_on_it() {
             &mut snapshot,
             &written,
             false,
-            &Held::default(),
+            Held::default(),
             &Paused::default(),
         );
         for (_, signed_in, expected) in cases.iter().filter(|(when, ..)| *when == minute) {
@@ -987,7 +987,7 @@ fn an_account_waits_for_the_second_reading_of_a_session_of_its_home() {
             &mut snapshot,
             &written.collect(),
             false,
-            &Held::default(),
+            Held::default(),
             &Paused::default(),
         );
         let (accounts, agents) = (&mut snapshot.account_usage, &snapshot.agents);
@@ -1037,7 +1037,7 @@ fn a_subagent_that_ends_after_its_session_tells_what_it_wrote() {
                 1 => &both,
                 _ => &HashMap::new(),
             };
-            history.record(&mut snapshot, written, false, &held, &Paused::default());
+            history.record(&mut snapshot, written, false, held, &Paused::default());
             let rows = snapshot.agents.into_iter();
             let rows = rows.map(|row| (row.id, row.usage.output_last_hour));
             let past = snapshot.ended_sessions.into_iter();
@@ -1078,7 +1078,7 @@ fn the_latest_hundred_sessions_that_ended_are_told() {
             &mut snapshot,
             &HashMap::new(),
             false,
-            &held,
+            held,
             &Paused::default(),
         );
         let told = snapshot.ended_sessions.into_iter().map(|past| past.row_id);
@@ -1159,7 +1159,7 @@ fn a_row_calls_once_for_each_question_and_error() {
         (14, vec![(0, Working, None)], 0, "answered"),
         (15, vec![(0, Waiting, None), (1, Waiting, None)], 2, "two"),
         (16, vec![(1, Idle, None)], 0, "one ended, one answered"),
-        (17, vec![(0, Waiting, None)], 1, "a new one that waits"),
+        (17, vec![(0, Waiting, None)], 0, "back with it"),
         (18, vec![(0, Working, None)], 0, "answered again"),
         (20, vec![(0, Failed, Some(19))], 1, "an error"),
         (22, vec![(0, Waiting, Some(21))], 1, "a dialog after it"),
@@ -1170,10 +1170,24 @@ fn a_row_calls_once_for_each_question_and_error() {
         (29, vec![(0, Waiting, Some(28))], 1, "a question"),
         (31, vec![(0, Failed, Some(30))], 1, "an error after it"),
         (32, vec![(1, Idle, None)], 0, "ended"),
-        (33, vec![(0, Failed, Some(30))], 1, "a new one that failed"),
+        (
+            33,
+            vec![(0, Failed, Some(30))],
+            0,
+            "back with the same error",
+        ),
         (34, vec![(0, Failed, Some(19))], 0, "an older error again"),
         (35, vec![(2, Failed, Some(33))], 0, "a subagent that failed"),
         (36, vec![(2, Waiting, None)], 1, "a subagent that asks"),
+        (37, vec![(5, Failed, Some(36))], 0, "one without its parent"),
+        (38, vec![(5, Waiting, Some(37))], 1, "one that asks"),
+        (39, vec![(6, Failed, Some(38))], 1, "a new one that failed"),
+        (
+            40,
+            vec![(1, Idle, None), (0, Failed, Some(39))],
+            1,
+            "back with another",
+        ),
         (
             90_000,
             vec![(3, Failed, Some(2))],
@@ -1192,6 +1206,8 @@ fn a_row_calls_once_for_each_question_and_error() {
             "an error without a date",
         ),
         (90_008, vec![(4, Failed, None)], 0, "the same one"),
+        (90_009, vec![(1, Idle, None)], 0, "ended with it"),
+        (90_010, vec![(4, Failed, None)], 0, "back with it"),
     ] {
         let mut snapshot = Snapshot::empty();
         snapshot.captured_at_ms = at_ms;
@@ -1199,13 +1215,16 @@ fn a_row_calls_once_for_each_question_and_error() {
             let mut agent = sessions[index].clone();
             (agent.activity, agent.activity_since_ms) = (activity, since_ms);
             agent.parent_id = (index == 2).then(|| "parent".into());
+            if index == 5 {
+                snapshot.unobserved_parents.insert(agent.id.clone());
+            }
             snapshot.agents.push(agent);
         }
         history.record(
             &mut snapshot,
             &HashMap::new(),
             false,
-            &Held::default(),
+            Held::default(),
             &Paused::default(),
         );
         begun += expected;
@@ -1217,10 +1236,10 @@ fn a_row_calls_once_for_each_question_and_error() {
         rows: HashSet::from([rows[0].id.clone()]),
         ..Held::default()
     };
-    history.observe(&rows, 90_010, false, &Held::default(), &Paused::default());
+    history.observe(&rows, 90_011, false, &Held::default(), &Paused::default());
     begun += 1;
-    history.observe(&[], 90_011, false, &held, &Paused::default());
-    history.observe(&rows, 90_012, false, &Held::default(), &Paused::default());
+    history.observe(&[], 90_012, false, &held, &Paused::default());
+    history.observe(&rows, 90_013, false, &Held::default(), &Paused::default());
     assert_eq!(history.calls, begun, "one that a pass could not read");
 }
 
