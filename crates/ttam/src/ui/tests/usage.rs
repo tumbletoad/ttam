@@ -46,6 +46,28 @@ fn once_output_shows_usage_as_of_when_its_windows_were_chosen() {
     assert!(!text.contains("90%"), "{text}");
 }
 
+/// Nothing to show names no cause that TTAM did not check: live usage can be
+/// on, and with no session there is no process to measure.
+#[test]
+fn a_report_with_nothing_to_show_names_no_cause() {
+    let mut s = demo();
+    s.account_usage.clear();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('U'));
+    for live in [true, false] {
+        let ctx = ctx(Palette::Dark, live);
+        let t = text(&render_with(&s, &mut state, &ctx, 100, 30, NOW));
+        assert!(t.contains("No usage readings.   "), "{t}");
+    }
+    let once = format_once(&s);
+    assert!(once.contains("\nUsage:\n  no readings\n"), "{once}");
+    s.resources.clear();
+    assert!(format_once(&s).contains("\nresources: not measured\n"));
+    s.agents.clear();
+    let once = format_once(&s);
+    assert!(!once.contains("not measured"), "{once}");
+}
+
 #[test]
 fn usage_blocks_cover_every_status_and_hide_expired_windows() {
     let s = usage_fixture();
