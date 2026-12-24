@@ -370,6 +370,78 @@ fn a_conversation_without_a_live_owner_has_no_row() {
 }
 
 #[test]
+fn a_home_without_a_live_conversation_is_not_read_and_can_be_forgotten() {
+    let f = Fixture::new();
+    fs::remove_file(f.home.path.join("conversation_summaries.db")).unwrap();
+    let mut collector = AntigravityCollector::new();
+    let result = collector.collect(&f.home, &[], &Missed::default(), &[]);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    crate::providers::Sessions::forget(&mut collector, &f.home.path);
+    assert!(collector.homes.is_empty());
+}
+
+#[test]
+fn a_conversation_without_a_row_says_why() {
+    let f = Fixture::new();
+    let first = process(4200, &["agy"], None);
+    let second = process(4201, &["agy"], None);
+    let mut owners = vec![
+        owner("../elsewhere", &first),
+        owner(ROOT, &first),
+        owner(ROOT, &second),
+    ];
+    owners.extend(
+        (1..=MAX_SESSIONS).map(|n| owner(&format!("1a2b3c4d-0000-4000-9000-{n:012}"), &first)),
+    );
+    let result =
+        AntigravityCollector::new().collect(&f.home, &[first, second], &Missed::default(), &owners);
+    assert_eq!(result.agents.len(), MAX_SESSIONS);
+    let without: Vec<(VerdictStatus, &str)> = result
+        .verdicts
+        .iter()
+        .filter(|v| v.status != VerdictStatus::Shown)
+        .map(|v| (v.status, v.reason.as_str()))
+        .collect();
+    assert_eq!(
+        without,
+        [
+            (VerdictStatus::Rejected, "invalid conversation identity"),
+            (
+                VerdictStatus::Rejected,
+                "another process holds the same conversation database; the conversation is shown through its first owner"
+            ),
+            (
+                VerdictStatus::Unknown,
+                "live conversation limit (64) reached; not collected"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_row_whose_parent_has_none_is_a_root_that_says_why() {
+    let invalid = "Invalid parent metadata ignored.";
+    let not_live =
+        "Parent conversation is not among the live sessions in this home; shown as a root.";
+    for (parent, note) in [
+        (ROOT, invalid),
+        ("../elsewhere", invalid),
+        (THIRD, not_live),
+    ] {
+        let f = Fixture::new();
+        f.conversation(ROOT, Some(("CASCADE_RUN_STATUS_IDLE", false, parent, "")));
+        let cli = process(4200, &["agy"], None);
+        let owners = [owner(ROOT, &cli)];
+        let result =
+            AntigravityCollector::new().collect(&f.home, &[cli], &Missed::default(), &owners);
+        let row = &result.agents[0];
+        assert_eq!(row.parent_id, None);
+        assert_eq!(result.unobserved_parents, std::slice::from_ref(&row.id));
+        assert!(row.notes.iter().any(|n| n == note), "{:?}", row.notes);
+    }
+}
+
+#[test]
 fn a_parent_that_cannot_be_read_leaves_the_row_unchecked() {
     let f = Fixture::new();
     f.conversation(QUIET, None);

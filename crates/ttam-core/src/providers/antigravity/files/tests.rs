@@ -126,6 +126,46 @@ fn kernel<'a>(
 }
 
 #[test]
+fn a_conversation_held_by_both_its_files_is_one_session_of_its_database() {
+    let f = Fixture::new();
+    let database = f.home.path.join("conversations").join(format!("{ROOT}.db"));
+    fs::write(&database, b"").unwrap();
+    fs::write(database.with_extension("db-wal"), b"").unwrap();
+    let presence = f.home.path.join("presence");
+    fs::create_dir_all(&presence).unwrap();
+    let lock = presence.join(format!("{ROOT}.lock"));
+    fs::write(&lock, b"").unwrap();
+    let cli = process(5000, &["agy"], None);
+    let holds = [(database.as_path(), cli.key), (lock.as_path(), cli.key)];
+    let owners = AntigravityCollector::new()
+        .owners_with(&f.home, &[cli], kernel(&holds, &Default::default()))
+        .owners;
+    assert_eq!(owners.len(), 1, "{owners:?}");
+    assert_eq!(owners[0].evidence, crate::platform::ANTIGRAVITY_OWNER);
+}
+
+#[test]
+fn a_directory_that_cannot_be_read_leaves_its_conversations_unknown() {
+    let f = Fixture::new();
+    fs::write(f.home.path.join("presence"), b"").unwrap();
+    let cli = process(5000, &["agy"], None);
+    let mut collector = AntigravityCollector::new();
+    let found = collector.owners_with(
+        &f.home,
+        std::slice::from_ref(&cli),
+        kernel(&[], &Default::default()),
+    );
+    let notes: Vec<&str> = found.diagnostics.iter().map(|d| &*d.message).collect();
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("presence directory could not be read")),
+        "{notes:?}"
+    );
+    assert!(collector.homes[&f.home.path].files.unverified);
+}
+
+#[test]
 fn a_leftover_lock_does_not_hide_the_database_that_is_held() {
     let f = Fixture::new();
     let conversations = f.home.path.join("conversations");
@@ -150,6 +190,37 @@ fn a_leftover_lock_does_not_hide_the_database_that_is_held() {
         })
         .collect();
     assert_eq!(shown, [1, 1, 1, 1]);
+}
+
+#[test]
+fn a_resumed_conversation_stays_found_by_its_older_lock_once_its_database_goes() {
+    let f = Fixture::new();
+    let database = f.home.path.join("conversations").join(format!("{ROOT}.db"));
+    let wal = database.with_extension("db-wal");
+    fs::write(&database, b"").unwrap();
+    fs::write(&wal, b"").unwrap();
+    let presence = f.home.path.join("presence");
+    fs::create_dir_all(&presence).unwrap();
+    // Opened again by the process, which wrote nothing to it.
+    let lock = presence.join(format!("{ROOT}.lock"));
+    written(&lock, Duration::from_secs(3_600));
+    let mut cli = process(5000, &["agy"], None);
+    cli.started_at_ms = crate::model::now_ms();
+    let processes = std::slice::from_ref(&cli);
+    let mut collector = AntigravityCollector::new();
+    let asked = Default::default();
+    let both = [(database.as_path(), cli.key), (lock.as_path(), cli.key)];
+    let loaded = collector.owners_with(&f.home, processes, kernel(&both, &asked));
+    assert_eq!(loaded.owners.len(), 1);
+    assert_eq!(*asked.borrow(), [database]);
+    fs::remove_file(&wal).unwrap();
+    let holds = [(lock.as_path(), cli.key)];
+    let idle = collector.owners_with(&f.home, processes, kernel(&holds, &Default::default()));
+    assert_eq!(idle.owners.len(), 1, "{:?}", idle.diagnostics);
+    assert_eq!(
+        idle.owners[0].evidence,
+        crate::platform::ANTIGRAVITY_LOCK_OWNER
+    );
 }
 
 #[test]
@@ -184,45 +255,52 @@ fn a_lock_held_by_another_process_does_not_stand_in_for_the_database() {
 
 #[test]
 fn a_lock_stands_in_for_its_database_only_while_its_last_answer_was_whole() {
-    let f = Fixture::new();
-    let conversations = f.home.path.join("conversations");
-    let presence = f.home.path.join("presence");
-    fs::create_dir_all(&presence).unwrap();
-    let database = conversations.join(format!("{ROOT}.db"));
-    fs::write(&database, b"").unwrap();
-    fs::write(conversations.join(format!("{ROOT}.db-wal")), b"").unwrap();
-    let lock = presence.join(format!("{ROOT}.lock"));
-    fs::write(&lock, b"").unwrap();
-    let cli = process(5200, &["agy"], None);
-    let other = process(5201, &["agy"], None);
-    let processes = [cli.clone(), other.clone()];
-    let mut collector = AntigravityCollector::new();
-    // The CLI holds both: from then on its lock stands in for its
-    // database.
-    let both = [(database.as_path(), cli.key), (lock.as_path(), cli.key)];
-    let mut asked = Default::default();
-    for _ in 0..3 {
-        asked = Default::default();
-        collector.owners_with(&f.home, &processes, kernel(&both, &asked));
-    }
-    assert!(!asked.borrow().contains(&database), "{:?}", asked.borrow());
-    // A question about the lock that got no answer.
-    collector.owners_with(&f.home, &processes, |files, _| {
-        crate::platform::FileOwners {
-            answers: vec![crate::platform::Holders::default(); files.len()],
-            failed: files.len(),
-            ..Default::default()
+    for stopped in [false, true] {
+        let f = Fixture::new();
+        let conversations = f.home.path.join("conversations");
+        let presence = f.home.path.join("presence");
+        fs::create_dir_all(&presence).unwrap();
+        let database = conversations.join(format!("{ROOT}.db"));
+        fs::write(&database, b"").unwrap();
+        fs::write(conversations.join(format!("{ROOT}.db-wal")), b"").unwrap();
+        let lock = presence.join(format!("{ROOT}.lock"));
+        fs::write(&lock, b"").unwrap();
+        let cli = process(5200, &["agy"], None);
+        let other = process(5201, &["agy"], None);
+        let processes = [cli.clone(), other.clone()];
+        let mut collector = AntigravityCollector::new();
+        // The CLI holds both: from then on its lock stands in for its
+        // database.
+        let both = [(database.as_path(), cli.key), (lock.as_path(), cli.key)];
+        let mut asked = Default::default();
+        for _ in 0..3 {
+            asked = Default::default();
+            collector.owners_with(&f.home, &processes, kernel(&both, &asked));
         }
-    });
-    // Another process holds the database now, which the earlier answer
-    // about the lock cannot tell.
-    let moved = [(database.as_path(), other.key), (lock.as_path(), cli.key)];
-    let asked = Default::default();
-    let owners = collector
-        .owners_with(&f.home, &processes, kernel(&moved, &asked))
-        .owners;
-    assert!(asked.borrow().contains(&database), "{:?}", asked.borrow());
-    assert!(owners.iter().any(|o| o.owner == other.key), "{owners:?}");
+        assert!(!asked.borrow().contains(&database), "{:?}", asked.borrow());
+        // A question about the lock that got no answer, or was stopped before
+        // it came to it.
+        collector.owners_with(&f.home, &processes, |files, _| {
+            crate::platform::FileOwners {
+                answers: vec![
+                    crate::platform::Holders::default();
+                    if stopped { 0 } else { files.len() }
+                ],
+                failed: files.len(),
+                ..Default::default()
+            }
+        });
+        assert!(collector.homes[&f.home.path].files.unverified);
+        // Another process holds the database now, which the earlier answer
+        // about the lock cannot tell.
+        let moved = [(database.as_path(), other.key), (lock.as_path(), cli.key)];
+        let asked = Default::default();
+        let owners = collector
+            .owners_with(&f.home, &processes, kernel(&moved, &asked))
+            .owners;
+        assert!(asked.borrow().contains(&database), "{:?}", asked.borrow());
+        assert!(owners.iter().any(|o| o.owner == other.key), "{owners:?}");
+    }
 }
 
 #[test]
@@ -492,6 +570,28 @@ fn the_coverage_note_promises_only_what_holds_for_a_folder_that_grows() {
             );
         }
     }
+}
+
+/// Elsewhere a pass asks about as many files as it lists.
+#[cfg(windows)]
+#[test]
+fn a_pass_that_left_files_for_a_later_one_does_not_know_all_that_is_held() {
+    let f = Fixture::new();
+    let conversations = f.home.path.join("conversations");
+    for n in 0..=ASKED_PER_PASS {
+        let name = format!("00000000-0000-4000-8000-{n:012}.db-wal");
+        fs::write(conversations.join(name), b"").unwrap();
+    }
+    let mut cli = process(5000, &["agy"], None);
+    cli.provider_home = Some(crate::model::ProcessHome::Resolved(f.home.path.clone()));
+    let mut collector = AntigravityCollector::new();
+    let asked = Default::default();
+    let found = collector.owners_with(&f.home, &[cli], kernel(&[], &asked));
+    assert_eq!(asked.borrow().len(), ASKED_PER_PASS);
+    assert!(collector.homes[&f.home.path].files.unverified);
+    let notes: Vec<&str> = found.diagnostics.iter().map(|d| &*d.message).collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("Not every conversation file was asked about"));
 }
 
 #[test]
