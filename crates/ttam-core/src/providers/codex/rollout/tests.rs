@@ -261,10 +261,26 @@ fn output_since_start_restarts_when_another_process_takes_the_thread_over() {
     // The rollout cache stays with the conversation.
     assert_eq!(row.usage.context_tokens, Some(42));
     append(&path, &token_line("2026-11-11T06:20:03Z", 42, 545));
-    assert_eq!(
-        collect(&process, &owner).agents[0].usage.output_since_start,
-        Some(15)
-    );
+    let mut since_start =
+        |process: &ProcessInfo, owner| collect(process, owner).agents[0].usage.output_since_start;
+    assert_eq!(since_start(&process, &owner), Some(15));
+    // The first process has it for a turn that no pass read a count of.
+    let started = unix_ms("2026-11-11T06:21:00Z").unwrap() / 1_000;
+    fixture
+        .history
+        .execute(
+            "UPDATE thread_turns SET started_at=?1",
+            [i64::try_from(started).unwrap()],
+        )
+        .unwrap();
+    let mut before = owner.clone();
+    before.owner = fixture.process.key;
+    assert_eq!(since_start(&fixture.process, &before), None);
+    append(&path, &token_line("2026-11-11T06:21:01Z", 42, 900));
+    append(&path, &token_line("2026-11-11T06:21:02Z", 42, 910));
+    assert_eq!(since_start(&process, &owner), Some(0));
+    append(&path, &token_line("2026-11-11T06:21:03Z", 42, 914));
+    assert_eq!(since_start(&process, &owner), Some(4));
 }
 
 #[test]
@@ -621,23 +637,33 @@ fn a_read_goes_on_where_the_last_one_stopped() {
         (Ok((Some(43), true)), line.len())
     );
 
+    // The longest record that is read, and one that is longer.
+    let long = |context, length| {
+        let line = token_line("2026-11-11T06:20:15Z", context, 25);
+        let record = line.trim_end();
+        format!("{record}{}\n", " ".repeat(length - record.len()))
+    };
+    append(&path, &long(44, MAX_ROLLOUT_LINE));
+    append(&path, &long(45, MAX_ROLLOUT_LINE + 1));
+    assert_eq!(read(&mut rollout, later).0, Ok((Some(44), true)));
+
     let picture = "x".repeat(MAX_ROLLOUT_LINE + 1);
     append(&path, &picture);
     assert_eq!(
         read(&mut rollout, later),
-        (Ok((Some(43), false)), picture.len())
+        (Ok((Some(44), false)), picture.len())
     );
     append(&path, "x");
-    assert_eq!(read(&mut rollout, later), (Ok((Some(43), false)), 1));
-    let end = format!("\n{}", token_line("2026-11-11T06:20:20Z", 44, 30));
+    assert_eq!(read(&mut rollout, later), (Ok((Some(44), false)), 1));
+    let end = format!("\n{}", token_line("2026-11-11T06:20:20Z", 45, 30));
     append(&path, &end);
     assert_eq!(
         read(&mut rollout, later),
-        (Ok((Some(44), true)), 1 + end.len())
+        (Ok((Some(45), true)), 1 + end.len())
     );
 
     // The time can also end between two records.
-    let line = token_line("2026-11-11T06:20:30Z", 45, 40);
+    let line = token_line("2026-11-11T06:20:30Z", 46, 40);
     append(&path, &line);
     let Rollout { cache, output } = &mut rollout;
     let known = cache.as_mut().unwrap();
@@ -651,7 +677,7 @@ fn a_read_goes_on_where_the_last_one_stopped() {
     );
     assert!(!done.unwrap());
     let read = read(&mut rollout, later);
-    assert_eq!(read, (Ok((Some(45), true)), line.len()));
+    assert_eq!(read, (Ok((Some(46), true)), line.len()));
 }
 
 /// Also one that is still longer than its last whole record, and when the pass

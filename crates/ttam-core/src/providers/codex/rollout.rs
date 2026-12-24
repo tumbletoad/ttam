@@ -63,9 +63,11 @@ impl OutputCounter {
         whole.then(|| std::mem::take(&mut self.written))
     }
 
-    /// What the row of `owner` wrote since it was first counted.
-    pub(super) fn since_start(&self, owner: ProcessKey) -> Option<u64> {
-        self.row.filter(|row| row.0 == owner).map(|row| row.1)
+    /// What the row of `owner` wrote since it was first counted. The row of
+    /// another process ends here, also while this one has no count.
+    pub(super) fn since_start(&mut self, owner: ProcessKey) -> Option<u64> {
+        self.row.take_if(|row| row.0 != owner);
+        self.row.map(|row| row.1)
     }
 }
 
@@ -412,23 +414,23 @@ impl RolloutCache {
             }
             // The last record can still be written. Of one that is too long
             // already, only the end matters.
-            if !line.ends_with(b"\n") {
+            let Some(record) = line.strip_suffix(b"\n") else {
                 if line.len() > MAX_ROLLOUT_LINE {
                     self.next += line.len() as u64;
                     self.part = true;
                 }
                 break;
-            }
+            };
             self.next += line.len() as u64;
             // Rollouts interleave large content records; only token readings and
             // turn events are needed, so others are not parsed at all.
             if std::mem::take(&mut self.part)
-                || line.len() > MAX_ROLLOUT_LINE
-                || (!mentions_token_count(line) && !mentions_turn(line))
+                || record.len() > MAX_ROLLOUT_LINE
+                || (!mentions_token_count(record) && !mentions_turn(record))
             {
                 continue;
             }
-            let Ok(record) = serde_json::from_slice::<RolloutRecord>(line) else {
+            let Ok(record) = serde_json::from_slice::<RolloutRecord>(record) else {
                 diagnostics.info(
                     "rollout-malformed",
                     "Unrecognized Codex rollout records were skipped.",
