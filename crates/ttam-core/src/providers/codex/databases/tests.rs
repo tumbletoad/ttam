@@ -74,6 +74,30 @@ fn stored_tokens_are_never_context_or_request_tokens() {
     assert_eq!(agent.usage.output_tokens, None);
 }
 
+/// Each detail of a session comes from its own column.
+#[test]
+fn a_session_shows_the_details_of_its_row() {
+    let fixture = Fixture::new();
+    fixture.thread("session");
+    let result = fixture.collect(&["session"]);
+    let agent = &result.agents[0];
+    assert_eq!(agent.name, "Synthetic title");
+    assert_eq!(agent.project.as_deref(), Some("/synthetic/project"));
+    assert_eq!(agent.model.as_deref(), Some("synthetic-model"));
+    assert_eq!(agent.effort.as_deref(), Some("high"));
+    assert_eq!(agent.version.as_deref(), Some("0.167.1"));
+    assert_eq!(agent.agent_type.as_deref(), Some("worker"));
+    assert_eq!(agent.usage.stored_total_tokens, Some(987654));
+    assert_eq!(agent.usage.observed_at_ms, Some(1794378000000));
+    for note in [
+        "Role: worker",
+        "Model provider: synthetic-provider",
+        "History mode: paginated",
+    ] {
+        assert!(agent.notes.iter().any(|n| n == note), "{:?}", agent.notes);
+    }
+}
+
 #[test]
 fn readable_names_are_bounded_clean_display_metadata_only() {
     let fixture = Fixture::new();
