@@ -97,6 +97,9 @@ const filter = /** @type {HTMLInputElement} */ (element("filter"));
 const filterFound = element("filter-found");
 const filterClear = button("filter-clear");
 const detailsPane = element("details-pane");
+// A disappearing list can hand the keys to the filter while the reader is
+// elsewhere. The filter can come into view by itself as the page shrinks.
+let parkedFilter = false;
 
 /** @type {View | null} */
 let held = null;
@@ -134,10 +137,10 @@ function render() {
   filterClear.hidden = filter.value === "";
   if (calling.length > 0) write(notice, "");
   const focus = document.activeElement;
-  const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("details, #events-pane") ?? null];
+  const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("#events-pane, .pane[tabindex]") ?? null];
   const listed = buttonsOf(list);
   const onPlan = focus?.classList.contains("b-head");
-  const seen = (row !== null || list !== null || onPlan || focus === filter) && inView();
+  const seen = (row !== null || list !== null || onPlan || (focus === filter && !parkedFilter)) && inView(focus === list);
   draw.render(text, selection, open);
   drawn = text.pane === null ? null : { view, table: text.pane.table };
   const snapshot = view.line?.snapshot;
@@ -145,21 +148,22 @@ function render() {
   performance.measure("render", { start: began });
   if (!kept) noRow = false;
   else if (rowOf(document.activeElement) === null) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids));
-  if (onPlan && document.activeElement === document.body && text.plan?.blocks.length === 0) {
-    // The filter's focus handler also scrolls. Leave a reader who scrolled away in place.
-    const y = scrollY;
-    filter.focus({ preventScroll: true });
-    if (!seen) scrollTo(scrollX, y);
-  }
-  // A link may have disappeared or changed its label.
-  if (list !== null && focus?.isConnected === false) {
+  const lostPlan = onPlan && document.activeElement === document.body && text.plan?.blocks.length === 0;
+  let lostList = list?.hasAttribute("hidden") === true;
+  if (list !== null && !lostList && focus?.isConnected === false) {
+    // A link may have disappeared or changed its label.
     const next = goOn(focus.id, listed, buttonsOf(list));
     const button = next === null ? list.querySelector("summary") : document.getElementById(next);
-    button?.focus({ preventScroll: true });
+    if (button === null) lostList = true;
+    else button.focus({ preventScroll: true });
+  }
+  if (lostPlan || lostList) {
+    parkedFilter = !seen;
+    filter.focus({ preventScroll: true });
   }
   // The one place that scrolls after a render: the focus can be on another line
   // now, and new lines above it push it down.
-  if (seen && !inView()) {
+  if (seen && document.activeElement !== list && !inView()) {
     if (document.activeElement === filter) pane.scrollIntoView();
     else intoView();
   }
@@ -247,10 +251,14 @@ function focusAgain(was) {
   document.body.removeAttribute("tabindex");
 }
 
-/** Whether all of what has the focus is in the window, to a pixel: then a render leaves it so. What is cut off or gone was scrolled there. */
-function inView() {
+/**
+ * Is the whole focused line in view? For a pane itself, any visible part
+ * counts, since a click can focus a pane taller than the window.
+ * @param {boolean} [paneFocused]
+ */
+function inView(paneFocused = false) {
   const { top, bottom } = (document.activeElement ?? document.body).getBoundingClientRect();
-  return top > -1 && bottom < innerHeight + 1;
+  return paneFocused ? bottom > 0 && top < innerHeight : top > -1 && bottom < innerHeight + 1;
 }
 const intoView = () => document.activeElement?.scrollIntoView({ block: "nearest" });
 
@@ -383,10 +391,20 @@ function clearFilter() {
   if (from === filter || from === filterClear) toRow(tabStop(selection, ids));
   if (seen) intoView();
 }
-filter.addEventListener("input", () => render());
+filter.addEventListener("blur", () => {
+  // Switching tabs can blur the field without moving the focus in this page.
+  if (document.activeElement !== filter) parkedFilter = false;
+});
+filter.addEventListener("click", () => { parkedFilter = false; });
+filter.addEventListener("input", () => {
+  if (parkedFilter) pane.scrollIntoView();
+  parkedFilter = false;
+  render();
+});
 // What it finds stands below it, where a phone's keyboard can be. A browser
 // brings no more than the field itself into view, without its outline.
 filter.addEventListener("focus", () => {
+  if (parkedFilter) return;
   const { top } = filter.getBoundingClientRect();
   if (top < 4 || top > innerHeight / 2) pane.scrollIntoView();
 });
