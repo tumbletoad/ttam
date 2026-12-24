@@ -973,7 +973,7 @@ fn an_account_has_nothing_of_the_one_before_it() {
             &mut snapshot,
             &HashMap::from([("session".into(), written)]),
             false,
-            &Held::default(),
+            Held::default(),
             &Paused::default(),
         );
     }

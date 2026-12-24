@@ -961,7 +961,7 @@ async function choose(tab, dir) {
   const notice = `document.getElementById("notice").textContent`;
   await rewritten(tab, (s) => s.agents.forEach((/** @type {any} */ agent) => (agent.activity = "idle")), async () => {
     await press(tab, "w");
-    check((await evaluate(tab, notice)) === "No session is shown waiting.", "w says so where no session waits");
+    check((await evaluate(tab, notice)) === "No session is shown waiting or failed.", "w says so where no session waits or failed");
   });
   check((await evaluate(tab, notice)) === "", "and no longer once one does");
   await press(tab, "Escape");
