@@ -9,8 +9,8 @@
  │ … quiet         ├─ general-purpose · Check resiz…   opus-5.5·high       ━━━━━   41k   4%          18m  Bash        │ 
  │ ⠼ working 10m   └─ Explore · Audit renderer pari…   opus-5.5·high       ━━━━━   64k   6% +3.1k     1s  Read        │ 
  │ ⠏ working  4m      └─ scout · scan fixtures         haiku-5.5·low       ━━━━━   18k   9% +900      1s  Grep        │ 
- │ ◆ waiting 12m   sdk-docs-6f                         sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright… │ 
- │ ◆ waiting 28m   dev-72                              opus-5.5·high       ↳ shared 3812               —              │ 
+ │ ◆ approve 12m   sdk-docs-6f                         sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright… │ 
+ │ ◆ answer  28m   dev-72                              opus-5.5·high       ↳ shared 3812               —              │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00      host 7700 · 3 threads │ 
  │ ? unknown       Old migration plan                  gpt-6.1-sol·high              —                1d              │ 
  │ ○ idle          Debug Bluetooth pairing             gpt-6.1-sol·xhigh   ━━━━━   50k  12% +5.1k   3h57  shell       │ 

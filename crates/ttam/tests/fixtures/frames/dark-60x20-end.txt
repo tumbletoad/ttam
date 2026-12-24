@@ -3,7 +3,7 @@
  │ STATE           AGENT                CONTEXT      LAST │ 
  │ ────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 
- │ ◆ waiting 28m   dev-72               ↳ 3812          — │ 
+ │ ◆ answer  28m   dev-72               ↳ 3812          — │ 
  │ ▍CODEX · codex-work           week  71%  ○ 3h00        │ 
  │ ? unknown       Old migration plan       —          1d │ 
  │ ○ idle          Debug Bluetooth p…     50k  12%   3h57 │ 

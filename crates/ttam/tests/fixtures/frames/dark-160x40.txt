@@ -18,8 +18,8 @@
  │ … quiet                      ├─ general-purpose · C…                         opus-5.5·high       ━━━━━   41k   4%          18m  Bash                       │ 
  │ ⠼ working 10m                └─ Explore · Audit ren…                         opus-5.5·high       ━━━━━   64k   6% +3.1k     1s  Read                       │ 
  │ ⠏ working  4m                   └─ scout · scan fix…                         haiku-5.5·low       ━━━━━   18k   9% +900      1s  Grep                       │ 
- │ ◆ waiting 12m   SDK          sdk-docs-6f               reference main        sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright…   ▁▂▂▂▂▁▂  2.1 │ 
- │ ◆ waiting 28m   CLI          dev-72                    ~/Dev                 opus-5.5·high       ↳ shared 3812               —                     ▁▁  0.1 │ 
+ │ ◆ approve 12m   SDK          sdk-docs-6f               reference main        sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright…   ▁▂▂▂▂▁▂  2.1 │ 
+ │ ◆ answer  28m   CLI          dev-72                    ~/Dev                 opus-5.5·high       ↳ shared 3812               —                     ▁▁  0.1 │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                               host 7700 · 3 threads     ▁▁▂▁▁  1.2 │ 
  │ ? unknown       app-server   Old migration plan        api docs/openapi      gpt-6.1-sol·high              —                1d                ↳ 7700       │ 
  │ ○ idle          CLI          Debug Bluetooth pairing   firmware …/pairing…   gpt-6.1-sol·xhigh   ━━━━━   50k  12% +5.1k   3h57  shell         ↳ 7700       │ 
