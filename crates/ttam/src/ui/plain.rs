@@ -59,7 +59,9 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     ));
     lines.push(String::new());
     lines.push("Verified rows have an exact live owner. Reported subagents come from provider metadata under a verified parent. Context is the latest call only; unknown stays unknown.".into());
-    lines.join("\n") + "\n"
+    // The last line ends as the others do.
+    lines.push(String::new());
+    lines.join("\n")
 }
 
 /// The lines under `title` of the first [`ONCE_MAX`] of `items`, and how many
