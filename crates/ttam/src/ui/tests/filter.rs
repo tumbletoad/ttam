@@ -181,20 +181,36 @@ fn typing_a_filter_lets_go_of_a_session_that_it_leaves_out() {
     assert_eq!(state.selected_id, None);
 }
 
+/// The `r` of the settings page resets a setting in the file, and the `x` of
+/// the dashboard offers to end a session: Ctrl+R and Ctrl+X do neither.
 #[test]
-fn a_filter_takes_no_key_with_ctrl_or_alt() {
+fn a_letter_with_ctrl_or_alt_is_no_key_in_any_part() {
     let s = demo();
-    let mut state = UiState::new();
-    key(&mut state, &s, KeyCode::Char('/'));
     let keys = KeyContext {
         view: &ctx(Palette::Dark, false),
         refresh: None,
         at_ms: NOW,
     };
-    for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
-        let result = state.key(KeyEvent::new(KeyCode::Char('w'), modifiers), &s, &keys);
-        assert!(result == InputResult::Ignored && state.filter.is_empty());
+    let (ctrl, alt) = (KeyModifiers::CONTROL, KeyModifiers::ALT);
+    for part in [None, Some('/'), Some('s'), Some('?'), Some('U'), Some('E')] {
+        let mut state = UiState::new();
+        select(&mut state, &s, "Debug Bluetooth pairing");
+        if let Some(part) = part {
+            key(&mut state, &s, KeyCode::Char(part));
+        }
+        for c in (' '..='~').filter(|&c| c != 'c') {
+            for held in [ctrl, alt] {
+                let result = state.key(KeyEvent::new(KeyCode::Char(c), held), &s, &keys);
+                assert_eq!(result, InputResult::Ignored, "{part:?} {held:?} {c}");
+            }
+        }
     }
+    // Windows reports AltGr as both.
+    let mut state = UiState::new();
+    for c in ['/', '@'] {
+        state.key(KeyEvent::new(KeyCode::Char(c), ctrl | alt), &s, &keys);
+    }
+    assert_eq!(state.filter, "@");
 }
 
 #[test]

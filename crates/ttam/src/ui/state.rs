@@ -732,6 +732,15 @@ impl UiState {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return InputResult::Quit;
         }
+        // Another letter with Ctrl or Alt is no key of TTAM. Windows reports
+        // AltGr as both, and many layouts need it for characters such as \.
+        let chord = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        if matches!(key.code, KeyCode::Char(_))
+            && key.modifiers.intersects(chord)
+            && !key.modifiers.contains(chord)
+        {
+            return InputResult::Ignored;
+        }
         let quit = key.code == KeyCode::Char('q') && !self.taking_text();
         // A key read while the frame was missing can arrive after the next draw.
         let hidden = self
@@ -800,11 +809,7 @@ impl UiState {
                 self.filter.pop();
             }
             KeyCode::Char(c) => {
-                let text = !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                    && !c.is_control();
-                if !text || self.filter.chars().count() >= 256 {
+                if c.is_control() || self.filter.chars().count() >= 256 {
                     return InputResult::Ignored;
                 }
                 self.filter.push(c);
