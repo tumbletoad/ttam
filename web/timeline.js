@@ -29,12 +29,16 @@ const markOf = (shown) => (shown === "working" ? "▆" : shown === "idle" ? "▁
  * @param {Agent["timeline"]} timeline @param {number} end @param {number} [last]
  */
 export function stretchesOf(timeline, end, last = end) {
-  return timeline.flatMap(({ activity, since_ms: since, waiting_for: waitingFor }, index) => {
+  const hour = [];
+  for (const [index, { activity, since_ms: since, waiting_for: waitingFor }] of timeline.entries()) {
     const next = timeline[index + 1];
     const from = Math.max(since, end - HOUR_MS);
     const to = Math.min(next?.since_ms ?? last, last);
-    return from < to || (next === undefined && from === to) ? [{ shown: stateOf(activity), since, from, to, waitingFor, next: next?.activity ?? null }] : [];
-  });
+    if (from < to || (next === undefined && from === to)) {
+      hour.push({ shown: stateOf(activity), since, from, to, waitingFor, next: next?.activity ?? null });
+    }
+  }
+  return hour;
 }
 
 /**
@@ -226,10 +230,11 @@ export function axis(cells) {
  * @param {number} end
  */
 export function concurrent(intervals, end) {
-  const changes = intervals.flatMap(({ from, to, last = false }) => [
-    { at: from, start: true, last: false },
-    { at: Math.min(to, end), start: false, last },
-  ]).sort((a, b) => a.at - b.at || Number(a.last) - Number(b.last) || Number(a.start) - Number(b.start));
+  const changes = [];
+  for (const { from, to, last = false } of intervals) {
+    changes.push({ at: from, start: true, last: false }, { at: Math.min(to, end), start: false, last });
+  }
+  changes.sort((a, b) => a.at - b.at || Number(a.last) - Number(b.last) || Number(a.start) - Number(b.start));
   /** @type {number[]} */
   const minutes = Array(60).fill(0);
   const minute = (/** @type {number} */ at) => Math.min(59, 60 - Math.ceil((end - at) / 60_000));
