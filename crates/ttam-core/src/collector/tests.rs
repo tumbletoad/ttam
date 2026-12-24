@@ -1275,7 +1275,7 @@ fn a_claude_reading_no_query_asks_for_is_live_while_under_five_minutes_old() {
         }
         let mut collector = Collector::new(settings, Admission::Queued);
         collector.sign_ins = crate::sign_in::SignIns::new(Some(user.into()), None);
-        collector.account_usage = AccountUsageCollector::with_cache_home(None);
+        collector.account_usage = AccountUsageCollector::new();
         assert_eq!(collector.live_usage.is_some(), service);
         (collector, default)
     }

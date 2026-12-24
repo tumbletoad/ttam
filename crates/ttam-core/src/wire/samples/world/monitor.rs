@@ -64,7 +64,7 @@ impl Monitor {
             history: History::default(),
             cpu: HashMap::new(),
             sign_ins: machine.sign_ins(),
-            accounts: AccountUsageCollector::with_cache_home(None),
+            accounts: AccountUsageCollector::new(),
             live: answered.map(|answered| scripted_service(machine, answered)),
             // Ahead of now, so that the passes before NOW have a moment on
             // the steady clock too.

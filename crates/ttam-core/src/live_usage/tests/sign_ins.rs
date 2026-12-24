@@ -463,14 +463,11 @@ fn an_explicitly_selected_default_claude_home_is_known_by_the_account_file_insid
             .map(|r| r.resolve(now_ms()))
             .collect()
     };
-    // `XDG_CACHE_HOME` moves the export out of this fixture.
-    if std::env::var_os("XDG_CACHE_HOME").is_none() {
-        let unset = read(&mut SignIns::new(Some(temp.path().into()), None));
-        assert_eq!(
-            unset[0].own(WindowKind::Session).unwrap().used_percent,
-            81.0
-        );
-    }
+    let unset = read(&mut SignIns::new(Some(temp.path().into()), None));
+    assert_eq!(
+        unset[0].own(WindowKind::Session).unwrap().used_percent,
+        81.0
+    );
     let mut service = service(vec![default.clone()], "claude-success");
     service.sign_ins = SignIns::new(Some(temp.path().into()), Some(default.path.clone()));
     let passive = read(&mut service.sign_ins);
