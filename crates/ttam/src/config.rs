@@ -671,6 +671,7 @@ pub fn edit_config_text(
                 .with_context(|| format!("{part} is not a table"))?,
         );
     }
+    let mut removed = false;
     // Comments above a removed key that are not about it, to put back.
     let mut orphans = None;
     if let Some(table) = table {
@@ -691,7 +692,7 @@ pub fn edit_config_text(
                             && !item.as_table().is_some_and(|table| !table.is_dotted())
                     })
                     .map(|(key, _)| key.to_owned());
-                table.remove(name);
+                removed = table.remove(name).is_some();
                 if let Some(kept) = kept {
                     match next.and_then(|next| table.key_mut(&next)) {
                         Some(mut key) => prepend(key.leaf_decor_mut(), &kept),
@@ -730,9 +731,23 @@ pub fn edit_config_text(
             }
         }
     }
-    let text = doc.to_string();
-    let values = FileSettings::parse(&text)?;
-    Ok((text, values))
+    if value.is_none() && !removed {
+        return Ok((text.to_owned(), FileSettings::parse(text)?));
+    }
+    let new = doc.to_string();
+    let values = FileSettings::parse(&new)?;
+    // toml_edit ends each line with `\n`, and the file's first line says how it ends its own. A
+    // line end within a string is part of a setting, which stays as it is.
+    if text
+        .split_once('\n')
+        .is_some_and(|(first, _)| first.ends_with('\r'))
+    {
+        let windows = new.replace("\r\n", "\n").replace('\n', "\r\n");
+        if FileSettings::parse(&windows)? == values {
+            return Ok((windows, values));
+        }
+    }
+    Ok((new, values))
 }
 
 /// The part of a removed key's prefix that is not about the key: the lines
@@ -1380,13 +1395,53 @@ homes = { work = '~/.codex-synthetic' }
             )
         );
         // Removing what is not there changes nothing, and creates no table.
-        assert_eq!(
-            edit_config_text(COMMENTED, "claude.binary", None)
-                .unwrap()
-                .0,
-            COMMENTED
-        );
-        assert_eq!(edit_config_text("", "layout.order", None).unwrap().0, "");
+        for text in [COMMENTED, COMMENTED.trim_end(), ""] {
+            for key in ["claude.binary", "layout.order"] {
+                assert_eq!(edit_config_text(text, key, None).unwrap().0, text);
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_with_windows_line_ends_keeps_them() {
+        use SettingValue::*;
+        let windows = |text: &str| text.replace('\n', "\r\n");
+        let order = ["plan", "agents", "events", "details", "coverage", "helpers"];
+        for (key, value) in [
+            ("theme", Some(Text("dark".into()))),
+            (
+                "layout.priority",
+                Some(List(order.map(String::from).to_vec())),
+            ),
+            ("usage.live", Some(Bool(false))),
+            ("layout.priority", None),
+        ] {
+            let edit = |text: &str| edit_config_text(text, key, value.as_ref()).unwrap().0;
+            assert_eq!(
+                edit(&windows(COMMENTED)),
+                windows(&edit(COMMENTED)),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_end_within_another_setting_stays() {
+        for (end, within) in [("\r\n", "\n"), ("\r\n", "\r\n"), ("\n", "\r\n")] {
+            let text = format!("[claude]{end}binary = '''/synthetic/one{within}two'''{end}");
+            let binary = Some(PathBuf::from(format!("/synthetic/one{within}two")));
+            for value in [Some(SettingValue::Bool(true)), None] {
+                let (text, values) = edit_config_text(&text, "bell", value.as_ref()).unwrap();
+                if end == within {
+                    let lines = text.matches('\n').count();
+                    assert_eq!(lines, text.matches("\r\n").count(), "{text:?}");
+                }
+                for values in [FileSettings::parse(&text).unwrap(), values] {
+                    assert_eq!(values.bell, value.is_some());
+                    assert_eq!(values.queries[Provider::Claude].binary, binary);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1646,6 +1701,27 @@ homes = { work = '~/.codex-synthetic' }
                 save_setting(&path, "theme", Some(&SettingValue::Text("dark".into()))).unwrap_err();
             assert!(!format!("{error:#}").is_empty());
             assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+        }
+    }
+
+    #[test]
+    fn a_save_fills_the_file_to_its_limit_and_no_further() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        for end in ["\n", "\r\n"] {
+            let room = CONFIG_MAX_BYTES - format!("bell = true{end}").len();
+            let lines = format!("#{end}").repeat(room / (1 + end.len()));
+            let fits = format!("{}{lines}", "#".repeat(room - lines.len()));
+            fs::write(&path, &fits).unwrap();
+            let save = || save_setting(&path, "bell", Some(&SettingValue::Bool(true)));
+            let saved = save().unwrap();
+            assert_eq!(saved.text.len(), CONFIG_MAX_BYTES);
+            assert!(saved.text.split_inclusive('\n').all(|l| l.ends_with(end)));
+
+            let over = format!("#{fits}");
+            fs::write(&path, &over).unwrap();
+            assert!(save().is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), over);
         }
     }
 
