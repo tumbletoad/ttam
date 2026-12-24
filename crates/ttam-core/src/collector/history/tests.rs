@@ -1203,7 +1203,7 @@ fn a_row_calls_once_for_each_question_and_error() {
             0,
             "resumed with that error",
         ),
-        (47, vec![(1, Failed, Some(42))], 1, "another session's"),
+        (47, vec![(6, Failed, Some(42))], 1, "another session's"),
         (
             90_000,
             vec![(3, Failed, Some(2))],

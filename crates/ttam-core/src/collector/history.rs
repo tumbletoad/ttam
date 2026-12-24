@@ -276,8 +276,9 @@ impl Seen {
 
     /// Whether the two rows show one error of one session.
     fn same_error(&self, other: &Self) -> bool {
-        let id = |seen: &Self| Some((seen.provider, &seen.session_id, &seen.error.as_ref()?.0));
-        id(self).is_some_and(|error| id(other) == Some(error))
+        let errors = self.error.as_ref().zip(other.error.as_ref());
+        (self.provider, &self.session_id) == (other.provider, &other.session_id)
+            && errors.is_some_and(|((id, _), (other, _))| id == other)
     }
 
     fn event(&self, id: &str, kind: EventKind, at_ms: u64) -> Event {
