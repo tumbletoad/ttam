@@ -39,8 +39,9 @@ pub(crate) fn claude_fixture(root: &Path, cache_id: &str, utilization: f64) {
     fs::write(root.join(".claude.json"), format!(r#"{{"oauthAccount":{{"organizationType":"claude_max","organizationRateLimitTier":"default_claude_max_20x","accountUuid":"synthetic-current","emailAddress":"PRIVATE EMAIL"}},"cachedUsageUtilization":{{"accountUuid":"{cache_id}","fetchedAtMs":1000000,"utilization":{{"five_hour":{{"utilization":{utilization},"resets_at":"invalid"}},"seven_day":{{"utilization":42,"resets_at":"2026-11-12T00:00:00Z"}}}}}},"secret":"PRIVATE TOKEN","unknown":{{"messages":["PRIVATE CONTENT"]}}}}"#)).unwrap();
 }
 
-/// A rollout of today in the Codex home `codex`, with one limit.
-fn codex_fixture(codex: &Home) {
+/// A rollout of today in the Codex home `codex`, with one limit, and its
+/// length.
+fn codex_fixture(codex: &Home) -> usize {
     let date = time::OffsetDateTime::now_utc().date();
     let day = codex.path.join(format!(
         "sessions/{:04}/{:02}/{:02}",
@@ -49,8 +50,10 @@ fn codex_fixture(codex: &Home) {
         date.day()
     ));
     fs::create_dir_all(&day).unwrap();
-    fs::write(day.join("synthetic.jsonl"), "{\"timestamp\":\"2020-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":33.5,\"window_minutes\":300}}}}
-").unwrap();
+    let line = "{\"timestamp\":\"2020-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":33.5,\"window_minutes\":300}}}}
+";
+    fs::write(day.join("synthetic.jsonl"), line).unwrap();
+    line.len()
 }
 
 #[test]
@@ -127,6 +130,30 @@ fn a_home_past_those_read_has_an_entry_that_says_so() {
     );
 }
 
+/// Nothing is kept of a home while it is past those read: once it is read
+/// again, it shows what its files say then.
+#[test]
+fn a_home_that_was_past_those_read_is_read_anew() {
+    let temp = TempDir::new().unwrap();
+    let mut homes = vec![home(temp.path(), ".claude")];
+    homes.extend((0..HOMES_MAX).map(|n| home(temp.path(), &format!("claude-{n}"))));
+    let mut collector = AccountUsageCollector::with_cache_home(None);
+    let mut signs = sign_ins(temp.path());
+    let mut used = |homes: &[Home]| {
+        let homes = PerProvider::claude_codex(homes.to_vec(), Vec::new());
+        let (rows, _) = collector.rows(&mut signs, &homes);
+        let row = rows.iter().find(|row| row.profile == ".claude").unwrap();
+        row.own(WindowKind::Session).map(|limit| limit.used_percent)
+    };
+    claude_fixture(temp.path(), "synthetic-current", 12.0);
+    assert_eq!(used(&homes), Some(12.0));
+    homes.rotate_left(1);
+    assert_eq!(used(&homes), None);
+    claude_fixture(temp.path(), "synthetic-current", 89.25);
+    homes.rotate_right(1);
+    assert_eq!(used(&homes), Some(89.25));
+}
+
 /// Another account can sign in between the check of the sign-in and the read
 /// of the account file. Its usage is not shown as that of the one checked.
 #[test]
@@ -168,37 +195,35 @@ fn the_usage_of_an_account_that_signed_in_after_the_check_is_not_shown() {
     }
 }
 
-/// The homes of a pass share its byte budget. A home that comes after it is
+/// The homes of a pass share its byte budget. One that comes after it is
 /// spent is not read, and a note says so.
 #[test]
 fn the_homes_of_a_pass_share_its_byte_budget() {
     let temp = TempDir::new().unwrap();
-    let (claude, codex) = (home(temp.path(), ".claude"), home(temp.path(), ".codex"));
-    claude_fixture(temp.path(), "synthetic-current", 12.0);
-    codex_fixture(&codex);
-    for (provider, home) in [(Provider::Claude, claude), (Provider::Codex, codex)] {
-        let mut pass = Pass {
-            now: Moment::now(),
-            budget: 1000,
-            diagnostics: diagnostics(),
-        };
-        let read = |pass: &mut Pass| {
-            AccountUsageCollector::with_cache_home(None).home(
-                reader(provider).unwrap(),
-                &cache_key(provider, &home.path),
-                &home,
-                Presence::There,
-                &mut sign_ins(temp.path()),
-                pass,
-            )
-        };
-        assert!(read(&mut pass).has_windows(), "{provider:?}");
-        assert!(pass.budget < 1000, "{provider:?}");
-        pass.budget = 0;
-        assert!(!read(&mut pass).has_windows(), "{provider:?}");
-        let notes = &pass.diagnostics.items;
-        assert!(notes.iter().any(|n| n.message == BUDGET_SPENT), "{notes:?}");
+    let of = |name| home(temp.path(), name);
+    let codex = vec![of("codex-1"), of("codex-2")];
+    let rollout = codex.iter().map(codex_fixture).max().unwrap();
+    // The first two use what the first Codex home leaves of it.
+    let claude = vec![of("claude-1"), of("claude-2"), of("claude-3")];
+    let half = BYTE_BUDGET / 2;
+    for (home, length) in claude.iter().zip([half, half - rollout, 0]) {
+        claude_fixture(&home.path, "synthetic-current", 12.0);
+        let file = home.path.join(".claude.json");
+        let mut text = fs::read(&file).unwrap();
+        text.resize(length.max(text.len()), b' ');
+        fs::write(&file, text).unwrap();
     }
+    let (rows, diagnostics) = AccountUsageCollector::with_cache_home(None).rows(
+        &mut sign_ins(temp.path()),
+        &PerProvider::claude_codex(claude, codex),
+    );
+    let read = rows.iter().filter(|row| !row.windows.is_empty());
+    let read: Vec<&str> = read.map(|row| row.profile.as_str()).collect();
+    assert_eq!(read, ["claude-1", "claude-2", "codex-1"], "{diagnostics:?}");
+    assert!(
+        diagnostics.iter().any(|note| note.message == BUDGET_SPENT),
+        "{diagnostics:?}"
+    );
 }
 
 /// While a pass cannot look at a home, the reading it last showed keeps

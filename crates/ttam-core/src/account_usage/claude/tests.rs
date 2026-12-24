@@ -137,7 +137,8 @@ fn a_claude_home_with_a_legacy_configuration_file_reads_its_cache_there_or_nothi
         "{:?}",
         rows[0]
     );
-    // Nor is the reading from before shown while the settings cannot be read.
+    // Nor is the reading from before shown once the settings cannot be read
+    // either.
     let settings = temp.path().join(".claude/settings.json");
     fs::create_dir(&settings).unwrap();
     let (rows, _) = collector.rows(&mut sign_ins, &homes);

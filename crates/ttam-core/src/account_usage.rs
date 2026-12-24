@@ -165,7 +165,10 @@ impl AccountUsageCollector {
                 let presence = looks.presence(&home.path);
                 rows.push(self.home(reader, &key, home, presence, sign_ins, &mut pass));
             }
-            rows.extend(past.iter().map(|home| capped(provider, home)));
+            for home in past {
+                self.forget(provider, &home.path);
+                rows.push(capped(provider, home));
+            }
         }
         if homes.values().any(|homes| homes.len() > HOMES_MAX) {
             pass.diagnostics.warn("homes", CAPPED);
