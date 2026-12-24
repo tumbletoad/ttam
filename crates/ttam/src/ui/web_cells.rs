@@ -1344,12 +1344,19 @@ fn empty(generation: u64) -> Snapshot {
     s
 }
 
-/// A snapshot with no rows, for the PLAN card of `accounts`.
-fn accounts_only(accounts: Vec<AccountUsage>) -> Snapshot {
+/// Processes of a provider and no session, as when its app is open.
+fn helpers_alone() -> Snapshot {
     let mut s = empty(4);
-    s.helpers.clear();
+    s.account_usage.clear();
     s.diagnostics.clear();
     s.events.clear();
+    s
+}
+
+/// A snapshot with no rows, for the PLAN card of `accounts`.
+fn accounts_only(accounts: Vec<AccountUsage>) -> Snapshot {
+    let mut s = helpers_alone();
+    s.helpers.clear();
     s.account_usage = accounts;
     s
 }
@@ -1949,6 +1956,7 @@ fn snapshots() -> Vec<(&'static str, Snapshot)> {
         ("every provider", every_provider()),
         ("hosts", hosts()),
         ("written", written()),
+        ("helpers alone", helpers_alone()),
     ]);
     named
 }
@@ -2018,6 +2026,7 @@ fn cases() -> Vec<Case> {
         case("every provider", "every provider", NOW, 0),
         case("hosts", "hosts", NOW, 0),
         case("written", "written", NOW, 0),
+        case("helpers alone", "helpers alone", NOW, 0),
         filtered("a filter that finds sessions and subagents", "gpt WORKING"),
         filtered("a filter that finds subagents alone", "haiku low scout"),
         filtered("a filter that finds nothing", "zz"),
