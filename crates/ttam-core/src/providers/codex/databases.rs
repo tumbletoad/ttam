@@ -3,7 +3,7 @@
 
 use super::{MAX_HOME_ENTRIES, clean_metadata, project_basename};
 use crate::diagnostics::Diagnostics;
-use crate::model::{Activity, Agent, TurnFailure, directs, unix_ms};
+use crate::model::{Activity, Agent, TurnFailure, unix_ms};
 use crate::providers::database::{self, Unread};
 use rusqlite::{Connection, OptionalExtension, Row, types::ValueRef};
 use std::collections::{HashMap, HashSet};
@@ -537,11 +537,7 @@ fn codex_surface(
     source: Option<&str>,
     from: &str,
 ) -> Option<(String, String)> {
-    // What a line leaves out makes no other client.
-    let shown = |value: Option<&str>| value.map(|value| value.replace(directs, ""));
-    let (originator, source) = (shown(originator), shown(source));
     if let Some(raw) = originator
-        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(|s| clean_metadata(s.to_owned(), 64))
@@ -562,7 +558,6 @@ fn codex_surface(
         return Some((surface, format!("Codex {from} originator {raw:?}")));
     }
     let raw = source
-        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty() && !names_subagent(s) && !s.starts_with('{'))
         .and_then(|s| clean_metadata(s.to_owned(), 64))?;
