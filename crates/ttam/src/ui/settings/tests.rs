@@ -880,10 +880,10 @@ fn short_pages_keep_the_choice_and_the_keys_that_change_it() {
 }
 
 /// From top to bottom: the path, the note on the file, the list, a rule, how the
-/// last change went and the keys. A shorter page drops the note first, then the
-/// path's extra lines and the rule. The message, which its frame names then, and
-/// the second line of keys stay until the list is down to three lines, also where
-/// the selected setting has more.
+/// last change went and the keys. A page without room for all of the selected
+/// setting drops the note first, then the path's extra lines and the rule. The
+/// message, which its frame names then, and the second line of keys stay until
+/// the list is down to three lines, also where the selected setting has more.
 #[test]
 fn a_shorter_page_gives_up_the_least_needed_lines_first() {
     let path = format!("/synthetic/{}config.toml", "deep/".repeat(40));
@@ -891,7 +891,7 @@ fn a_shorter_page_gives_up_the_least_needed_lines_first() {
         let mut state = file_page(std::path::Path::new(&path));
         select(&mut state, key);
         state.settings.status = Some(Notice::Error("The disk is full.".into()));
-        let mut given_up = Vec::new();
+        let (mut given_up, mut whole) = (Vec::new(), 0);
         for h in (9..=40).rev() {
             let page = render(&mut state, 34, h);
             let at = |text: &str| page.lines().position(|line| line.contains(text));
@@ -910,6 +910,14 @@ fn a_shorter_page_gives_up_the_least_needed_lines_first() {
             assert!(at("› ").is_some() && keys.is_some(), "{h}\n{page}");
             assert_eq!(page.contains("Not saved"), told.is_none(), "{h}\n{page}");
             assert!(told.is_some() || keys.unwrap() - end <= 4, "{h}\n{page}");
+            let selected = page.lines().skip_while(|line| !line.contains("› "));
+            let about = selected.skip(1).take_while(|line| {
+                let text = line.strip_prefix("│       ");
+                text.is_some_and(|text| !text.starts_with(' '))
+            });
+            let about = about.count();
+            whole = whole.max(about);
+            assert!(note.is_none() || about == whole, "{h}\n{page}");
             given_up.push((
                 note.is_some(),
                 end - top + 1,
