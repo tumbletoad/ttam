@@ -68,6 +68,18 @@ fn shared_conversation_has_one_writer_and_one_set_of_children() {
     assert_eq!(child.owner, newest.key);
     assert_eq!(child.name, "Check synthetic behavior");
     assert_eq!(child.agent_type.as_deref(), Some("reviewer"));
+    fs::write(
+        f.session.join("subagents/agent-child.meta.json"),
+        json!({"agentType":"reviewer","description":"\u{202e} "}).to_string(),
+    )
+    .unwrap();
+    let result = collector.collect(&f.home, &[f.process.clone(), newest.clone()]);
+    assert!(
+        result
+            .agents
+            .iter()
+            .any(|a| a.parent_id.is_some() && a.name == "reviewer")
+    );
     newest.suspended = true;
     let result = collector.collect(&f.home, &[f.process.clone(), newest.clone()]);
     assert_eq!(result.agents.len(), 3);
@@ -125,8 +137,10 @@ fn registry_metadata_names_versions_shell_and_basename_fallback() {
         agent.surface_source.as_deref(),
         Some(r#"Claude session registration entrypoint "t3-code""#)
     );
-    root.registration.as_mut().unwrap().name = None;
-    assert_eq!(root_agent(&f.home, &root, now_ms()).name, "example");
+    for name in [None, Some(" \u{200e} ".into())] {
+        root.registration.as_mut().unwrap().name = name;
+        assert_eq!(root_agent(&f.home, &root, now_ms()).name, "example");
+    }
     // A verbatim working directory reaches the row without its prefix.
     root.registration.as_mut().unwrap().cwd = Some(r"\\?\C:\Users\u\Projects\thing".into());
     let agent = root_agent(&f.home, &root, now_ms());

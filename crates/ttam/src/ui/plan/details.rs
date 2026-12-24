@@ -9,7 +9,7 @@ use crate::ui::{
     ViewContext,
     detect::local_offset_seconds,
     session::{LABEL_W, field, wrapped_field},
-    text::{Align, Seg, age, clean, fit, seg, tokens, truncate, tw, whole_percent},
+    text::{Align, Seg, age, clean, fit, line_of, seg, tokens, truncate, tw, whole_percent},
     theme::{Palette, Role, Theme},
     timeline::Together,
     view::View,
@@ -53,7 +53,7 @@ fn trouble(
     at_ms: u64,
     moment: &dyn Fn(u64) -> String,
 ) -> Option<(&'static str, String)> {
-    let error = entry.status.error.as_deref().map(|e| clean(e.trim()));
+    let error = entry.status.error.as_deref().map(line_of);
     let again = waits_until(entry, at_ms).map(|at| {
         format!(
             "TTAM may ask again from {}, in {}.",
@@ -94,7 +94,7 @@ pub(in crate::ui) fn writers(joint: &Account<'_>, s: &Snapshot) -> Option<String
             *wrote = wrote.saturating_add(session.output_last_hour);
         }
     }
-    let short = |name: &str| truncate(&clean(name.trim()), WRITER_W);
+    let short = |name: &str| truncate(&line_of(name), WRITER_W);
     let open = s.agents.iter().map(|agent| (&agent.id, short(&agent.name)));
     let ended = s.ended_sessions.iter();
     let ended = ended.map(|one| (&one.row_id, short(&one.name) + " (ended)"));
@@ -270,7 +270,7 @@ pub(in crate::ui) fn account_details(
         lines.push(field("resets", resets, Role::Subtle));
     }
     if let Some(extra) = &account.status.extra_usage {
-        let extra = clean(extra.trim());
+        let extra = line_of(extra);
         let extra = extra.strip_prefix("extra usage ").unwrap_or(&extra);
         lines.push(field("extra", extra.to_owned(), Role::Subtle));
     }
@@ -406,8 +406,8 @@ pub(in crate::ui) fn resets_text(
         .or(resets.unavailable.as_deref().map(|reason| ("now", reason)));
     let Some(reading) = resets.reading else {
         return match (&resets.error, &resets.unavailable) {
-            (Some(error), _) => Some(format!("unknown: {}", clean(error.trim()))),
-            (None, Some(reason)) => Some(clean(reason.trim())),
+            (Some(error), _) => Some(format!("unknown: {}", line_of(error))),
+            (None, Some(reason)) => Some(line_of(reason)),
             _ => None,
         };
     };
@@ -428,7 +428,7 @@ pub(in crate::ui) fn resets_text(
     };
     let read_ago = age(at_ms.saturating_sub(reading.observed_at_ms));
     facts.push(format!("read {read_ago} ago"));
-    facts.extend(why.map(|(what, why)| format!("{what}: {}", clean(why.trim()))));
+    facts.extend(why.map(|(what, why)| format!("{what}: {}", line_of(why))));
     Some(facts.join(" · "))
 }
 

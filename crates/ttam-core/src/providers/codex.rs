@@ -644,7 +644,7 @@ fn clean_metadata(value: String, max: usize) -> Option<String> {
         })
         .collect();
     let clean = bounded(clean.trim().to_owned(), max);
-    (!clean.is_empty()).then_some(clean)
+    super::shows(&clean).then_some(clean)
 }
 
 fn project_basename(project: &str) -> Option<String> {
