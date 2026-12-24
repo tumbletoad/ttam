@@ -2809,6 +2809,63 @@
     },
     {
       "bar": {
+        "left": [["◆","accent"],["Agent Monitor","bright","bold"],["agents ","dim"],["0","bright","bold"],["working ","dim"],["0","bright"],["idle ","dim"],["0","bright"],["subagents ","dim"],["0","bright"],["│","track"],["load ","dim"],["1.34 2.31 6.54","text"]],
+        "right": [["demo-host","dim"],["●","green"],[" 08:30:00","bright","bold"]]
+      },
+      "cards": {
+        "coverage": [[["○ ","dim"],["exits are detected at the next collection (every 1 s)","subtle"]]],
+        "coverage_title": [["COVERAGE","subtle","bold"]],
+        "events": [],
+        "events_title": [["EVENTS","subtle","bold"]],
+        "helpers": [[["■ ","provider-codex"],["Codex app server","text"],["VS Code · no loaded threads","dim"],["260M","soft"],["7802","faint"]],[["■ ","provider-codex"],["Codex daemon supervisor","text"],["","dim"],["24M","soft"],["7690","faint"]],[["■ ","provider-codex"],["Codex node launcher","text"],["","dim"],["52M","soft"],["7740","faint"]],[["■ ","provider-claude"],["Claude CLI","text"],["no session registration","dim"],["96M","soft"],["4410","faint"]],[["■ ","provider-claude"],["Claude CLI","text"],["no prompt seen, sdk-cli session","dim"],["188M","soft"],["4420","faint"]]],
+        "helpers_title": [["HELPERS","subtle","bold"],[" · not counted as agents","dim"]],
+        "no_events": ["No starts or exits since TTAM opened.","shade"]
+      },
+      "columns": [
+        {"align":"left","id":"state"},
+        {"align":"left","id":"agent"}
+      ],
+      "compact": [],
+      "details": [],
+      "empty": "No Claude, Codex, Antigravity, Cursor or Grok session found.",
+      "filter": "",
+      "found": null,
+      "group_usages": [],
+      "home": "/home/demo",
+      "interval_ms": 1000,
+      "name": "helpers alone",
+      "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "minutes": null,
+        "rows": [],
+        "summary": null
+      },
+      "plan_blocks": [],
+      "projects": {
+        "waited": {"columns":["WORKED","WROTE","WAITED↓","WAIT SHARE","AGENTS","SESSIONS","PROJECT"],"rows":[[[["15m","green"]],[["3.1k","text"]],[["0","shade"]],[["—","shade"]],[["▼ ended     9m","dim"]],[["+1","dim"]],[["~/Projects/atlas","bright"]]],[[["9m","green"]],[["2.4k","text"]],[["0","shade"]],[["—","shade"]],[["▼ ended    15m","dim"]],[["+1","dim"]],[["~/Dev/tools","bright"]]]],"sums":[[" · 2 projects","subtle"],[" · worked ","dim"],["24m","green"],[" · waited ","dim"],["0","shade"],[" · wrote ","dim"],["5.5k","text"],[" in 52m","dim"]]},
+        "worked": {"columns":["WORKED↓","WORK SHARE","WROTE","WAITED","AGENTS","SESSIONS","PROJECT"],"rows":[[[["15m","green"]],[["━━━━━━","accent"],["━━━━","track"],["  63%","text"]],[["3.1k","text"]],[["0","shade"]],[["▼ ended     9m","dim"]],[["+1","dim"]],[["~/Projects/atlas","bright"]]],[[["9m","green"]],[["━━━━","accent"],["━━━━━━","track"],["  38%","text"]],[["2.4k","text"]],[["0","shade"]],[["▼ ended    15m","dim"]],[["+1","dim"]],[["~/Dev/tools","bright"]]]],"sums":[[" · 2 projects","subtle"],[" · worked ","dim"],["24m","green"],[" · waited ","dim"],["0","shade"],[" · wrote ","dim"],["5.5k","text"],[" in 52m","dim"]]},
+        "wrote": {"columns":["WORKED","WROTE↓","WROTE SHARE","WAITED","AGENTS","SESSIONS","PROJECT"],"rows":[[[["15m","green"]],[["3.1k","text"]],[["━━━━━━","accent"],["━━━━","track"],["  56%","text"]],[["0","shade"]],[["▼ ended     9m","dim"]],[["+1","dim"]],[["~/Projects/atlas","bright"]]],[[["9m","green"]],[["2.4k","text"]],[["━━━━","accent"],["━━━━━━","track"],["  44%","text"]],[["0","shade"]],[["▼ ended    15m","dim"]],[["+1","dim"]],[["~/Dev/tools","bright"]]]],"sums":[[" · 2 projects","subtle"],[" · worked ","dim"],["24m","green"],[" · waited ","dim"],["0","shade"],[" · wrote ","dim"],["5.5k","text"],[" in 52m","dim"]]}
+      },
+      "quiet_after_ms": 900000,
+      "resources": {
+        "cpu": {"columns":["CPU↓","CPU SHARE","MEM","PID","PROVIDER","PROCESS"],"rows":[[[["0.0%","dim"]],[["—","shade"]],[["260M","soft"]],[["7802","subtle"]],[["Codex","provider-codex"]],[["helper · ","subtle"],["Codex app server","text"],[" · VS Code · no loaded threads","dim"]]],[[["0.0%","dim"]],[["—","shade"]],[["188M","soft"]],[["4420","subtle"]],[["Claude","provider-claude"]],[["helper · ","subtle"],["Claude CLI","text"],[" · no prompt seen, sdk-cli session","dim"]]],[[["0.0%","dim"]],[["—","shade"]],[["96M","soft"]],[["4410","subtle"]],[["Claude","provider-claude"]],[["helper · ","subtle"],["Claude CLI","text"],[" · no session registration","dim"]]],[[["0.0%","dim"]],[["—","shade"]],[["52M","soft"]],[["7740","subtle"]],[["Codex","provider-codex"]],[["helper · ","subtle"],["Codex node launcher","text"]]],[[["0.0%","dim"]],[["—","shade"]],[["24M","soft"]],[["7690","subtle"]],[["Codex","provider-codex"]],[["helper · ","subtle"],["Codex daemon supervisor","text"]]]],"sums":[[" · 0 hosts, 5 helpers","subtle"],[" · CPU 0.0% · MEM 620M","dim"]]},
+        "mem": {"columns":["CPU","MEM↓","MEM SHARE","PID","PROVIDER","PROCESS"],"rows":[[[["0.0%","dim"]],[["260M","soft"]],[["━━━━","accent"],["━━━━━━","track"],["  42%","text"]],[["7802","subtle"]],[["Codex","provider-codex"]],[["helper · ","subtle"],["Codex app server","text"],[" · VS Code · no loaded threads","dim"]]],[[["0.0%","dim"]],[["188M","soft"]],[["━━━","accent"],["━━━━━━━","track"],["  30%","text"]],[["4420","subtle"]],[["Claude","provider-claude"]],[["helper · ","subtle"],["Claude CLI","text"],[" · no prompt seen, sdk-cli session","dim"]]],[[["0.0%","dim"]],[["96M","soft"]],[["━━","accent"],["━━━━━━━━","track"],["  15%","text"]],[["4410","subtle"]],[["Claude","provider-claude"]],[["helper · ","subtle"],["Claude CLI","text"],[" · no session registration","dim"]]],[[["0.0%","dim"]],[["52M","soft"]],[["━","accent"],["━━━━━━━━━","track"],["   8%","text"]],[["7740","subtle"]],[["Codex","provider-codex"]],[["helper · ","subtle"],["Codex node launcher","text"]]],[[["0.0%","dim"]],[["24M","soft"]],[["━","accent"],["━━━━━━━━━","track"],["   4%","text"]],[["7690","subtle"]],[["Codex","provider-codex"]],[["helper · ","subtle"],["Codex daemon supervisor","text"]]]],"sums":[[" · 0 hosts, 5 helpers","subtle"],[" · CPU 0.0% · MEM 620M","dim"]]}
+      },
+      "rows": [],
+      "snapshot": "helpers alone",
+      "stale_after_ms": 3000,
+      "timeline": {
+        "full": {"axis":"60m            45m            30m            15m         now","counted":null,"legend":[],"rows":[],"total":[]},
+        "long": {"axis":"60m                      45m                      30m                      15m                   now","counted":null,"legend":[],"rows":[],"total":[]},
+        "short": {"axis":"60m       30m    now","counted":null,"legend":[],"rows":[],"total":[]}
+      },
+      "utc_offset_s": 0,
+      "waiting": null
+    },
+    {
+      "bar": {
         "left": [["◆","accent"],["Agent Monitor","bright","bold"],["agents ","dim"],["12","bright","bold"],["working ","dim"],["7","green","bold"],["waiting ","dim"],["2","yellow","bold"],["shell ","dim"],["1","accent"],["failed ","dim"],["1","red","bold"],["idle ","dim"],["3","bright"],["suspended ","dim"],["1","purple"],["quiet ","dim"],["1","orange"],["unknown ","dim"],["1","subtle"],["subagents ","dim"],["5","bright"],["│","track"],["cpu ","dim"],["38.6%","text"],["mem ","dim"],["2.5G","text"],["load ","dim"],["1.34 2.31 6.54","text"]],
         "right": [["demo-host","dim"],["●","green"],[" 08:30:00","bright","bold"]]
       },
@@ -4371,6 +4428,40 @@
       "events": [],
       "generation": 4,
       "helpers": [],
+      "homes": [
+        {"id":"claude-0a9f66380f8f74f2","label":"claude","path":"/home/demo/.claude","present":true,"provider":"claude"},
+        {"id":"codex-927ea2de9834d4ce","label":"codex-work","path":"/home/demo/.codex-work","present":true,"provider":"codex"},
+        {"id":"codex-83b24455d2733963","label":"codex-personal","path":"/home/demo/.codex-personal","present":true,"provider":"codex"},
+        {"id":"antigravity-6eac5ba6dc275c5f","label":"antigravity-cli","path":"/home/demo/.gemini/antigravity-cli","present":true,"provider":"antigravity"}
+      ],
+      "host": "demo-host",
+      "load_average": [
+        1.34,
+        2.31,
+        6.54
+      ],
+      "resources": [],
+      "schema_version": 8
+    },
+    "helpers alone": {
+      "account_usage": [],
+      "agents": [],
+      "captured_at_ms": 1794385800000,
+      "collection_ms": 38,
+      "diagnostics": [],
+      "ended_sessions": [
+        {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+      ],
+      "events": [],
+      "generation": 4,
+      "helpers": [
+        {"cpu_percent":0.0,"detail":"VS Code · no loaded threads","label":"Codex app server","owner":{"pid":7802,"started":"14802"},"provider":"codex","rss_bytes":272629760},
+        {"cpu_percent":0.0,"detail":null,"label":"Codex daemon supervisor","owner":{"pid":7690,"started":"14690"},"provider":"codex","rss_bytes":25165824},
+        {"cpu_percent":0.0,"detail":null,"label":"Codex node launcher","owner":{"pid":7740,"started":"14740"},"provider":"codex","rss_bytes":54525952},
+        {"cpu_percent":0.0,"detail":"no session registration","label":"Claude CLI","owner":{"pid":4410,"started":"11410"},"provider":"claude","rss_bytes":100663296},
+        {"cpu_percent":0.0,"detail":"no prompt seen, sdk-cli session","label":"Claude CLI","owner":{"pid":4420,"started":"11420"},"provider":"claude","rss_bytes":197132288}
+      ],
       "homes": [
         {"id":"claude-0a9f66380f8f74f2","label":"claude","path":"/home/demo/.claude","present":true,"provider":"claude"},
         {"id":"codex-927ea2de9834d4ce","label":"codex-work","path":"/home/demo/.codex-work","present":true,"provider":"codex"},

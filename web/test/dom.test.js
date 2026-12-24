@@ -921,7 +921,10 @@ test("PROJECTS opens the sessions of a folder and returns to the overview when i
 });
 
 test("RESOURCES names its columns, says which one sorts it, and keeps the lines that say the same", () => {
-  const { at, show } = page();
+  let ended = false;
+  const { at, show } = page((snapshot) => {
+    if (ended) snapshot.agents = snapshot.resources = [];
+  });
   show(START_MS);
   assert.equal(at.resourcesPane.hidden, false);
   assert.equal(at.resourcesTitle.textContent, "RESOURCES");
@@ -944,4 +947,7 @@ test("RESOURCES names its columns, says which one sorts it, and keeps the lines 
   show(START_MS, 3, NOTHING, new Set(), { resources: "mem" });
   assert.deepEqual(heads(), [...plain(["CPU"]), ["MEM↓", "col", "descending"], ...plain(["MEM SHARE"]), ...rest]);
   assert.deepEqual(at.resources.children[2]?.children.slice(0, 3).map((cell) => cell.textContent), ["0.0%", "380M", "━━━━━━━━━━  12%"]);
+  ended = true;
+  show(START_MS, 4, NOTHING, new Set(), { resources: "mem" });
+  assert.deepEqual(heads()?.map(([label]) => label), ["CPU", "MEM↓", "MEM SHARE", "PID", "PROVIDER", "PROCESS"]);
 });
