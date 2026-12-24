@@ -391,7 +391,10 @@ function clearFilter() {
   if (from === filter || from === filterClear) toRow(tabStop(selection, ids));
   if (seen) intoView();
 }
-filter.addEventListener("blur", () => { parkedFilter = false; });
+filter.addEventListener("blur", () => {
+  // Switching tabs can blur the field without moving the focus in this page.
+  if (document.activeElement !== filter) parkedFilter = false;
+});
 filter.addEventListener("click", () => { parkedFilter = false; });
 filter.addEventListener("input", () => {
   if (parkedFilter) pane.scrollIntoView();

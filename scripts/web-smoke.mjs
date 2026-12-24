@@ -902,6 +902,10 @@ async function linesByKey(tab, dir) {
   const away = await evaluate(tab, stands);
   await rewritten(tab, (s) => (s.agents = []), async () => {
     check(same(away, ["timeline-head", false]) && (await evaluate(tab, 'document.activeElement.id === "filter" && scrollY === 0')), "losing TIMELINE leaves a reader at the top of the page");
+    // Losing the window's focus leaves the document's active element in place.
+    await evaluate(tab, `document.activeElement.dispatchEvent(new FocusEvent("blur"));
+      document.activeElement.dispatchEvent(new FocusEvent("focus"))`);
+    check(await evaluate(tab, "scrollY === 0"), "returning to the tab keeps the reader at the top");
   });
   check(await evaluate(tab, 'document.activeElement.id === "filter" && scrollY === 0'), "returning sessions leave the reader there too");
   await tab.send("Input.insertText", { text: "scout" });
