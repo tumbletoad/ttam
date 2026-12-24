@@ -739,6 +739,24 @@ fn a_taller_window_keeps_the_stalled_source_before_widening_the_margins() {
 }
 
 #[test]
+fn a_warning_gives_up_nothing_more_when_cards_widen_the_margins() {
+    let s = demo();
+    let mut context = ctx(Palette::Mono, false);
+    context.waiting = Some(ttam_core::watch::Stall::told("codex:spare", NOW));
+    for width in 60..=140 {
+        let [compact, cards] = [12, 13].map(|height| {
+            let mut state = UiState::new();
+            let buf = render_with(&s, &mut state, &context, width, height, NOW + 9_000);
+            let top = lines(&buf).remove(0);
+            top.split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(cards, compact, "{width}");
+    }
+}
+
+#[test]
 fn a_short_stall_keeps_the_count_labels_when_the_subject_fits() {
     let s = demo();
     let mut state = UiState::new();
