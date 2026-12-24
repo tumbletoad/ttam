@@ -2,23 +2,14 @@ use super::test_support::*;
 use super::*;
 
 pub(super) fn process(executable: &str, args: &[&str]) -> ProcessInfo {
-    ProcessInfo {
-        key: ProcessKey {
+    ProcessInfo::new(
+        ProcessKey {
             pid: 100,
             started: 123,
         },
-        parent_pid: None,
-        launcher: None,
-        executable: PathBuf::from(executable),
-        args: args.iter().map(|s| s.to_string()).collect(),
-        cwd: None,
-        started_at_ms: 0,
-        start_uncertainty_ms: 0,
-        cpu_percent: None,
-        rss_bytes: 0,
-        suspended: false,
-        provider_home: None,
-    }
+        executable,
+        args.iter().map(|s| s.to_string()).collect(),
+    )
 }
 
 /// The live window for this test process ends at or before now and
