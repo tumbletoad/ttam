@@ -110,27 +110,38 @@ fn environment_value<'a>(entries: &'a [u8], name: &str) -> Option<&'a [u8]> {
 
 /// The process's start ticks and its CPU time, from one read of its `stat`.
 pub(super) fn identity(pid: u32) -> io::Result<Option<(u64, Option<CpuReading>)>> {
-    let stat = match fs::File::open(format!("/proc/{pid}/stat")) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+    let Some(stat) = stat_of(fs::File::open(format!("/proc/{pid}/stat")))? else {
+        return Ok(None);
     };
-    let mut value = String::new();
-    stat.take(16_385).read_to_string(&mut value)?;
     let at = std::time::Instant::now();
-    if value.len() > 16_384 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "process stat exceeded limit",
-        ));
-    }
-    Ok(parse_linux_stat(&value).map(|(started, ticks)| {
+    Ok(parse_linux_stat(&stat).map(|(started, ticks)| {
         let cpu = ticks.zip(clock_tick()).map(|(ticks, hz)| CpuReading {
             cpu_ms: u64::try_from(u128::from(ticks) * 1_000 / u128::from(hz)).unwrap_or(u64::MAX),
             at,
         });
         (started, cpu)
     }))
+}
+
+/// What a process's `stat`, as it was opened, says. `None` once the process
+/// is gone: then the open finds no file, and a read of a file opened before
+/// finds no process.
+fn stat_of(opened: io::Result<fs::File>) -> io::Result<Option<String>> {
+    let mut stat = String::new();
+    match opened.and_then(|file| file.take(16_385).read_to_string(&mut stat)) {
+        Ok(length) if length > 16_384 => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "process stat exceeded limit",
+        )),
+        Ok(_) => Ok(Some(stat)),
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(libc::ESRCH) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// A pidfd checked to hold the process a key names: see [`super::arm`].
@@ -389,6 +400,23 @@ mod tests {
             .map(|arg| arg.into_string().unwrap())
             .collect();
         assert_eq!(args[args.len() - 4..], ["agy", "--log-file", "", "acp"]);
+    }
+
+    /// A process can end between the open of its `stat` and the read.
+    #[test]
+    fn a_process_that_ends_before_its_stat_is_read_is_gone() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let open = || fs::File::open(format!("/proc/{}/stat", child.id()));
+        let (running, ended) = (open(), open());
+        let read = stat_of(running);
+        // Our own child only, through its handle.
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(read.unwrap().is_some());
+        assert_eq!(stat_of(ended).unwrap(), None);
     }
 
     #[test]
