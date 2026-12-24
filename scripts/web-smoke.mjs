@@ -482,25 +482,31 @@ async function capture(tab, file, whole = false) {
   writeFileSync(file, Buffer.from(data, "base64"));
 }
 
-/** Presses `key` as a keyboard does, and holds it for `ms`. @param {any} tab @param {string} key @param {number} [ms] */
-async function press(tab, key, ms = 0) {
+/** Presses `key` as a keyboard does. @param {any} tab @param {string} key @param {() => Promise<void>} [hold] */
+async function press(tab, key, hold) {
   const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, " ": 32, "?": 191, w: 87 };
   const code = /** @type {Record<string, number>} */ (codes)[key];
   const name = key === " " ? "Space" : key === "?" ? "Slash" : key;
   const text = key === "Enter" ? { text: "\r" } : key.length === 1 ? { text: key } : {};
   await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: name, windowsVirtualKeyCode: code, ...text });
-  await sleep(ms);
-  await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: name, windowsVirtualKeyCode: code });
+  try {
+    await (hold?.() ?? sleep(0));
+  } finally {
+    await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: name, windowsVirtualKeyCode: code });
+  }
   await afterPaint(tab, `press ${JSON.stringify(key)}`);
 }
 
-/** Clicks the middle of the element `selector` names, scrolled into view, and holds the button for `ms`. @param {any} tab @param {string} selector @param {number} [ms] */
-async function click(tab, selector, ms = 0) {
+/** Clicks the middle of `selector`, scrolled into view. @param {any} tab @param {string} selector @param {() => Promise<void>} [hold] */
+async function click(tab, selector, hold) {
   const box = await evaluate(tab, `(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({ block: "nearest" }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
   const mouse = (/** @type {string} */ type) => tab.send("Input.dispatchMouseEvent", { type, x: box[0], y: box[1], button: "left", clickCount: 1 });
   await mouse("mousePressed");
-  await sleep(ms);
-  await mouse("mouseReleased");
+  try {
+    await (hold?.() ?? sleep(0));
+  } finally {
+    await mouse("mouseReleased");
+  }
   await afterPaint(tab, `click ${selector}`);
 }
 
@@ -818,19 +824,31 @@ async function linesByKey(tab, dir) {
       check((await evaluate(tab, DETAILS)) === null, `${width}px: where Escape closes DETAILS`);
       await press(tab, key);
       let answers = 0;
-      const changing = (/** @type {any} */ s) => ((answers += 1), s.agents.forEach((/** @type {any} */ agent) => (agent.name += ` ${answers}`)));
+      const changing = (/** @type {any} */ s) => {
+        answers += 1;
+        for (const agent of s.agents) agent.name += ` #${answers}`;
+      };
       const line = `#${name} tr:has([id="${lines[1][0]}"])`;
+      const label = `document.getElementById(${JSON.stringify(lines[1][0])})?.textContent`;
+      let beforePress = 0;
+      const hold = async () => {
+        beforePress = answers;
+        const text = await evaluate(tab, label);
+        await Promise.all([sleep(1200), renewed(tab, true)]);
+        check(answers > beforePress && text && (await evaluate(tab, label)) === text, `${width}px: ${name} keeps the pressed line while a new answer arrives`);
+      };
+      const updated = async () => Number((await evaluate(tab, DETAILS))?.match(/ #(\d+)$/)?.[1]) > beforePress;
       await rewritten(tab, changing, async () => {
-        await click(tab, line, 1200);
+        await click(tab, line, hold);
         const clicked = await evaluate(tab, `document.querySelector("#agents [data-chosen]:focus")?.dataset.rowId ?? null`);
-        check(clicked === lines[1][1], `${width}px: a click on a line of ${name} that is new before the release chooses its session (${clicked})`);
+        check(clicked === lines[1][1] && (await updated()), `${width}px: a click on a line of ${name} chooses its session with the new DETAILS (${clicked})`);
         await press(tab, "Escape");
         const left = await evaluate(tab, stands);
         check(same(left, [lines[1][1], true]), `${width}px: and Escape goes on from its row (${left.join(", ")})`);
         await evaluate(tab, `document.getElementById(${JSON.stringify(lines[1][0])}).focus()`);
-        await press(tab, " ", 1200);
+        await press(tab, " ", hold);
         const spaced = await evaluate(tab, stands);
-        check(same(spaced, [lines[1][1], true]), `${width}px: and so does the Space key (${spaced.join(", ")})`);
+        check(same(spaced, [lines[1][1], true]) && (await updated()), `${width}px: and so does the Space key (${spaced.join(", ")})`);
       });
       await press(tab, "Escape");
       await press(tab, key);
@@ -878,7 +896,7 @@ async function eventLines(tab, dir) {
       const more = (await evaluate(tab, `document.querySelectorAll("#events li").length`)) - shown;
       check(more === 1 && (await evaluate(tab, stands)) === `${lines.at(-1)[0]} true`, `${width}px: nor does one more event cut it off (${more} more)`);
       await evaluate(tab, "scrollTo(0, 0)");
-      await sleep(1500);
+      await renewed(tab);
       check((await evaluate(tab, "scrollY")) === 0, `${width}px: nor does it come back once it is scrolled away`);
     });
     await evaluate(tab, `document.getElementById(${JSON.stringify(first[0])}).focus()`);
@@ -1006,11 +1024,22 @@ async function choose(tab, dir) {
   await tab.send("Emulation.clearDeviceMetricsOverride");
 }
 
-/** Waits until the page shows a snapshot that was asked for from now on. @param {any} tab */
-async function renewed(tab) {
-  const from = tab.generations.length;
-  for (let waited = 0; tab.generations.length < from + 2 && waited < LIVE_MS; waited += 50) await sleep(50);
-  await sleep(300);
+/**
+ * An answer already on its way can belong to the preceding test. Wait for a
+ * new request to finish and the page to draw it, unless a press holds the draw.
+ * @param {any} tab @param {boolean} [pressed]
+ */
+async function renewed(tab, pressed = false) {
+  const since = await evaluate(tab, "performance.now()");
+  const ready = await waitFor(tab, `(() => {
+    const reply = performance.getEntriesByName(location.origin + "/api/snapshot", "resource").at(-1);
+    const render = performance.getEntriesByName("render", "measure").at(-1);
+    if (!(reply?.startTime > ${since} && reply.responseStatus === 200)) return null;
+    const drawn = render?.startTime >= reply.responseEnd && document.getElementById("status").dataset.status === "live";
+    return ${pressed} || drawn || null;
+  })()`, LIVE_MS);
+  if (!ready) throw new Error(`${tab.name}: no new snapshot${pressed ? "" : " drawn"} within ${LIVE_MS} ms`);
+  await afterPaint(tab, "a snapshot");
 }
 
 /**
@@ -1019,17 +1048,22 @@ async function renewed(tab) {
  * @param {any} tab @param {(snapshot: any) => void} change @param {() => Promise<void>} run
  */
 async function rewritten(tab, change, run) {
-  tab.rewrite = change;
+  let changed = false;
+  tab.rewrite = (/** @type {any} */ snapshot) => {
+    change(snapshot);
+    changed = true;
+  };
   await tab.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/snapshot", requestStage: "Response" }] });
-  await renewed(tab);
   try {
+    await renewed(tab);
+    if (!changed) throw new Error(`${tab.name}: the snapshot was not rewritten`);
     await run();
   } finally {
     tab.rewrite = null;
     await Promise.all(tab.rewriting);
     await tab.send("Fetch.disable");
-    await sleep(1500);
   }
+  await renewed(tab);
 }
 
 /** `text` repeated to `length` characters. @param {string} text @param {number} length */
