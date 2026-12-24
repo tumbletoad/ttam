@@ -525,7 +525,7 @@
         },
         "output": {
           "anyOf": [{ "$ref": "#/$defs/AccountOutput" }, { "type": "null" }],
-          "description": "What the agents of the home wrote in the last hour while it was signed in to this account, as output_last_hour of Usage counts it. A home found signed in to another account starts over with the next minute. null while no session of the home is counted, and where it is not known which account is signed in."
+          "description": "What the agents of the home wrote in the last hour while it was signed in to this account, as output_last_hour of Usage counts it. A home found signed in to another account starts over with the next minute, and has null until then. null also while no session of the home is counted, while its sign-in cannot be read or names no account, and in a usage report."
         }
       }
     },

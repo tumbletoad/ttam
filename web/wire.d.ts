@@ -264,7 +264,7 @@ export type AccountUsage = {
   readonly status: AccountStatus;
   /** The usage resets of a Claude account, a fact of its own beside its usage. null where they are not asked, and before the first read has finished while the home's sign-in check succeeds. An object can come before any request was made, when the sign-in check or the read of the sign-in failed, the sign-in is not read here, or the read asked nothing. */
   readonly reset_credits: ResetCredits | null;
-  /** What the agents of the home wrote in the last hour while it was signed in to this account, as output_last_hour of Usage counts it. A home found signed in to another account starts over with the next minute. null while no session of the home is counted, and where it is not known which account is signed in. */
+  /** What the agents of the home wrote in the last hour while it was signed in to this account, as output_last_hour of Usage counts it. A home found signed in to another account starts over with the next minute, and has null until then. null also while no session of the home is counted, while its sign-in cannot be read or names no account, and in a usage report. */
   readonly output: AccountOutput | null;
 };
 

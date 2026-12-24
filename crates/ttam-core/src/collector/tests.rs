@@ -983,7 +983,8 @@ fn a_missing_home_is_noted_only_while_it_is_missing() {
 }
 
 /// What was written before a home was found signed in to another account is
-/// not told of that one, also where the session has ended.
+/// not told of that one, also where the session has ended, and nothing is
+/// while nobody can tell the account.
 #[test]
 fn an_account_has_nothing_of_the_one_before_it() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1019,11 +1020,15 @@ fn an_account_has_nothing_of_the_one_before_it() {
         let snapshot = collector.collect_from(processes, Instant::now(), UsageMode::Cached);
         let ended = snapshot.ended_sessions[0].output_last_hour;
         let output = snapshot.account_usage[0].output.as_ref();
-        (ended, output.map_or(0, |output| output.output_last_hour))
+        (ended, output.map(|output| output.output_last_hour))
     };
-    assert_eq!(wrote(), (Some(600), 600));
+    assert_eq!(wrote(), (Some(600), Some(600)));
+    std::fs::write(home.path.join("auth.json"), "{").unwrap();
+    assert_eq!(wrote(), (Some(600), None));
+    sign_in("synthetic-account");
+    assert_eq!(wrote(), (Some(600), Some(600)));
     sign_in("another-synthetic-account");
-    assert_eq!(wrote(), (Some(600), 0));
+    assert_eq!(wrote(), (Some(600), None));
 }
 
 #[test]

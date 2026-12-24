@@ -660,9 +660,10 @@ What the agents of an entry's home wrote in the last hour while the home was sig
 account, as [`output_last_hour`](#usage) counts it. TTAM goes by the home's saved sign-in: when it
 finds another account there, the entry starts over with the next minute, or after a time in which
 nobody can place the tokens. A session that still runs on the sign-in before counts for the new
-account from then on. null while no session of the home is counted, so also in one-shot output and
-in a [usage report](#usage-report), and where it is not known which account is signed in. For an
-account with several homes, add up its entries.
+account from then on. null while no session of the home is counted, so also in one-shot output,
+until that next minute, and while the sign-in cannot be read or names no account. A
+[usage report](#usage-report) has no sessions, so there it is always null. For an account with
+several homes, add up its entries.
 
 | Field | Type | Meaning |
 |---|---|---|

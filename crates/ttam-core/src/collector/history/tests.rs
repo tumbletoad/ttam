@@ -874,6 +874,43 @@ fn an_account_tells_which_sessions_wrote_on_it() {
     }
 }
 
+/// One reading of a session says nothing of what is new in its home, also
+/// where a session of another home has been read twice.
+#[test]
+fn an_account_waits_for_the_second_reading_of_a_session_of_its_home() {
+    use crate::kill::test_support::{NOW, row};
+    let mut history = History::default();
+    for (minute, homes, counted) in [
+        (0, &["one"][..], [false, false]),
+        (1, &["one", "two"], [true, false]),
+        (2, &["one", "two"], [true, true]),
+    ] {
+        let mut snapshot = crate::demo::snapshot_at(NOW + minute * 60_000);
+        let rows = homes.iter().map(|&home| {
+            let mut row = row(home, home, 30, None, RowKind::Session);
+            row.home_id = home.into();
+            row
+        });
+        snapshot.agents = rows.collect();
+        snapshot.account_usage.truncate(2);
+        for (account, home) in snapshot.account_usage.iter_mut().zip(["one", "two"]) {
+            (account.home_id, account.output) = (home.into(), None);
+        }
+        let written = homes.iter().map(|&home| (home.into(), Written::default()));
+        history.record(
+            &mut snapshot,
+            &written.collect(),
+            false,
+            &Held::default(),
+            &Paused::default(),
+        );
+        let (accounts, agents) = (&mut snapshot.account_usage, &snapshot.agents);
+        history.attribute(accounts, agents, snapshot.captured_at_ms, |_, _| Some(0));
+        let told = accounts.iter().map(|account| account.output.is_some());
+        assert_eq!(told.collect::<Vec<_>>(), counted, "{minute}");
+    }
+}
+
 /// The pass in which the session ends cannot tell of its subagent. What
 /// that wrote is told once: by the session if it comes back before the
 /// subagent ends, and else by the subagent itself.

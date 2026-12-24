@@ -390,8 +390,7 @@ impl Collector {
             |provider, home_id| {
                 let mut homes = homes[provider].iter();
                 let home = homes.find(|home| home.id(provider) == home_id)?;
-                let (_, since_ms) = self.sign_ins.signed_in(provider, home, &mut looks)?;
-                Some(since_ms)
+                self.sign_ins.signed_in_since(provider, home, &mut looks)
             },
         );
         snapshot.collection_ms = began.elapsed().as_millis() as u64;
