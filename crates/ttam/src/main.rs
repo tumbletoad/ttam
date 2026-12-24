@@ -53,15 +53,15 @@ const USAGE: &str = "Account usage";
 /// list.
 #[derive(Args, Default)]
 struct Options {
-    /// Time between two collections (default 1, on Windows 3).
+    /// Time between collections (default 1, on Windows 3).
     ///
     /// Between 0.25 and 60 seconds.
     #[arg(short = 'i', long, value_name = "SECONDS", value_parser = interval_seconds)]
     interval: Option<f64>,
-    /// Colours of the live view.
+    /// Colours of the live view: auto, dark, light or ansi.
     ///
     /// Auto follows the terminal's background where it can be told.
-    #[arg(long, value_parser = ["auto", "dark", "light", "ansi"])]
+    #[arg(long, value_parser = ["auto", "dark", "light", "ansi"], hide_possible_values = true)]
     theme: Option<String>,
     /// Show invented data and read no process or agent home.
     #[arg(long)]
@@ -86,16 +86,17 @@ struct Options {
         long,
         value_name = "ID:LABEL=PATH",
         help_heading = HOMES,
-        help = home_help(),
-        long_help = home_help() + " to the ones found: its ID, the label to show and its folder. Repeat for more.",
+        help = "Add a home, such as claude:work=/srv/claude",
+        long_help = home_help(),
         value_parser = OsStringValueParser::new().try_map(|v| HomeArg::parse(&v))
     )]
     home: Vec<HomeArg>,
     /// Ask the providers how much of each plan is used.
     ///
-    /// On by default in the live view, `ttam web`, `ttam usage` and `ttam
-    /// query`. With this option the others ask too, and all of them whatever
-    /// `[usage] live` says. No model call is made. A provider with
+    /// The live view, `ttam web` and `ttam usage` do so by default, and `ttam
+    /// query` for a request with `"usage":"live"`. With this option `ttam
+    /// stream` and the reports that print once do so too. It overrides
+    /// `[usage] live = false`. No model call is made. A provider with
     /// `usage = false` in its table stays off.
     #[arg(long, help_heading = USAGE)]
     live_usage: bool,
@@ -287,8 +288,12 @@ fn long_about() -> String {
     )
 }
 fn home_help() -> String {
-    let ids = ttam_core::providers::joined(|spec| spec.id, "or");
-    format!("Add a home of {ids}")
+    let ids = ttam_core::providers::joined_where(|p| p.spec().takes_homes(), |spec| spec.id, "or");
+    format!(
+        "Add a home, such as claude:work=/srv/claude.
+
+First the agent app, which is {ids}, then the label to show and the folder. Repeat for more."
+    )
 }
 fn binary_help() -> String {
     let ids =
@@ -352,7 +357,9 @@ enum Command {
     /// Print how much of each account's plan is used.
     #[command(long_about = usage_about())]
     Usage {
-        /// Read only cached usage: start no provider process and make no request.
+        /// Show saved readings only.
+        ///
+        /// Start no provider process and make no request.
         #[arg(long)]
         cached: bool,
         #[command(flatten)]
@@ -902,13 +909,23 @@ mod tests {
         }
     }
 
-    /// The short help says each option in one line, under a heading of what
-    /// it is for.
+    /// At 80 columns the short help says each option in one line, under a
+    /// heading of what it is for.
     #[test]
     fn the_short_help_has_a_line_for_each_option() {
         let line = command_line();
+        let help = line.clone().term_width(80).render_help().to_string();
+        for (heading, option) in [
+            (OUTPUT, "--once"),
+            (HOMES, "--home <ID:LABEL=PATH>"),
+            (USAGE, "--live-usage"),
+        ] {
+            let (_, part) = help.split_once(&format!("\n{heading}:\n")).unwrap();
+            let part = part.split("\n\n").next().unwrap();
+            assert!(part.contains(option), "{heading}: {help}");
+        }
         for command in std::iter::once(&line).chain(line.get_subcommands()) {
-            let help = command.clone().term_width(100).render_help().to_string();
+            let help = command.clone().term_width(80).render_help().to_string();
             let (_, options) = help.split_once("\nOptions:\n").unwrap();
             for line in options.lines().filter(|line| line.starts_with(' ')) {
                 assert!(line.trim_start().starts_with('-'), "{help}");
@@ -931,6 +948,17 @@ mod tests {
             let mut wide: Vec<u16> = prefix.encode_utf16().collect();
             wide.push(0xd800);
             std::ffi::OsString::from_wide(&wide)
+        }
+    }
+
+    /// The Cursor CLI has one home, so none is added for it.
+    #[test]
+    fn the_help_names_the_apps_that_take_a_home() {
+        let help = home_help();
+        for provider in ttam_core::model::Provider::ALL {
+            let id = provider.id();
+            let taken = options(&["--home", &format!("{id}:work=/w")]).is_ok();
+            assert_eq!(help.contains(&format!(" {id}")), taken, "{id}: {help}");
         }
     }
 
