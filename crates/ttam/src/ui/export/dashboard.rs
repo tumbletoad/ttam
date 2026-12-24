@@ -222,7 +222,7 @@ pub(super) fn spacing_and_panes(out: &mut Vec<Scenario>, demo: &Snapshot) {
     );
 }
 
-pub(super) fn details(out: &mut Vec<Scenario>, demo: &Snapshot) {
+pub(super) fn details_and_events(out: &mut Vec<Scenario>, demo: &Snapshot) {
     // A first selection where DETAILS does not fit says so.
     out.push(
         Scenario::new("dark-100x24-details", demo.clone(), 100, 24).with(vec![Step::Key(Down)]),

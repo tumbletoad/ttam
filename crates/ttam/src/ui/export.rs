@@ -242,7 +242,7 @@ pub fn scenarios() -> Vec<Scenario> {
     dashboard::plan_limits(&mut out, &demo, now);
     dashboard::columns(&mut out, &demo, now);
     dashboard::spacing_and_panes(&mut out, &demo);
-    dashboard::details(&mut out, &demo);
+    dashboard::details_and_events(&mut out, &demo);
     dashboard::context(&mut out, &demo);
     panes::end_and_help(&mut out, &demo);
     panes::history(&mut out, &demo, now);
