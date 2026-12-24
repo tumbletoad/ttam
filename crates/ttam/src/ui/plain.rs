@@ -161,10 +161,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     }
     let usage_at = snapshot.usage_at_ms.unwrap_or(at_ms);
     if snapshot.account_usage.is_empty() {
-        let _ = writeln!(
-            out,
-            "\nUsage:\n  no readings · `--live-usage` asks the providers"
-        );
+        let _ = writeln!(out, "\nUsage:\n  no readings");
     } else {
         let _ = writeln!(
             out,

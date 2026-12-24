@@ -60,8 +60,7 @@ fn a_report_with_nothing_to_show_names_no_cause() {
         assert!(t.contains("No usage readings.   "), "{t}");
     }
     let once = format_once(&s);
-    let usage = "\nUsage:\n  no readings · `--live-usage` asks the providers\n";
-    assert!(once.contains(usage), "{once}");
+    assert!(once.contains("\nUsage:\n  no readings\n"), "{once}");
     s.resources.clear();
     assert!(format_once(&s).contains("\nresources: not measured\n"));
     s.agents.clear();
