@@ -737,7 +737,8 @@ async function linesByKey(tab, dir) {
     const inside = ({ top, bottom }) => top > -1 && bottom < innerHeight + 1;
     const row = document.activeElement.getBoundingClientRect();
     const parts = [...document.querySelectorAll("#details-heading, #details > *")].map((part) => inside(part.getBoundingClientRect()));
-    return { row: inside(row), top: row.top < 40, parts, high: document.getElementById("details-pane").offsetHeight > innerHeight };
+    const pane = document.getElementById("details-pane").getBoundingClientRect();
+    return { row: inside(row), top: row.top < 40, parts, high: pane.height > innerHeight, start: pane.top > -1 && pane.top < 40 };
   })()`;
   for (const [width, height] of [[1440, 900], [320, 640]]) {
     await resize(tab, width, height);
@@ -746,7 +747,14 @@ async function linesByKey(tab, dir) {
       await evaluate(tab, `window.scrollTo(0, 0), document.querySelector('[data-row-id="${from}"]').focus()`);
       await press(tab, key);
       const lines = await evaluate(tab, `[...document.querySelectorAll("#${name} .leads")].map((button) => [button.id, button.dataset.row])`);
-      for (const down of ["End", "Home", "ArrowDown", "ArrowDown"]) await press(tab, down);
+      for (const [first, line] of [["End", lines.at(-1)], ["Home", lines[0]]]) {
+        await press(tab, first);
+        const to = await evaluate(tab, stands);
+        check(same(to, [line[0], true]), `${width}px: ${first} goes there at once in ${name} (${to.join(", ")})`);
+        await press(tab, key);
+        await press(tab, key);
+      }
+      for (let n = 0; n < 3; n += 1) await press(tab, "ArrowDown");
       const at = await evaluate(tab, stands);
       check(lines.length > 3 && same(at, [lines[2][0], true]), `${width}px: the arrow keys go along the lines of ${name} (${at.join(", ")})`);
       if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x${height}-${name}-line.png`));
@@ -771,6 +779,7 @@ async function linesByKey(tab, dir) {
       await press(tab, "Escape");
       const back = await evaluate(tab, stands);
       check(same(back, [from, true]), `${width}px: Escape goes back from a line of ${name} (${back.join(", ")})`);
+      await evaluate(tab, "document.activeElement.blur(), window.scrollTo(0, 0)");
       await press(tab, key);
       for (let n = 0; n < 3; n += 1) await press(tab, "ArrowDown");
       await press(tab, "Enter");
@@ -778,10 +787,15 @@ async function linesByKey(tab, dir) {
       const led = await evaluate(tab, stands);
       const open = await evaluate(tab, `document.getElementById("${name}").checkVisibility()`);
       check(chosen === row && same(led, [row, true]) && open && (await evaluate(tab, DETAILS)) !== null, `${width}px: Enter on a line of ${name} goes to its session with its DETAILS (${chosen}, ${led.join(", ")})`);
-      await press(tab, "Escape");
       await press(tab, key);
       const again = await evaluate(tab, stands);
       check(same(again, [id, true]), `${width}px: ${key} goes back from it to the line of ${name} (${again.join(", ")})`);
+      await press(tab, "Escape");
+      const closed = [await evaluate(tab, stands), await evaluate(tab, `document.getElementById("${name}").checkVisibility()`), (await evaluate(tab, DETAILS)) !== null];
+      check(same(closed, [[row, true], false, true]), `${width}px: and Escape from there to the session (${closed.join(", ")})`);
+      await press(tab, "Escape");
+      check((await evaluate(tab, DETAILS)) === null, `${width}px: where Escape closes DETAILS`);
+      await press(tab, key);
       let answers = 0;
       const changing = (/** @type {any} */ s) => ((answers += 1), s.agents.forEach((/** @type {any} */ agent) => (agent.name += ` ${answers}`)));
       const line = `#${name} tr:has([id="${lines[1][0]}"])`;
@@ -810,7 +824,7 @@ async function linesByKey(tab, dir) {
       for (const line of [lines[0], lines.at(-1)]) {
         await click(tab, `#${name} tr:has([id="${line}"])`);
         const clicked = await evaluate(tab, shown);
-        check(clicked.parts.slice(0, clicked.high ? 2 : undefined).every(Boolean), `${width}x${height}: a click on a line of ${name} shows ${clicked.high ? "the start" : "all"} of DETAILS (${clicked.parts.join(", ")}; the row ${clicked.row})`);
+        check(clicked.high ? clicked.start && clicked.parts[1] : clicked.parts.every(Boolean), `${width}x${height}: a click on a line of ${name} shows ${clicked.high ? "the start" : "all"} of DETAILS (${clicked.parts.join(", ")}; the row ${clicked.row})`);
         await evaluate(tab, `document.getElementById(${JSON.stringify(line)}).focus()`);
         await press(tab, "Enter");
         const entered = await evaluate(tab, shown);
@@ -1760,16 +1774,19 @@ async function wholePage(session) {
   check(cleaned === true, "the link pasted into the open tab loses its fragment");
   check((await waitStatus(one, ["live"], LIVE_MS)) !== null && one.requests.slice(asked).some((r) => r.url === "/api/setup"), "and the page starts again from setup, live");
 
-  // Another run's link: what the run before showed goes at once, and an
-  // answer whose mark is not the new link's ends that link.
+  // Another run's link: what the run before showed goes at once, also under a
+  // press that never ends, and an answer whose mark is not the new link's ends
+  // that link.
   await resize(one, 1440, 900);
   await click(one, `[data-row-id="${FIRST_ROW}"]`);
   check((await evaluate(one, DETAILS)) !== null, "a row of the run is chosen");
+  await evaluate(one, `window.presses = setInterval(() => dispatchEvent(new PointerEvent("pointerdown")), 500), dispatchEvent(new PointerEvent("pointerdown"))`);
   await navigate(one, `${origin}/#token=${token}&run=${"5".repeat(64)}`);
   const other = await waitStatus(one, ["no_token"], LIVE_MS);
   const rowsLeft = await evaluate(one, `[...document.querySelectorAll("#agents [data-row-id]")].filter((row) => row.checkVisibility()).length`);
   const chosenLeft = await evaluate(one, DETAILS);
   check(other !== null && rowsLeft === 0 && chosenLeft === null, `another run's link shows none of the run before (${rowsLeft} rows, DETAILS ${chosenLeft})`);
+  await evaluate(one, `clearInterval(window.presses), dispatchEvent(new PointerEvent("pointerup"))`);
   // Past the page's pace of asking again.
   const sent = one.requests.length;
   await sleep(3000);

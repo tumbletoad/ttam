@@ -169,24 +169,22 @@ function rowOf(target) {
 }
 
 /**
- * Chooses, and is the one place that says what is in the window after that.
- * A key goes over the rows, so its row is. A click asks for DETAILS: all of
- * it is, or its first section where it is higher than the window. A key on a
- * line of another pane asks for its session: the row is. The other of the row
- * and DETAILS is there too as far as it has room.
- * @param {import("./selection.js").Selection} next @param {"key" | "click" | "line"} by
+ * Chooses, and is the one place that says what is in the window after that:
+ * - `details`: all of DETAILS, or its start where it is higher than the
+ *   window, and the row too where both have room;
+ * - `both`: the row, with as much of DETAILS as has room;
+ * - `row`: the row alone, for the keys that go over the rows.
+ * @param {import("./selection.js").Selection} next @param {"details" | "both" | "row"} shows
  */
-function choose(next, by) {
+function choose(next, shows) {
   selection = next;
   render();
   const row = next.focus === null ? null : draw.row(next.focus);
   if (row === null) return;
-  // Each comes into view in this order, and the last one stays there.
-  /** @type {Element[]} */
-  let parts = [row];
-  if (by === "click") parts = [row, detailsPane.offsetHeight > innerHeight ? detailsPane.querySelector("section") ?? row : detailsPane];
-  else if (by === "line") parts = [detailsPane, row];
-  row.focus({ preventScroll: parts.at(-1) !== row });
+  row.focus({ preventScroll: true });
+  // Each comes into view in this order, and the last one stays there: its
+  // start, where it is higher than the window.
+  const parts = { details: [row, detailsPane], both: [detailsPane, row], row: [row] }[shows];
   for (const part of parts) part.scrollIntoView({ block: "nearest" });
 }
 
@@ -202,7 +200,7 @@ document.addEventListener("keydown", (event) => {
     noticeEnds = setTimeout(() => write(notice, ""), 5000);
     return;
   }
-  choose(next, "key");
+  choose(next, "details");
 });
 
 /** Gives `was` the focus again, or what is written anew in its place, or the page's start where it is gone or was nothing. @param {Element | null} was */
@@ -262,9 +260,11 @@ function opensOnKey(key, name) {
       pane.scrollIntoView();
       return;
     }
-    // From the session that one of its lines led to, `key` goes back to it.
+    // From the session that one of its lines led to, `key` goes back to it,
+    // and from there Escape to the session.
     const line = led !== null && led.row === rowOf(document.activeElement) ? document.getElementById(led.line) : null;
     if (line !== null && pane.contains(line)) {
+      opened = { focus: null, y: scrollY, seen: inView() };
       line.focus();
       return;
     }
@@ -312,7 +312,7 @@ function leads(name) {
     const row = button?.dataset["row"];
     if (!button || row === undefined || dragged(event)) return;
     led = { row, line: button.id };
-    choose({ focus: row, chosen: row }, event.detail > 0 ? "click" : "line");
+    choose({ focus: row, chosen: row }, event.detail > 0 ? "details" : "both");
   });
 }
 leads("timeline");
@@ -359,11 +359,11 @@ agents.addEventListener("keydown", (event) => {
   const next = afterKey(from === null ? selection : { ...selection, focus: from }, ids, event.key);
   if (next === null) return;
   event.preventDefault();
-  choose(next, "key");
+  choose(next, selection.chosen === null && next.chosen !== null ? "both" : "row");
 });
 agents.addEventListener("click", (event) => {
   const id = rowOf(event.target);
-  if (id !== null) choose(afterPick(selection, id), "click");
+  if (id !== null) choose(afterPick(selection, id), "details");
 });
 // A block opens and closes by a click or tap anywhere outside its details,
 // whose text stays free to select, and by its head's button from the
@@ -553,6 +553,7 @@ for (const type of ["pointerup", "pointercancel", "keyup", "blur"]) addEventList
 
 const page = startPage(window, (view) => {
   held = view;
-  // What the dialog offers is taken back at once, also under a press.
-  if (dialog.open || performance.now() - pressed > PRESS_MS) render();
+  // What the dialog offers and what a run before showed are taken back at
+  // once, also under a press.
+  if (dialog.open || view.line === null || performance.now() - pressed > PRESS_MS) render();
 });

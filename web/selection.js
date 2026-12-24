@@ -23,7 +23,8 @@ export function stepped(at, length, key) {
   const steps = { ArrowDown: 1, ArrowUp: -1, PageDown: PAGE, PageUp: -PAGE, Home: -Infinity, End: Infinity };
   if (!Object.hasOwn(steps, key) || length === 0) return null;
   const step = steps[/** @type {keyof typeof steps} */ (key)];
-  return at === -1 ? (step > 0 ? 0 : length - 1) : Math.min(Math.max(at + step, 0), length - 1);
+  if (at === -1 && Number.isFinite(step)) return step > 0 ? 0 : length - 1;
+  return Math.min(Math.max(at + step, 0), length - 1);
 }
 
 /**
