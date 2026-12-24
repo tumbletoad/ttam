@@ -1319,6 +1319,12 @@ fn theme_and_layout_apply_to_the_running_view() {
 /// changes. A choice goes round all of its values, each as Enter names it.
 #[test]
 fn every_setting_reads_what_it_writes() {
+    let defaults = FileSettings::default();
+    let off = DEFS
+        .iter()
+        .filter(|def| def.value(&defaults) == SettingValue::Bool(false));
+    let off: Vec<&str> = off.map(|def| def.key.as_str()).collect();
+    assert_eq!(off, ["bell", "panes.helpers", "panes.coverage"]);
     for def in DEFS
         .iter()
         .filter(|def| !matches!(def.kind, Kind::ReadOnly))
