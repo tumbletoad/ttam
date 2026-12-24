@@ -5,29 +5,24 @@
 //! `active_sessions.json`. A Grok process that holds no `events.jsonl` is a
 //! short command or a TUI at its trust prompt.
 
-use super::held::{Held, Layout, Ownership, Sessions};
-use crate::model::{
-    Activity, Agent, Conversation, Diagnostic, Home, Liveness, Missed, ProcessInfo, ProcessKey,
-    Prompt, Provider, ProviderResult, RowKind, Usage, Verdict, VerdictStatus,
+use super::held::{
+    HeldCollector, HeldProvider, Layout, Ownership, Row, Sessions, read_json, runs_in, text,
 };
+use crate::model::{
+    Activity, Home, ProcessInfo, ProcessKey, Prompt, Provider, ProviderResult, VerdictStatus,
+};
+use crate::platform::FileOwners;
 use crate::token_usage::lenient;
 use serde::Deserialize;
-use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
-const MAX_SESSIONS: usize = 64;
-/// The most of `summary.json` and of `signals.json` that is read.
-const MAX_META: u64 = 64 * 1024;
 /// The end of `events.jsonl` that is read: Grok writes a `phase_changed`
 /// line for every streamed chunk, so the turn's state is at its end.
 const TAIL: u64 = 64 * 1024;
-const MAX_TEXT: usize = 128;
 /// What a Grok process without a row may still hold.
 const NOT_FOUND: &str = "no session events file of this process was found; a short command and a TUI at its trust prompt hold none, and a session it resumed is looked for among the older sessions and may not be found yet";
-const RESUMED: &str = "limit: a session that a Grok process resumed may not have been found yet";
 
 /// How a Grok process runs, by its arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,12 +148,6 @@ fn surface(process: &ProcessInfo) -> Result<(String, String), &'static str> {
     }
 }
 
-fn text(value: &str) -> Option<String> {
-    let value = crate::model::clean_text(value);
-    let value: String = value.trim().chars().take(MAX_TEXT).collect();
-    (!value.is_empty()).then_some(value)
-}
-
 fn timestamp(value: &str) -> Option<u64> {
     time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
         .ok()
@@ -199,18 +188,6 @@ struct Subagent {
     child_session_id: String,
     subagent_type: Option<String>,
     description: Option<String>,
-}
-
-/// `None` when it is missing, larger than [`MAX_META`] or not understood.
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
-    crate::watch::progress();
-    let file = File::open(path).ok()?;
-    if file.metadata().ok()?.len() > MAX_META {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_META).read_to_end(&mut bytes).ok()?;
-    serde_json::from_slice(&bytes).ok()
 }
 
 /// A line of `events.jsonl`, as far as it is read.
@@ -352,184 +329,65 @@ fn read_tail(path: &Path, since: Option<u64>) -> Option<Tail> {
     })
 }
 
+/// The sessions of the Grok CLI.
 #[derive(Default)]
-pub struct GrokCollector {
-    homes: HashMap<PathBuf, Sessions>,
-}
+pub struct Grok;
 
-/// A session lives in `sessions/<folder>/<id>/`. The folder is the
-/// URL-encoded working directory, or a slug and a hash when that name would
-/// be too long, so any folder may hold sessions.
-const LAYOUT: Layout = Layout {
-    provider: "Grok",
-    dir: "sessions",
-    folder: |_| true,
-    held: "events.jsonl",
-    sign: "events.jsonl",
-    session: "session",
-    file: "session event file",
-    evidence: crate::platform::GROK_OWNER,
-};
+pub type GrokCollector = HeldCollector<Grok>;
 
-impl GrokCollector {
-    pub fn new() -> Self {
-        Self::default()
-    }
+impl HeldProvider for Grok {
+    /// A session lives in `sessions/<folder>/<id>/`. The folder is the
+    /// URL-encoded working directory, or a slug and a hash when that name
+    /// would be too long, so any folder may hold sessions.
+    const LAYOUT: Layout = Layout {
+        provider: Provider::Grok,
+        dir: "sessions",
+        folder: |_| true,
+        held: "events.jsonl",
+        sign: "events.jsonl",
+        session: "session",
+        file: "session events file",
+        evidence: crate::platform::GROK_OWNER,
+        limit: "limit: a session that a Grok process resumed may not have been found yet",
+    };
 
-    /// The rows of the homes the pass reads, with `ask` telling which
-    /// candidates hold the files.
-    fn collect_homes(
-        &mut self,
-        homes: &crate::homes::PassHomes,
-        processes: &[ProcessInfo],
-        stop: &AtomicBool,
-        mut ask: impl FnMut(&[PathBuf], &[ProcessKey]) -> crate::platform::FileOwners,
-    ) -> Vec<(String, ProviderResult)> {
-        self.homes.retain(|path, _| {
-            homes
-                .read
-                .iter()
-                .chain(&homes.unknown)
-                .any(|home| &home.path == path)
-        });
-        for state in self.homes.values_mut() {
-            state.holders.clear();
-        }
-        let mut results = Vec::with_capacity(homes.read.len());
-        for home in &homes.read {
-            if stop.load(Ordering::Relaxed) {
-                break;
-            }
-            let subject = crate::watch::Subject::Home(Provider::Grok, &home.label);
-            let Some(result) = crate::watch::reading(subject, || {
-                let ownership = self.owners_with(home, processes, &mut ask);
-                if stop.load(Ordering::Relaxed) {
-                    return None;
-                }
-                let mut result = self.collect(home, processes, &ownership.sessions);
-                result.diagnostics.splice(0..0, ownership.diagnostics);
-                Some(result)
-            }) else {
-                break;
-            };
-            results.push((home.id(Provider::Grok), result));
-        }
-        results
-    }
-
-    /// The processes that run the home's sessions, by the `events.jsonl`
-    /// each holds open.
-    pub(crate) fn owners_with(
-        &mut self,
+    fn find(
+        sessions: &mut Sessions,
         home: &Home,
-        processes: &[ProcessInfo],
-        ask: impl FnOnce(&[PathBuf], &[ProcessKey]) -> crate::platform::FileOwners,
+        source: &str,
+        processes: &[&ProcessInfo],
+        ask: impl FnOnce(&[PathBuf], &[ProcessKey]) -> FileOwners,
     ) -> Ownership {
-        let ours = |p: &&ProcessInfo| {
-            p.home()
-                .is_some_and(|path| crate::homes::listed(std::slice::from_ref(home), path))
-        };
         let grok: Vec<&ProcessInfo> = processes
             .iter()
-            .filter(|p| crate::platform::provider_for_process(p) == Some(Provider::Grok))
-            .filter(|p| p.provider_home.is_none() || ours(p))
+            .copied()
+            .filter(|p| p.provider_home.is_none() || runs_in(p, home))
             .collect();
         if grok.is_empty() {
             return Ownership::default();
         }
-        self.homes.entry(home.path.clone()).or_default().find(
-            &LAYOUT,
-            &home.path.join(LAYOUT.dir),
-            &format!("grok:{}", home.label),
-            &grok,
-            |_| true,
-            ask,
-        )
+        sessions.find(&Self::LAYOUT, &home.path, source, &grok, |_| true, ask)
     }
 
-    /// The rows of the home's live sessions, each shown through the first
-    /// live process that holds its `events.jsonl`.
-    pub(crate) fn collect(
-        &mut self,
-        home: &Home,
-        processes: &[ProcessInfo],
-        held: &[Held],
-    ) -> ProviderResult {
-        let mut out = ProviderResult::default();
-        let source = format!("grok:{}", home.label);
-        let live: HashMap<ProcessKey, &ProcessInfo> =
-            processes.iter().map(|p| (p.key, p)).collect();
-        let limit = format!("live session limit ({MAX_SESSIONS}) reached; not collected");
-        let mut selected: Vec<(&Held, ProcessKey)> = Vec::new();
-        let mut left_out = false;
-        for session in held {
-            let first = session
-                .holders
-                .iter()
-                .copied()
-                .find(|k| live.contains_key(k));
-            let limited = first.is_some() && selected.len() == MAX_SESSIONS;
-            left_out |= limited;
-            for &holder in &session.holders {
-                let (status, reason) = if !live.contains_key(&holder) {
-                    (
-                        VerdictStatus::Rejected,
-                        "owner no longer matches a live process creation identity",
-                    )
-                } else if limited {
-                    (VerdictStatus::Unknown, limit.as_str())
-                } else if Some(holder) != first {
-                    (
-                        VerdictStatus::Rejected,
-                        "another process holds the same session events file",
-                    )
-                } else {
-                    selected.push((session, holder));
-                    continue;
-                };
-                out.verdict(
-                    Verdict::new(Provider::Grok, "session owner", status, reason)
-                        .process(holder)
-                        .session(session.id.clone())
-                        .detail(session.evidence),
-                );
-            }
-        }
-        if left_out {
-            out.diagnostics.push(Diagnostic::warning(
-                &source,
-                format!("More than {MAX_SESSIONS} live Grok sessions; the others are not shown."),
-            ));
-        }
-        let state = self.homes.entry(home.path.clone()).or_default();
-        state.holders = held
-            .iter()
-            .flat_map(|session| session.holders.iter().copied())
-            .filter(|key| live.contains_key(key))
-            .collect();
-        let home_id = home.id(Provider::Grok);
-        let mut rows: Vec<_> = selected
-            .into_iter()
-            .map(|(session, holder)| {
-                let (agent, marked) = session_agent(home, &home_id, session, holder, live[&holder]);
-                (session, agent, marked)
-            })
-            .collect();
+    fn read(rows: &mut [Row<'_>], _source: &str, out: &mut ProviderResult) {
+        let marked: Vec<bool> = rows.iter_mut().map(fill).collect();
         // Grok records every subagent, also one of a subagent, in the folder of
         // a session that is none itself.
         let records: Vec<Option<(Subagent, usize)>> = rows
             .iter()
-            .map(|(session, agent, _)| {
+            .map(|Row { session, agent, .. }| {
                 let mut found = rows
                     .iter()
                     .enumerate()
-                    .filter(|(_, (parent, row, marked))| {
-                        !marked && row.owner == agent.owner && parent.id != session.id
+                    .filter(|&(at, parent)| {
+                        !marked[at]
+                            && parent.agent.owner == agent.owner
+                            && parent.session.id != session.id
                     })
-                    .filter_map(|(at, (parent, ..))| {
-                        let folder = parent.dir.join("subagents").join(&session.id);
+                    .filter_map(|(at, parent)| {
+                        let folder = parent.session.dir.join("subagents").join(&session.id);
                         let told: Subagent = read_json(&folder.join("meta.json"))?;
-                        let names_both = told.parent_session_id == parent.id
+                        let names_both = told.parent_session_id == parent.session.id
                             && told.child_session_id == session.id;
                         names_both.then_some((told, at))
                     });
@@ -540,15 +398,15 @@ impl GrokCollector {
             let record = record
                 .as_ref()
                 .filter(|(_, parent)| records[*parent].is_none());
-            let parent_id = record.map(|(_, parent)| rows[*parent].1.id.clone());
-            let (_, agent, marked) = &mut rows[at];
+            let parent_id = record.map(|(_, parent)| rows[*parent].agent.id.clone());
+            let agent = &mut rows[at].agent;
             if let Some((told, _)) = record {
                 agent.parent_id = parent_id;
                 agent.agent_type = told.subagent_type.as_deref().and_then(text);
                 if let Some(task) = told.description.as_deref().and_then(text) {
                     agent.name = task;
                 }
-            } else if *marked {
+            } else if marked[at] {
                 agent.notes.push(
                     "Grok marks this session as a subagent's, but TTAM could not tell from Grok's records which session of this process it belongs to, so it is shown as a root."
                         .into(),
@@ -556,73 +414,30 @@ impl GrokCollector {
                 out.unobserved_parents.push(agent.id.clone());
             }
         }
-        for (session, agent, _) in rows {
-            let verdict = Verdict::new(
-                Provider::Grok,
-                "session owner",
-                VerdictStatus::Shown,
-                "exact live process ownership",
-            )
-            .process(agent.owner)
-            .session(session.id.clone())
-            .detail(session.evidence)
-            .detail(format!("activity: {}", agent.activity_source))
-            .detail(RESUMED)
-            .row(agent.id.clone());
-            out.verdict(crate::explain::row_details(verdict, &agent));
-            out.agents.push(agent);
-        }
-        out
+    }
+
+    fn unowned(process: &ProcessInfo, elsewhere: Option<&str>) -> (VerdictStatus, String) {
+        let label = label(process);
+        let reason = match elsewhere {
+            Some(elsewhere) => format!("{label} {elsewhere}"),
+            None => format!("{label}: {NOT_FOUND}"),
+        };
+        (VerdictStatus::Unknown, reason)
     }
 }
 
-/// The row of a live session, from what its folder says, and whether Grok
-/// marks the session as a subagent's.
-fn session_agent(
-    home: &Home,
-    home_id: &str,
-    session: &Held,
-    holder: ProcessKey,
-    process: &ProcessInfo,
-) -> (Agent, bool) {
-    let id = session.id.as_str();
-    let dir = &session.dir;
-    let conversation = Conversation::new(Provider::Grok, home_id, id);
-    let mut agent = Agent {
-        id: crate::wire::row_id(&conversation, holder, None),
-        parent_id: None,
-        kind: RowKind::Session,
-        provider: Provider::Grok,
-        home_id: home_id.to_owned(),
-        profile: home.label.clone(),
-        conversation,
-        child_id: None,
-        liveness: Liveness::Confirmed,
-        name: String::new(),
-        owner: holder,
-        shared_with: None,
-        activity: Activity::Unknown,
-        activity_source: String::new(),
-        failure: None,
-        activity_since_ms: None,
-        timeline: Vec::new(),
-        evidence: session.evidence.into(),
-        project: None,
-        branch: None,
-        worktree_of: None,
-        surface: None,
-        surface_source: None,
-        model: None,
-        effort: None,
-        version: None,
-        agent_type: None,
-        last_activity_ms: None,
-        last_tool: None,
-        started_at_ms: None,
-        usage: Usage::default(),
-        notes: Vec::new(),
-        prompt: Prompt::Seen,
-    };
+/// Fill in the row of a live session from what its folder says, and tell
+/// whether Grok marks the session as a subagent's.
+fn fill(row: &mut Row<'_>) -> bool {
+    let (process, dir) = (row.process, &row.session.dir);
+    let summary: Option<Summary> = read_json(&dir.join("summary.json"));
+    let unread = summary.is_none();
+    let summary = summary.unwrap_or_default();
+    row.named(
+        summary.info.cwd.as_deref(),
+        summary.generated_title.as_deref(),
+    );
+    let agent = &mut row.agent;
     match surface(process) {
         Ok((surface, source)) => {
             agent.surface = Some(surface);
@@ -630,21 +445,12 @@ fn session_agent(
         }
         Err(note) => agent.notes.push(note.into()),
     }
-    let summary: Option<Summary> = read_json(&dir.join("summary.json"));
-    if summary.is_none() {
+    if unread {
         agent.notes.push(
             "The session's summary.json could not be read, so its folder, title and effort are unknown."
                 .into(),
         );
     }
-    let summary = summary.unwrap_or_default();
-    agent.project = summary
-        .info
-        .cwd
-        .as_deref()
-        .map(|p| crate::model::clean_text(p.trim()))
-        .filter(|p| !p.is_empty())
-        .map(|p| crate::wire::strip_verbatim(&p));
     agent.effort = summary.reasoning_effort.as_deref().and_then(text);
     // A session that the process resumed began before it, and one it
     // opened with `/new` after its start.
@@ -700,75 +506,7 @@ fn session_agent(
                 Some("Grok signals.json: the context window at the newest turn's end".into());
         }
     }
-    agent.name = summary
-        .generated_title
-        .as_deref()
-        .and_then(text)
-        .or_else(|| {
-            agent
-                .project
-                .as_deref()
-                .and_then(|p| p.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next())
-                .and_then(text)
-        })
-        .unwrap_or_else(|| id.to_owned());
-    (agent, summary.session_kind.as_deref() == Some("subagent"))
-}
-
-/// The decision on a Grok process that owns no row and holds no session
-/// TTAM found. `not_read` is where it keeps its sessions when the pass did
-/// not read that home (see [`crate::providers::home_not_read`]).
-fn unowned(process: &ProcessInfo, present: &[Home], not_read: Option<String>) -> Verdict {
-    let label = label(process);
-    let elsewhere = process
-        .home()
-        .filter(|path| !crate::homes::listed(present, path));
-    let reason = match (elsewhere, not_read) {
-        (Some(_), Some(home)) => format!("{label} that keeps its sessions {home}"),
-        (Some(path), None) => format!(
-            "{label} that keeps its sessions in {}, which is not collected",
-            crate::wire::display_path(path)
-        ),
-        (None, _) => format!("{label}: {NOT_FOUND}"),
-    };
-    Verdict::new(Provider::Grok, "process", VerdictStatus::Unknown, reason).process(process.key)
-}
-
-impl super::Sessions for GrokCollector {
-    fn collect(
-        &mut self,
-        homes: &crate::homes::PassHomes,
-        processes: &mut [ProcessInfo],
-        missed: &Missed,
-        stop: &AtomicBool,
-    ) -> Vec<(String, ProviderResult)> {
-        self.collect_homes(homes, processes, stop, |files, candidates| {
-            crate::platform::file_owners(files, candidates, missed, stop)
-        })
-    }
-
-    fn unowned(
-        &self,
-        process: &ProcessInfo,
-        listed: &[Home],
-        present: &[Home],
-        looks: &mut crate::homes::Looks,
-    ) -> Option<Verdict> {
-        // A holder without a row has a decision on the session it holds.
-        if self
-            .homes
-            .values()
-            .any(|s| s.holders.contains(&process.key))
-        {
-            return None;
-        }
-        let not_read = crate::providers::home_not_read(process, listed, looks);
-        Some(unowned(process, present, not_read))
-    }
-
-    fn forget(&mut self, home: &Path) {
-        self.homes.remove(home);
-    }
+    summary.session_kind.as_deref() == Some("subagent")
 }
 
 /// A session folder written as Grok CLI 1.0.92 writes one, from invented
@@ -885,13 +623,13 @@ pub(crate) mod fixture {
 
 #[cfg(test)]
 mod tests {
-    use super::super::held::REDISCOVER_AFTER;
+    use super::super::held::{self, REDISCOVER_AFTER};
     use super::fixture::{TS, events, session_kind, set, signals, start, subagent, summary, turn};
     use super::*;
-    use crate::platform::{FileOwners, Holders};
+    use crate::model::{Liveness, Missed};
     use serde_json::json;
-    use std::cell::RefCell;
     use std::fs;
+    use std::sync::atomic::AtomicBool;
 
     const SESSION: &str = "01a20000-0000-7000-8000-000000000001";
     const OTHER: &str = "01a20000-0000-7000-8000-000000000002";
@@ -969,37 +707,7 @@ mod tests {
             processes: &[ProcessInfo],
             holds: &[(&str, ProcessKey)],
         ) -> (ProviderResult, Vec<PathBuf>) {
-            let asked = RefCell::new(Vec::new());
-            let mut results = collector.collect_homes(
-                &crate::homes::PassHomes {
-                    read: vec![self.home.clone()],
-                    unknown: Vec::new(),
-                },
-                processes,
-                &AtomicBool::new(false),
-                |files, candidates| {
-                    asked.borrow_mut().extend_from_slice(files);
-                    FileOwners {
-                        answers: files
-                            .iter()
-                            .map(|file| Holders {
-                                owners: holds
-                                    .iter()
-                                    .filter(|(id, key)| {
-                                        candidates.contains(key)
-                                            && file.parent().unwrap().ends_with(id)
-                                    })
-                                    .map(|(_, key)| *key)
-                                    .collect(),
-                                complete: true,
-                            })
-                            .collect(),
-                        ..FileOwners::default()
-                    }
-                },
-            );
-            let (_, result) = results.pop().expect("the home's result");
-            (result, asked.into_inner())
+            held::fixture::pass(collector, &self.home, processes, holds, true)
         }
     }
 
@@ -1242,7 +950,8 @@ mod tests {
     fn a_session_before_its_first_prompt_has_no_context_and_shows_no_prompt() {
         let f = Fixture::new();
         let dir = f.dir(SESSION);
-        summary(&dir, SESSION, CWD, MODEL, None, TS);
+        let verbatim = r"\\?\C:\work\synthetic project";
+        summary(&dir, SESSION, verbatim, MODEL, None, TS);
         events(&dir, &start());
         let cli = f.cli();
         let (result, _) = f.pass(
@@ -1252,6 +961,7 @@ mod tests {
         );
         let row = &result.agents[0];
         assert!(matches!(row.prompt, Prompt::NotSeen(_)));
+        assert_eq!(row.project.as_deref(), Some(r"C:\work\synthetic project"));
         assert_eq!(row.activity, Activity::Unknown);
         assert_eq!(
             (row.usage.context_tokens, row.usage.context_capacity),
@@ -1318,6 +1028,47 @@ mod tests {
         // A process that exited after the question proves nothing either.
         let (result, _) = f.pass(&mut GrokCollector::new(), &[], &[(SESSION, cli.key)]);
         assert!(result.agents.is_empty());
+    }
+
+    #[test]
+    fn a_process_of_another_app_is_not_asked_about() {
+        let f = Fixture::new();
+        f.session(SESSION, None, None);
+        let other = ProcessInfo {
+            executable: "/tools/claude".into(),
+            args: vec!["claude".into()],
+            provider_home: None,
+            ..f.cli()
+        };
+        let (result, asked) = f.pass(
+            &mut GrokCollector::new(),
+            std::slice::from_ref(&other),
+            &[(SESSION, other.key)],
+        );
+        assert!(result.agents.is_empty() && asked.is_empty(), "{asked:?}");
+    }
+
+    /// Which session a process holds is known only while its home is read.
+    #[test]
+    fn a_process_gets_a_decision_again_once_its_home_is_not_read() {
+        let f = Fixture::new();
+        f.session(SESSION, None, None);
+        let cli = f.cli();
+        let processes = std::slice::from_ref(&cli);
+        let mut collector = GrokCollector::new();
+        let decided = |collector: &GrokCollector| {
+            let looks = &mut crate::homes::Looks::default();
+            super::super::Sessions::unowned(collector, &cli, &[], &[], looks).is_some()
+        };
+        let _ = f.pass(&mut collector, processes, &[(SESSION, cli.key)]);
+        assert!(!decided(&collector));
+        let homes = crate::homes::PassHomes {
+            read: Vec::new(),
+            unknown: vec![f.home.clone()],
+        };
+        let stop = AtomicBool::new(false);
+        collector.collect_homes(&homes, processes, &stop, |_, _| unreachable!());
+        assert!(decided(&collector));
     }
 
     #[test]
