@@ -52,6 +52,9 @@ impl Held {
     }
 }
 
+/// Rows by their ID.
+type Rows = HashMap<String, Seen>;
+
 /// What [`History`] keeps of a row.
 #[derive(Clone)]
 struct Seen {
@@ -124,8 +127,49 @@ const ENDED_MAX: usize = 100;
 #[derive(Clone, Copy)]
 enum Between {
     Observed,
+    /// No pass read the row for a while. One that comes back goes on with its
+    /// hour, but had no state to read while it was gone.
     Gap,
-    Calls { read_ms: u64, next_ms: u64 },
+    /// Between two dated questions or errors we know when the second began,
+    /// but not when the first ended.
+    Calls {
+        read_ms: u64,
+        next_ms: u64,
+    },
+}
+
+impl Between {
+    /// `old` is the row in the pass before the one that read `seen`, and
+    /// `calls` says that `seen` asks or fails anew.
+    fn passes(old: Option<&Seen>, seen: &Seen, calls: bool, earlier: &Earlier<'_>) -> Self {
+        let Some(last) = old else {
+            return Self::Gap;
+        };
+        match seen.since_ms {
+            Some(at) if calls && last.activity == seen.activity && at > last.read_ms => {
+                Self::Calls {
+                    read_ms: last.read_ms,
+                    next_ms: at,
+                }
+            }
+            _ if !earlier.gap && last.read_lately(earlier.at_ms) => Self::Observed,
+            _ => Self::Gap,
+        }
+    }
+}
+
+/// What the rows of the pass at `at_ms` go on from.
+struct Earlier<'a> {
+    at_ms: u64,
+    /// Whether the pass comes after a gap.
+    gap: bool,
+    held: &'a Held,
+    /// The rows of the pass before it, if there was one.
+    rows: Option<&'a Rows>,
+    /// The parked rows whose thread is back.
+    resumed: HashMap<Thread, Seen>,
+    /// The sessions that had ended and have their row again.
+    back: Rows,
 }
 
 /// What a row did up to the pass at `at_ms`, which read it as `seen`, after
@@ -202,10 +246,7 @@ fn begin(timeline: &mut Vec<Stretch>, activity: Activity, since_ms: u64) {
 }
 
 /// The rows above the row `id`, its parent first.
-fn ancestors<'a>(
-    rows: &'a HashMap<String, Seen>,
-    id: &str,
-) -> impl Iterator<Item = (&'a str, &'a Seen)> {
+fn ancestors<'a>(rows: &'a Rows, id: &str) -> impl Iterator<Item = (&'a str, &'a Seen)> {
     let parent = |id: &str| {
         let (id, seen) = rows.get_key_value(rows.get(id)?.parent.as_deref()?)?;
         Some((id.as_str(), seen))
@@ -218,7 +259,7 @@ fn ancestors<'a>(
 /// `stays`, or to the topmost, which can be parked. The topmost ends as a
 /// root row, also where its parent ended in a pass that could not tell of
 /// it. A row whose output moved counts from then on when it comes back.
-fn hand_on(rows: &mut HashMap<String, Seen>, stays: impl Fn(&str, &Seen) -> bool) {
+fn hand_on(rows: &mut Rows, stays: impl Fn(&str, &Seen) -> bool) {
     let ended = rows.iter().filter(|(id, seen)| !stays(id, seen));
     let heirs: Vec<(String, Option<String>)> = ended
         .map(|(id, _)| {
@@ -260,6 +301,58 @@ fn within(most: u64, then: u64, at_ms: u64) -> bool {
 }
 
 impl Seen {
+    /// What the pass at `at_ms` read of `agent`.
+    fn of(agent: &Agent, at_ms: u64) -> Self {
+        let since_ms = agent.activity_since_ms;
+        let failed_ms = since_ms.filter(|_| agent.activity == Activity::Failed);
+        let error = agent.error_id.clone();
+        let error = error.or(failed_ms.map(|at| at.to_string()));
+        Self {
+            name: agent.name.clone(),
+            activity: agent.activity,
+            waiting_for: agent.waiting_for,
+            since_ms: since_ms.filter(|&at| at <= at_ms),
+            read_ms: at_ms,
+            missed: false,
+            started_ms: agent.started_at_ms,
+            timeline: Vec::new(),
+            output: Output::default(),
+            parent: agent.parent_id.clone(),
+            wait: None,
+            error: error.map(|id| (id, since_ms)),
+            provider: agent.provider,
+            session_id: agent.conversation.session_id.clone(),
+            model: agent.model.clone(),
+            effort: agent.effort.clone(),
+            project: agent.project.clone(),
+            worktree_of: agent.worktree_of.clone(),
+            home_id: agent.home_id.clone(),
+            owner: agent.owner,
+            thread: may_be_hosted(agent)
+                .then(|| (agent.provider, agent.conversation.session_id.clone())),
+        }
+    }
+
+    /// Whether the state is another than that of the row `before`.
+    fn turned(&self, before: Option<&Self>) -> bool {
+        before.is_none_or(|row| row.activity != self.activity)
+    }
+
+    /// Whether the row shows an error that it did not show `before`. A row can
+    /// show one error more than once: a dialog, or a part of its transcript
+    /// still to be read, comes in between.
+    fn fails(&self, before: Option<&Self>) -> bool {
+        let known = before.and_then(|row| row.error.as_ref());
+        self.activity == Activity::Failed
+            && match (&self.error, known) {
+                // What went back to an earlier turn has its older error.
+                (Some((id, at)), Some((last, before))) => {
+                    id != last && (at.is_none() || at >= before)
+                }
+                _ => self.turned(before),
+            }
+    }
+
     /// A pass dates only a state it saw begin. A row that is not new,
     /// or that the last passes could not read, may have had it long before.
     fn observed_since(&self, old: Option<&Self>) -> Option<u64> {
@@ -344,6 +437,16 @@ struct Parked {
 }
 
 impl Parked {
+    fn new(seen: &Seen, waiting: &Waiting, confirmed_ms: u64) -> Self {
+        Self {
+            seen: seen.clone(),
+            thread: waiting.thread.clone(),
+            delegates: waiting.delegates.clone(),
+            hosts: waiting.delegates.values().copied().collect(),
+            confirmed_ms,
+        }
+    }
+
     /// Only a fresh read can renew the handoff. Even while a home is
     /// unreadable, a fresh read can revoke a previous link.
     fn confirm(&mut self, waiting: Option<&Waiting>, paused: &Paused, at_ms: u64) {
@@ -392,7 +495,7 @@ impl Parked {
 #[derive(Default)]
 pub(crate) struct History {
     /// `None` before the first complete pass.
-    rows: Option<HashMap<String, Seen>>,
+    rows: Option<Rows>,
     /// The parked rows by row ID: neither ended nor, when a row of their
     /// thread comes back, started.
     parked: HashMap<String, Parked>,
@@ -490,14 +593,9 @@ impl History {
     /// with those kept, and keep them for the next. The first pass has none
     /// to compare with, and a pass after a gap records nothing either. The
     /// pass cannot tell about the rows `held` holds: a kept one stays, and
-    /// its absence ends nothing. A session row of a thread that `paused`
-    /// says waits and that leaves is parked, and a row of its thread that
-    /// comes back starts nothing. A parked row ends once its thread neither
-    /// waits nor resumes, after [`GRACE`] for the handoff from its last
-    /// delegate to its next turn while its host runs, and at once when it
-    /// does not. A session that ended and has its row again goes on with its
-    /// hour and its question or error too, as when its process opens another
-    /// one for a while.
+    /// its absence ends nothing. A session that ended and has its row again
+    /// goes on with its hour and its question or error too, as when its
+    /// process opens another one for a while.
     pub(crate) fn observe(
         &mut self,
         agents: &[Agent],
@@ -506,171 +604,29 @@ impl History {
         held: &Held,
         paused: &Paused,
     ) {
-        let mut current: HashMap<_, _> = agents
-            .iter()
-            .map(|a| {
-                let seen = Seen {
-                    name: a.name.clone(),
-                    activity: a.activity,
-                    waiting_for: a.waiting_for,
-                    since_ms: a.activity_since_ms.filter(|&at| at <= at_ms),
-                    read_ms: at_ms,
-                    missed: false,
-                    started_ms: a.started_at_ms,
-                    timeline: Vec::new(),
-                    output: Output::default(),
-                    parent: a.parent_id.clone(),
-                    wait: None,
-                    error: {
-                        let at = a.activity_since_ms;
-                        let date = at.filter(|_| a.activity == Activity::Failed);
-                        let id = a.error_id.clone().or(date.map(|at| at.to_string()));
-                        id.map(|id| (id, at))
-                    },
-                    provider: a.provider,
-                    session_id: a.conversation.session_id.clone(),
-                    model: a.model.clone(),
-                    effort: a.effort.clone(),
-                    project: a.project.clone(),
-                    worktree_of: a.worktree_of.clone(),
-                    home_id: a.home_id.clone(),
-                    owner: a.owner,
-                    thread: may_be_hosted(a)
-                        .then(|| (a.provider, a.conversation.session_id.clone())),
-                };
-                (a.id.clone(), seen)
-            })
-            .collect();
-        let waits: HashMap<_, _> = paused.waiting.iter().map(|w| (&w.thread, w)).collect();
-        if paused.fresh {
-            self.last_answer_ms = at_ms;
-        }
-        let live: HashSet<_> = current.values().filter_map(|s| s.thread.clone()).collect();
+        let rows = agents.iter().map(|a| (a.id.clone(), Seen::of(a, at_ms)));
+        let mut current: Rows = rows.collect();
         let mut previous = self.rows.take();
         if let Some(previous) = &mut previous {
             hand_on(previous, |id, seen| {
                 current.contains_key(id) || held.holds(id, seen)
             });
         }
-        for (id, seen) in previous.iter().flatten() {
-            if !current.contains_key(id)
-                && !held.holds(id, seen)
-                && let Some(thread) = &seen.thread
-                && let Some(&waiting) = waits.get(thread)
-            {
-                let parked = Parked {
-                    seen: seen.clone(),
-                    thread: thread.clone(),
-                    delegates: waiting.delegates.clone(),
-                    hosts: waiting.delegates.values().copied().collect(),
-                    confirmed_ms: self.last_answer_ms,
-                };
-                self.parked.insert(id.clone(), parked);
-            }
-        }
-        let mut resumed = HashMap::new();
-        let mut unparked = Vec::new();
-        let back: HashMap<_, _> = self
-            .ended
-            .extract_if(.., |(id, _)| current.contains_key(id))
-            .collect();
-        self.parked.retain(|id, parked| {
-            let thread = &parked.thread;
-            if live.contains(thread) {
-                resumed.insert(thread.clone(), parked.seen.clone());
-                return false;
-            }
-            let waiting = waits.get(thread).copied();
-            parked.confirm(waiting, paused, at_ms);
-            if parked.stands(waiting, paused, at_ms) {
-                return true;
-            }
-            unparked.push((id.clone(), parked.seen.clone()));
-            false
-        });
-        // A row often has no model yet in the pass that first shows it.
-        for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
-            if let Some(seen) = event.row_id.as_ref().and_then(|id| current.get(id))
-                && seen.model.is_some()
-            {
-                event.model.clone_from(&seen.model);
-                event.effort.clone_from(&seen.effort);
-            }
-        }
-        let compare = previous.is_some() && !gap;
+        let left = previous.iter().flatten();
+        let left = left.filter(|(id, seen)| !current.contains_key(*id) && !held.holds(id, seen));
+        let (resumed, unparked) = self.park(left, &current, paused, at_ms);
+        let back = |(id, _): &mut (String, Seen)| current.contains_key(id);
+        let earlier = Earlier {
+            at_ms,
+            gap,
+            held,
+            rows: previous.as_ref(),
+            resumed,
+            back: self.ended.extract_if(.., back).collect(),
+        };
+        self.name_models(&current);
         for (id, seen) in &mut current {
-            let old = previous.as_ref().and_then(|rows| rows.get(id));
-            let parked = seen.thread.as_ref().and_then(|t| resumed.get(t));
-            let left = parked.or_else(|| back.get(id));
-            let before = old.or(left);
-            let (wait, asks) = Wait::after(before.and_then(|row| row.wait), seen);
-            seen.wait = wait;
-            // A row can show one error more than once: a dialog, or a part of
-            // its transcript still to be read, comes in between.
-            let turned = before.is_none_or(|row| row.activity != seen.activity);
-            let failed = seen.activity == Activity::Failed;
-            let known = before.and_then(|row| row.error.clone());
-            let fails = failed
-                && match (&seen.error, &known) {
-                    // What went back to an earlier turn has its older error.
-                    (Some((id, at)), Some((last, before))) => {
-                        id != last && (at.is_none() || at >= before)
-                    }
-                    _ => turned,
-                };
-            // What you resume in another process is another row.
-            let mut others = previous.iter().flat_map(HashMap::values);
-            let mut ended = self.ended.iter().map(|(_, row)| row);
-            let told = fails
-                && (others.any(|row| row.same_error(seen))
-                    || ended.any(|row| row.same_error(seen)));
-            if !fails || seen.error.is_none() {
-                seen.error = known.or(seen.error.take());
-            }
-            // An error of a subagent goes to the agent that started it. What is
-            // resumed shows the error it had before, and a long transcript can
-            // take some passes to be read to an old one.
-            let lately = |at| within(LATELY_MS, at, at_ms);
-            let child = seen.parent.is_some() || held.orphans.contains(id);
-            let news = !child && seen.since_ms.is_none_or(lately);
-            let calls = asks || fails && news && !told;
-            self.calls += u64::from(previous.is_some() && calls);
-
-            // Between two dated questions or errors we know when the second
-            // began, but not when the first ended. Keep what the last pass saw.
-            let between = match (old, seen.since_ms) {
-                (Some(last), Some(at))
-                    if (asks || fails) && last.activity == seen.activity && at > last.read_ms =>
-                {
-                    Between::Calls {
-                        read_ms: last.read_ms,
-                        next_ms: at,
-                    }
-                }
-                (Some(last), _) if !gap && last.read_lately(at_ms) => Between::Observed,
-                // What comes back goes on with its hour, but had no state that
-                // a pass could read while it was gone.
-                _ => Between::Gap,
-            };
-            if compare && seen.since_ms.is_none() {
-                seen.since_ms = seen.observed_since(old);
-            }
-            seen.timeline = timeline(before, seen, at_ms, between);
-            seen.output = match (old, left) {
-                (Some(old), _) => old.output.clone(),
-                (None, Some(left)) => left.output.resumed(),
-                (None, None) => Output::default(),
-            };
-            if compare {
-                let kind = match old {
-                    None if parked.is_some() => continue,
-                    None => EventKind::Started,
-                    Some(_) if fails || matches!(between, Between::Calls { .. }) => {
-                        EventKind::State
-                    }
-                    Some(_) if turned && !failed && seen.activity.is_event() => EventKind::State,
-                    _ => continue,
-                };
+            if let Some(kind) = self.go_on(id, seen, &earlier) {
                 self.events.push_front(seen.event(id, kind, at_ms));
             }
         }
@@ -686,23 +642,128 @@ impl History {
                 gone.push((id, seen));
             }
         }
-        for (id, seen) in gone.into_iter().chain(unparked) {
-            if !gap {
-                self.events
-                    .push_front(seen.event(&id, EventKind::Ended, at_ms));
-            }
-            if seen.parent.is_none() {
-                self.ended.push((id, seen));
+        gone.extend(unparked);
+        for (id, seen) in gone.iter().filter(|_| !gap) {
+            let event = seen.event(id, EventKind::Ended, at_ms);
+            self.events.push_front(event);
+        }
+        self.events.truncate(30);
+        self.end(gone, at_ms);
+        self.rows = Some(current);
+    }
+
+    /// Park the session rows that `left` while their thread waits, as `paused`
+    /// says, and give those that are parked no more: by thread where a row of
+    /// the thread is back, which starts nothing, and then the rows that end.
+    /// A parked row ends once its thread neither waits nor resumes, after
+    /// [`GRACE`] for the handoff from its last delegate to its next turn while
+    /// its host runs, and at once when it does not.
+    fn park<'a>(
+        &mut self,
+        left: impl Iterator<Item = (&'a String, &'a Seen)>,
+        current: &Rows,
+        paused: &Paused,
+        at_ms: u64,
+    ) -> (HashMap<Thread, Seen>, Vec<(String, Seen)>) {
+        if paused.fresh {
+            self.last_answer_ms = at_ms;
+        }
+        let waits: HashMap<_, _> = paused.waiting.iter().map(|w| (&w.thread, w)).collect();
+        for (id, seen) in left {
+            if let Some(waiting) = seen.thread.as_ref().and_then(|t| waits.get(t)) {
+                let parked = Parked::new(seen, waiting, self.last_answer_ms);
+                self.parked.insert(id.clone(), parked);
             }
         }
+        let live: HashSet<_> = current.values().filter_map(|s| s.thread.as_ref()).collect();
+        let (mut resumed, mut over) = (HashMap::new(), Vec::new());
+        self.parked.retain(|id, parked| {
+            if live.contains(&parked.thread) {
+                resumed.insert(parked.thread.clone(), parked.seen.clone());
+                return false;
+            }
+            let waiting = waits.get(&parked.thread).copied();
+            parked.confirm(waiting, paused, at_ms);
+            let stands = parked.stands(waiting, paused, at_ms);
+            if !stands {
+                over.push((id.clone(), parked.seen.clone()));
+            }
+            stands
+        });
+        (resumed, over)
+    }
+
+    /// A row often has no model yet in the pass that first shows it.
+    fn name_models(&mut self, current: &Rows) {
+        for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
+            if let Some(seen) = event.row_id.as_ref().and_then(|id| current.get(id))
+                && seen.model.is_some()
+            {
+                event.model.clone_from(&seen.model);
+                event.effort.clone_from(&seen.effort);
+            }
+        }
+    }
+
+    /// Let the row `id` go on from what `earlier` passes saw of it, count
+    /// whether it calls you, and tell which event that is.
+    fn go_on(&mut self, id: &str, seen: &mut Seen, earlier: &Earlier<'_>) -> Option<EventKind> {
+        let old = earlier.rows.and_then(|rows| rows.get(id));
+        let parked = seen.thread.as_ref().and_then(|t| earlier.resumed.get(t));
+        let left = parked.or_else(|| earlier.back.get(id));
+        let before = old.or(left);
+        let (wait, asks) = Wait::after(before.and_then(|row| row.wait), seen);
+        seen.wait = wait;
+        let fails = seen.fails(before);
+        // What you resume in another process is another row.
+        let ended = self.ended.iter().map(|(_, row)| row);
+        let mut others = earlier.rows.into_iter().flat_map(Rows::values).chain(ended);
+        let told = fails && others.any(|row| row.same_error(seen));
+        if !fails || seen.error.is_none() {
+            let known = before.and_then(|row| row.error.clone());
+            seen.error = known.or(seen.error.take());
+        }
+        // An error of a subagent goes to the agent that started it. What is
+        // resumed shows the error it had before, and a long transcript can
+        // take some passes to be read to an old one.
+        let lately = |at| within(LATELY_MS, at, earlier.at_ms);
+        let child = seen.parent.is_some() || earlier.held.orphans.contains(id);
+        let news = !child && seen.since_ms.is_none_or(lately);
+        let calls = asks || fails && news && !told;
+        self.calls += u64::from(earlier.rows.is_some() && calls);
+
+        let compare = earlier.rows.is_some() && !earlier.gap;
+        let between = Between::passes(old, seen, asks || fails, earlier);
+        if compare && seen.since_ms.is_none() {
+            seen.since_ms = seen.observed_since(old);
+        }
+        seen.timeline = timeline(before, seen, earlier.at_ms, between);
+        seen.output = match (old, left) {
+            (Some(old), _) => old.output.clone(),
+            (None, Some(left)) => left.output.resumed(),
+            (None, None) => Output::default(),
+        };
+        let state = fails
+            || matches!(between, Between::Calls { .. })
+            || seen.turned(before) && seen.activity != Activity::Failed && seen.activity.is_event();
+        match old {
+            _ if !compare => None,
+            Some(_) => state.then_some(EventKind::State),
+            None => parked.is_none().then_some(EventKind::Started),
+        }
+    }
+
+    /// Keep the sessions among the rows that are `gone` for the hour that
+    /// their timelines tell.
+    fn end(&mut self, gone: Vec<(String, Seen)>, at_ms: u64) {
+        let sessions = gone.into_iter().filter(|(_, seen)| seen.parent.is_none());
+        self.ended.extend(sessions);
         self.ended
             .retain(|(_, seen)| within(TIMELINE_MS, seen.read_ms, at_ms));
         self.ended
             .sort_unstable_by(|(a, x), (b, y)| (x.read_ms, a).cmp(&(y.read_ms, b)));
         let over = self.ended.len().saturating_sub(ENDED_MAX);
         self.ended.drain(..over);
-        self.events.truncate(30);
-        self.rows = Some(current);
     }
 
     /// Add what is new in the rows of the pass just observed, at `at_ms`:
