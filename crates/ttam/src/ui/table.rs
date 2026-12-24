@@ -5,7 +5,10 @@ use super::{
     columns::{Col, ColumnPlan, CtxMode, StateMode, ctx_width, plan_columns},
     dashboard::{card_block, card_inner, key_note, noted},
     is_stale,
-    plan::{Form, GroupUsage, accounts},
+    plan::{
+        accounts,
+        group::{Form, GroupUsage},
+    },
     state::{Panel, UiState},
     text::{
         Align, ContextForm, Seg, Spinner, age, bytes, clean, context_share, cut_middle, did_last,

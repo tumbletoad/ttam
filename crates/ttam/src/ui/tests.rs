@@ -11,8 +11,9 @@ use super::{
     monitor_lineage,
     plain::format_once,
     plan::{
-        self, WindowState, absolute_utc, account_name, accounts, credit_balance, format_usage_with,
-        resets_text, window_state,
+        self, WindowState, account_name, accounts, credit_balance,
+        details::{absolute_utc, format_usage_with, resets_text, writers},
+        window_state,
     },
     session::session_short,
     state::{InputResult, KeyContext, Panel, UiState},

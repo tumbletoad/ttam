@@ -12,7 +12,11 @@ use super::{
     columns::{COLUMN_ORDER, Col, ColumnPlan, CtxMode, plan_columns},
     dashboard::card_title,
     export, pauses,
-    plan::{self, Account, GroupUsage, accounts, credit_balance},
+    plan::{
+        Account, accounts, credit_balance,
+        details::{self, Detail},
+        group::GroupUsage,
+    },
     projects, resources,
     session::detail_sections,
     stale_after,
@@ -293,18 +297,18 @@ fn group_usage(accounts: &[Account<'_>], home_id: &str, at_ms: u64, t: Theme) ->
 /// The `U` panel's lines of an account before they are fitted: a line of
 /// its own without a label, else its label and segments.
 fn details_of(account: &Account<'_>, s: &Snapshot, at_ms: u64, t: Theme) -> Vec<Value> {
-    plan::account_details(
+    details::account_details(
         account,
-        plan::writers(account, s),
+        details::writers(account, s),
         at_ms,
         t,
-        &plan::absolute_utc,
+        &details::absolute_utc,
     )
     .into_iter()
     .map(|detail| match detail {
-        plan::Detail::Own(segs) => json!([null, segs_value(&segs, t)]),
-        plan::Detail::Cut(label, segs) => json!([label, segs_value(&segs, t)]),
-        plan::Detail::Field(label, text, role) => {
+        Detail::Own(segs) => json!([null, segs_value(&segs, t)]),
+        Detail::Cut(label, segs) => json!([label, segs_value(&segs, t)]),
+        Detail::Field(label, text, role) => {
             json!([label, segs_value(&[seg(text, t.s(role))], t)])
         }
     })

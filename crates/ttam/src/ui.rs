@@ -59,7 +59,7 @@ mod web_cells;
 use detect::{Detected, apply_theme, detect_palette, local_offset_seconds};
 pub(crate) use help::Legend;
 pub use plain::format_once;
-pub use plan::format_usage;
+pub use plan::details::format_usage;
 use settings::SettingsPage;
 pub use settings::SettingsSource;
 use state::{InputResult, KeyContext, KillDialog, UiState};
