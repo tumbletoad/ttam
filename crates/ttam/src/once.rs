@@ -5,6 +5,7 @@
 
 use crate::config::Config;
 use anyhow::Result;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::Write;
 use std::sync::Arc;
@@ -121,12 +122,7 @@ pub fn print(snapshot: &Snapshot, report: &Report, out: &mut dyn Write) -> Resul
                 writeln!(out, "No coverage gaps reported by the current observation.")?;
             }
             for d in &snapshot.diagnostics {
-                let severity = match d.severity {
-                    Severity::Info => "INFO",
-                    Severity::Warning => "WARN",
-                    Severity::Error => "ERROR",
-                };
-                writeln!(out, "[{severity}] {}", note(d))?;
+                writeln!(out, "[{}] {}", severity(d), note(d))?;
             }
         }
         Report::Text | Report::Explain { .. } => {
@@ -134,6 +130,14 @@ pub fn print(snapshot: &Snapshot, report: &Report, out: &mut dyn Write) -> Resul
         }
     }
     Ok(())
+}
+
+fn severity(d: &Diagnostic) -> &'static str {
+    match d.severity {
+        Severity::Info => "INFO",
+        Severity::Warning => "WARN",
+        Severity::Error => "ERROR",
+    }
 }
 
 fn note(d: &Diagnostic) -> String {
@@ -230,113 +234,31 @@ pub fn explain_text(
             .unwrap_or_default()
     ));
     for provider in Provider::ALL {
-        let mut items: Vec<&Verdict> = selected
-            .iter()
-            .copied()
-            .filter(|v| v.provider == provider)
-            .collect();
         out.line("");
         out.line(provider.label());
-        if items.is_empty() {
-            out.line("  no candidates observed");
-            continue;
-        }
-        items.sort_by_key(|v| {
-            (
-                match v.status {
-                    VerdictStatus::Shown => 0,
-                    VerdictStatus::Unknown => 1,
-                    VerdictStatus::Rejected => 2,
-                },
-                v.process.map(|p| p.pid),
-                v.session_id.clone(),
-                v.subject.clone(),
-            )
-        });
-        let mut grouped: Vec<(&Verdict, Vec<u32>)> = Vec::new();
-        for verdict in items {
-            let groupable = verdict.session_id.is_none()
-                && verdict.row_id.is_none()
-                && verdict.details.is_empty();
-            if groupable
-                && let Some((_, pids)) = grouped.iter_mut().find(|(g, _)| {
-                    g.session_id.is_none()
-                        && g.row_id.is_none()
-                        && g.details.is_empty()
-                        && g.status == verdict.status
-                        && g.subject == verdict.subject
-                        && g.reason == verdict.reason
-                })
-            {
-                pids.extend(verdict.process.map(|p| p.pid));
-                continue;
-            }
-            grouped.push((
-                verdict,
-                verdict.process.map(|p| p.pid).into_iter().collect(),
-            ));
-        }
-        for (verdict, pids) in grouped {
-            if pids.len() >= GROUP_AT {
-                out.line(format_args!(
-                    "  {:<9} {} ×{}  pids {}",
-                    verdict.status.label(),
-                    verdict.subject,
-                    pids.len(),
-                    pids.iter()
-                        .map(u32::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-                out.line(format_args!("            why: {}", verdict.reason));
-                continue;
-            }
-            for pid in pids_or_once(&pids) {
-                write_verdict(&mut out, verdict, pid);
-            }
-        }
+        write_candidates(
+            &mut out,
+            selected.iter().copied().filter(|v| v.provider == provider),
+        );
     }
     out.line("");
     out.line("Sources");
-    for provider in Provider::ALL {
-        let homes: Vec<&HomeInfo> = snapshot
-            .homes
-            .iter()
-            .filter(|home| home.provider == provider)
-            .collect();
-        if homes.is_empty() {
-            out.line(format_args!("  {}: no home found", provider.label()));
-        }
-        for home in homes {
-            let state = match home.present {
-                None => "could not be looked at",
-                Some(false) => "not present",
-                Some(true) => "present",
-            };
-            out.line(format_args!(
-                "  {} home {:?} ({}): {state}",
-                provider.label(),
-                home.label,
-                home.path,
-            ));
-        }
-    }
+    write_sources(&mut out, &snapshot.homes);
     out.line("");
     out.line("Coverage diagnostics");
     if snapshot.diagnostics.is_empty() {
         out.line("  none reported by this observation");
     }
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     for d in &snapshot.diagnostics {
-        if !seen.insert((&d.source, &d.message)) {
-            continue;
+        if seen.insert((&d.source, &d.message)) {
+            out.line(format_args!(
+                "  [{}] {}: {}",
+                severity(d),
+                d.source,
+                d.message
+            ));
         }
-        let severity = match d.severity {
-            Severity::Info => "INFO",
-            Severity::Warning => "WARN",
-            Severity::Error => "ERROR",
-        };
-        out.line(format_args!("  [{severity}] {}: {}", d.source, d.message));
     }
     Ok(out.0)
 }
@@ -352,23 +274,88 @@ impl Lines {
     }
 }
 
-fn pids_or_once(pids: &[u32]) -> Vec<Option<u32>> {
-    if pids.len() <= 1 {
-        vec![pids.first().copied()]
-    } else {
-        pids.iter().copied().map(Some).collect()
+/// Whether two verdicts are the same apart from which process and home they
+/// name, and have nothing to say of a session.
+fn alike(a: &Verdict, b: &Verdict) -> bool {
+    let bare = |v: &Verdict| v.session_id.is_none() && v.row_id.is_none() && v.details.is_empty();
+    bare(a)
+        && bare(b)
+        && (a.status, &a.subject, &a.reason) == (b.status, &b.subject, &b.reason)
+        && a.process.is_some() == b.process.is_some()
+}
+
+/// The candidates of one provider: those shown, then the unknown and the
+/// rejected ones.
+fn write_candidates<'a>(out: &mut Lines, verdicts: impl Iterator<Item = &'a Verdict>) {
+    let mut verdicts: Vec<_> = verdicts.collect();
+    if verdicts.is_empty() {
+        out.line("  no candidates observed");
+    }
+    verdicts.sort_by_key(|v| {
+        let status = match v.status {
+            VerdictStatus::Shown => 0,
+            VerdictStatus::Unknown => 1,
+            VerdictStatus::Rejected => 2,
+        };
+        let pid = v.process.map(|p| p.pid);
+        (status, pid, v.session_id.clone(), v.subject.clone())
+    });
+    let mut groups: Vec<Vec<&Verdict>> = Vec::new();
+    for verdict in verdicts {
+        match groups.iter_mut().find(|group| alike(group[0], verdict)) {
+            Some(group) => group.extend(verdict.process.map(|_| verdict)),
+            None => groups.push(vec![verdict]),
+        }
+    }
+    for group in groups {
+        if group.len() < GROUP_AT {
+            for verdict in group {
+                write_verdict(out, verdict);
+            }
+            continue;
+        }
+        let (verdict, processes) = (group[0], group.iter().filter_map(|v| v.process));
+        let pids: Vec<_> = processes.map(|key| key.pid.to_string()).collect();
+        out.line(format_args!(
+            "  {:<9} {} ×{}  pids {}",
+            verdict.status.label(),
+            verdict.subject,
+            pids.len(),
+            pids.join(", ")
+        ));
+        out.line(format_args!("            why: {}", verdict.reason));
     }
 }
 
-fn write_verdict(out: &mut Lines, verdict: &Verdict, pid: Option<u32>) {
+/// The homes of each provider, and whether they are there.
+fn write_sources(out: &mut Lines, homes: &[HomeInfo]) {
+    for provider in Provider::ALL {
+        let label = provider.label();
+        let mut homes = homes
+            .iter()
+            .filter(|home| home.provider == provider)
+            .peekable();
+        if homes.peek().is_none() {
+            out.line(format_args!("  {label}: no home found"));
+        }
+        for home in homes {
+            let state = match home.present {
+                None => "could not be looked at",
+                Some(false) => "not present",
+                Some(true) => "present",
+            };
+            out.line(format_args!(
+                "  {label} home {:?} ({}): {state}",
+                home.label, home.path
+            ));
+        }
+    }
+}
+
+fn write_verdict(out: &mut Lines, verdict: &Verdict) {
     let mut head = format!("  {:<9} {}", verdict.status.label(), verdict.subject);
-    if let Some(key) = verdict
-        .process
-        .filter(|k| Some(k.pid) == pid || pid.is_none())
-    {
+    if let Some(key) = verdict.process {
         let _ = write!(head, "  pid {} (created {})", key.pid, key.started);
-    } else if let Some(pid) = pid {
-        let _ = write!(head, "  pid {pid}");
     }
     if let Some(session) = &verdict.session_id {
         let _ = write!(head, "  session {session}");
@@ -551,11 +538,77 @@ mod tests {
         let text = explain_text(&snapshot, &sample(), None).unwrap();
         assert!(text.contains("Candidates: 5 (1 shown, 4 rejected, 0 unknown)"));
         assert!(text.contains("SHOWN     session  pid 10 (created 7)"));
+        assert!(text.contains("row: claude:row"));
         assert!(text.contains("capacity 1000000"));
         assert!(text.contains("REJECTED  registration 99.json  session 2222"));
-        assert!(text.contains("process ×3  pids 20, 21, 22"));
+        assert!(text.contains("process ×3  pids 20, 21, 22\n            why: desktop"));
         assert!(text.contains("Codex\n  no candidates observed"));
         assert!(text.contains("Claude: no home found"));
+        assert!(text.contains("Coverage diagnostics\n  none reported"));
+    }
+
+    /// Fewer than three alike are listed one by one, each with its own process.
+    /// One that has a session or no process is not alike to the others.
+    #[test]
+    fn fewer_than_three_alike_are_listed_one_by_one() {
+        let bare = |pid| {
+            Verdict::new(
+                Provider::Codex,
+                "process",
+                VerdictStatus::Rejected,
+                "a helper",
+            )
+            .process(ProcessKey {
+                pid,
+                started: 90 - u64::from(pid),
+            })
+        };
+        let session = |pid| bare(pid).session("synthetic");
+        let mut without = bare(30);
+        without.process = None;
+        for verdicts in [
+            vec![bare(30), bare(31)],
+            vec![without, bare(31), bare(32)],
+            vec![session(30), bare(31), bare(32)],
+            vec![bare(30), bare(31), session(32)],
+            vec![session(30), session(31), session(32)],
+        ] {
+            let text = explain_text(&Snapshot::empty(), &verdicts, None).unwrap();
+            for key in verdicts.iter().filter_map(|verdict| verdict.process) {
+                let (pid, started) = (key.pid, key.started);
+                let line = format!("  REJECTED  process  pid {pid} (created {started})");
+                assert!(text.contains(&line), "{text}");
+            }
+        }
+    }
+
+    /// What is shown comes first and what is rejected last. Candidates of
+    /// another status, subject or reason are not grouped, and a note that two
+    /// readers gave is said once.
+    #[test]
+    fn candidates_are_in_order_and_a_note_is_said_once() {
+        use VerdictStatus::{Rejected, Shown, Unknown};
+        let verdicts = [
+            (3, "process", Rejected, "a helper"),
+            (4, "process", Rejected, "no prompt"),
+            (5, "process", Rejected, "a helper"),
+            (6, "native child", Rejected, "a helper"),
+            (7, "process", Unknown, "a helper"),
+            (8, "process", Shown, "a helper"),
+        ]
+        .map(|(pid, subject, status, reason)| {
+            Verdict::new(Provider::Grok, subject, status, reason)
+                .process(ProcessKey { pid, started: 1 })
+        });
+        let mut snapshot = Snapshot::empty();
+        snapshot.diagnostics = vec![Diagnostic::warning("grok", "A gap."); 2];
+        let text = explain_text(&snapshot, &verdicts, None).unwrap();
+        let pids = [8, 7, 3, 5, 4, 6].map(|pid| text.find(&format!("pid {pid} (")).unwrap());
+        assert!(pids.is_sorted(), "{text}");
+        assert!(
+            text.ends_with("\nCoverage diagnostics\n  [WARN] grok: A gap.\n"),
+            "{text}"
+        );
     }
 
     #[test]
