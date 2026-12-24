@@ -29,27 +29,32 @@ pub(super) fn admit<'a>(
         let session = owner.session_id.as_str();
         let reason = match live.get(&owner.owner) {
             _ if !valid_session_id(session) => {
-                diagnostics.warn("owner-id", "Ignoring an invalid Codex session identity.");
+                diagnostics.warn(
+                    "owner-id",
+                    "A Codex session can be missing: a record of it has an invalid ID.",
+                );
                 "invalid Codex session identity"
             }
             None => {
                 diagnostics.warn(
                     "owner-process",
-                    "A Codex owner no longer matches a live process creation identity.",
+                    "A Codex session can be missing: TTAM did not find the process that is recorded as holding it.",
                 );
                 "owner no longer matches a live process creation identity"
             }
             Some(_) if shown_by.contains_key(session) => {
                 diagnostics.info(
                     "duplicate-owner",
-                    "Multiple ownership observations for a Codex session were deduplicated.",
+                    "TTAM found more than one record of who holds a Codex session. The session shows once.",
                 );
                 "duplicate ownership observation; the session is shown through its first owner"
             }
             Some(_) if sessions.len() == MAX_SESSIONS => {
                 diagnostics.warn(
                     "session-cap",
-                    "Codex live-session limit reached (256); coverage is incomplete.",
+                    format!(
+                        "Codex sessions can be missing: TTAM reads at most {MAX_SESSIONS} of a home in each scan, and found more."
+                    ),
                 );
                 verdicts.push(verdict(
                     owner,
@@ -69,7 +74,7 @@ pub(super) fn admit<'a>(
     let unchecked = if owners.len() > MAX_HOME_ENTRIES {
         diagnostics.warn(
             "owner-cap",
-            "Codex ownership input exceeded the bounded discovery limit.",
+            format!("Codex sessions can be missing: TTAM found more than {MAX_HOME_ENTRIES} records of who holds them, and did not look at the others."),
         );
         crate::platform::codex_candidates(processes).collect()
     } else {
