@@ -360,6 +360,7 @@ test("a screen reader hears what a sign stands for, and no sign that a word foll
   assert.equal(said("claude-ttam-ui", "agent"), "ttam-ui");
   assert.equal(said("claude-ttam-ui-scout", "agent"), "subagent scout · scan fixtures");
   assert.equal(said("codex-work-migration", "cpu"), "in process 7700");
+  assert.equal(said("claude-dev-72-reader", "context"), "shared with 3812");
   const usage = (/** @type {string} */ title) => heard(partIn(at.agents.children.find((row) => row.className === "group" && row.textContent.includes(title)), "usage"));
   assert.equal(usage("CODEX · codex-personal"), "reached week 100% 5d15h live 1m");
   assert.equal(usage("codex-work"), "week 71% 4d cached 3h00");

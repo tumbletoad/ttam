@@ -608,7 +608,7 @@ function contextSegs(agent, mode) {
     const width = 10 + 6 * (Number(mode.meter) + Number(mode.delta));
     const pid = agent.shared_with.pid;
     const label = [`↳ shared ${pid}`, `↳ ${pid}`].find((text) => text.length <= width);
-    return [seg(label ?? "↳ shared", "shade")];
+    return [seg(label ?? "↳ shared", "shade", `as:shared with ${pid}`)];
   }
   const { context_tokens: used, context_capacity: capacity, output_since_start: output } = agent.usage;
   const delta = output !== null && output > 0;
