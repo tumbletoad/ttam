@@ -607,6 +607,12 @@ impl History {
                     }
                     _ => turned,
                 };
+            // What you resume in another process is another row.
+            let mut others = previous.iter().flat_map(HashMap::values);
+            let mut ended = self.ended.iter().map(|(_, row)| row);
+            let told = fails
+                && (others.any(|row| row.same_error(seen))
+                    || ended.any(|row| row.same_error(seen)));
             if !fails || seen.error.is_none() {
                 seen.error = known.or(seen.error.take());
             }
@@ -616,13 +622,7 @@ impl History {
             let lately = |at| within(LATELY_MS, at, at_ms);
             let child = seen.parent.is_some() || held.orphans.contains(id);
             let news = !child && seen.since_ms.is_none_or(lately);
-            // What you resume in another process is another row.
-            let told = || {
-                let ended = self.ended.iter().map(|(_, row)| row);
-                let mut rows = previous.iter().flat_map(HashMap::values).chain(ended);
-                rows.any(|row| row.same_error(seen))
-            };
-            let calls = asks || fails && news && !told();
+            let calls = asks || fails && news && !told;
             self.calls += u64::from(previous.is_some() && calls);
 
             // Between two dated questions or errors we know when the second
