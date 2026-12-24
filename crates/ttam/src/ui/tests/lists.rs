@@ -1237,6 +1237,20 @@ fn an_event_leads_to_its_session_while_the_table_has_it() {
 }
 
 #[test]
+fn events_of_one_pass_lead_to_their_own_sessions() {
+    use KeyCode::*;
+    let mut s = waiting_events(&[("One", Provider::Claude), ("Two", Provider::Claude)]);
+    for i in 0..2 {
+        s.events[i].row_id = Some(s.agents[i].id.clone());
+    }
+    let mut state = UiState::new();
+    for code in [Char('E'), Down, Down, Enter] {
+        key(&mut state, &s, code);
+    }
+    assert_eq!(state.selected_id.as_ref(), Some(&s.agents[1].id));
+}
+
+#[test]
 fn an_old_end_leads_to_a_session_that_is_back_in_its_row() {
     use KeyCode::*;
     let mut s = waiting_events(&[("Back", Provider::Claude)]);

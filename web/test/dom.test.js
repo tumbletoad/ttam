@@ -701,10 +701,11 @@ test("each run of a TIMELINE strip has its cells in any font", () => {
 test("a line of EVENTS leads to its session while the page shows it, and Tab stops at the first that does", () => {
   /** @type {(string | null)[]} */
   const ended = [];
-  let later = 0;
+  let [later, newer] = [0, false];
   const { at, show } = page((snapshot) => {
     const [first, second] = snapshot.events;
     ended[0] = first.row_id;
+    if (newer) snapshot.events.unshift({ ...second, at_ms: second.at_ms + 200_000, row_id: "claude-notes" });
     // It ended and came back in its row a second later.
     snapshot.events.splice(2, 0, { ...second, at_ms: second.at_ms - 1000, kind: "ended", message: "No longer observed: scan fixtures" });
     snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => !ended.includes(agent.row_id));
@@ -727,8 +728,15 @@ test("a line of EVENTS leads to its session while the page shows it, and Tab sto
   later = 2500;
   show(START_MS + later, 2);
   assert.deepEqual(at.events.children, lines);
-  ended.push(scout);
+  // The focus goes by the link's ID, so a newer line above leaves each its own.
+  const links = () => at.events.children.map((line) => line.children[2]?.children[0]?.id);
+  const before = links();
+  newer = true;
   show(START_MS + later, 3);
+  assert.deepEqual(links().slice(1), before);
+  newer = false;
+  ended.push(scout);
+  show(START_MS + later, 4);
   assert.deepEqual(leads().slice(0, 4), [null, null, null, [explorer, "0"]]);
 });
 

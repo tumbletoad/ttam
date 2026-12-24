@@ -316,9 +316,9 @@ has at most its start. A narrow line can leave out the provider and, if space is
 the mark and the session name. A short provider label stays when it helps tell similar names apart.
 Models appear when every line fits with them at your chosen spacing.
 
-`↑` `↓` picks an event, which stays picked while newer ones come in, and AGENTS shows its session.
-Enter selects that session. An event leads nowhere while AGENTS does not have the session, because it
-ended or the filter leaves it out.
+`↑` `↓` picks an event, which stays picked while newer ones come in. AGENTS highlights its session
+when the table fits above the list, and Enter selects it. An event leads nowhere while AGENTS does
+not have the session, because it ended or the filter leaves it out.
 
 ### Resources
 
