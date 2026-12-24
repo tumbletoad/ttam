@@ -255,6 +255,9 @@ struct Watch {
     interrupted: bool,
     /// A check of this pass told the account.
     told: bool,
+    /// When a check last failed before one had read any sign-in, or 0: nobody
+    /// can tell which account was in use until then.
+    untold_ms: u64,
     /// The Claude home's own settings.
     settings: claude_settings::Settings,
 }
@@ -349,7 +352,11 @@ impl SignIns {
         let subject = crate::watch::Subject::SignIn(provider, &home.label);
         let found = crate::watch::reading(subject, || self.read(provider, home));
         let watch = self.homes.entry((provider, home_key(&home.path)));
-        watch.or_default().told = matches!(found, SignIn::Known { .. });
+        let watch = watch.or_default();
+        watch.told = matches!(found, SignIn::Known { .. });
+        if watch.known.is_none() {
+            watch.untold_ms = now_ms();
+        }
         found
     }
 
@@ -475,6 +482,7 @@ impl SignIns {
             lost: false,
             interrupted: false,
             told: false,
+            untold_ms: watch.untold_ms,
             settings: std::mem::take(&mut watch.settings),
         };
         SignIn::Known {
@@ -492,12 +500,14 @@ impl SignIns {
     }
 
     /// Since when `home` is signed in to its account, if a check of this pass
-    /// told which one that is: when a check found it in the place of another,
-    /// or of one that could not be told, and 0 where none was before.
+    /// told which one that is: since it was found in the place of another
+    /// sign-in, or for the first one since the checks before it that failed,
+    /// and 0 where neither was.
     pub(crate) fn signed_in_since(&self, provider: Provider, home: &Home) -> Option<u64> {
         let watch = self.homes.get(&(provider, home_key(&home.path)))?;
         let known = watch.known.filter(|_| watch.told)?;
-        matches!(known.account, Account::Named(_)).then_some(known.since_ms)
+        let since_ms = known.since_ms.max(watch.untold_ms);
+        matches!(known.account, Account::Named(_)).then_some(since_ms)
     }
 
     /// Name in each of `rows` the first of `homes` of its provider that is
@@ -961,35 +971,47 @@ pub(crate) mod tests {
         );
     }
 
-    /// An account that took the place of another is told apart from the
-    /// first one seen. A sign-in that names none, or cannot be read, is of no
-    /// account.
+    /// An account that took the place of another, or that no check before could
+    /// tell, is told apart from one there from the start. A sign-in that names
+    /// none, or cannot be read, is of no account.
     #[test]
-    fn a_home_is_signed_in_to_its_account_since_it_took_the_place_of_another() {
+    fn a_home_is_signed_in_to_its_account_since_nobody_else_can_have_been() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home {
             label: "codex".into(),
             path: dir.path().into(),
             origin: crate::model::Origin::Named,
         };
-        let mut sign_ins = SignIns::new(None, None);
-        let mut signed_in = |saved: &str| {
+        let signed_in = |sign_ins: &mut SignIns, saved: &str| {
             std::fs::write(dir.path().join("auth.json"), saved).unwrap();
             sign_ins.check(Provider::Codex, &home);
             sign_ins.signed_in_since(Provider::Codex, &home)
         };
-        let account = |id: &str| format!(r#"{{"tokens":{{"account_id":"{id}"}}}}"#);
-        assert_eq!(signed_in(&account("synthetic-account")), Some(0));
+        let one = r#"{"tokens":{"account_id":"synthetic-account"}}"#;
+        let other = r#"{"tokens":{"account_id":"another-synthetic-account"}}"#;
+        let half_written = r#"{"tokens":{"#;
+        let mut first = SignIns::new(None, None);
+        assert_eq!(signed_in(&mut first, one), Some(0));
         let changed_ms = now_ms();
-        let since_ms = signed_in(&account("another-synthetic-account"));
+        let since_ms = signed_in(&mut first, other);
         assert!(since_ms >= Some(changed_ms), "{since_ms:?}, {changed_ms}");
-        assert_eq!(signed_in("not a sign-in"), None);
-        assert_eq!(signed_in(&account("another-synthetic-account")), since_ms);
-        assert_eq!(signed_in(r#"{"OPENAI_API_KEY":"synthetic"}"#), None);
-        assert!(signed_in(&account("synthetic-account")).is_some());
+        assert_eq!(signed_in(&mut first, half_written), None);
+        assert_eq!(signed_in(&mut first, other), since_ms);
+        assert_eq!(
+            signed_in(&mut first, r#"{"OPENAI_API_KEY":"synthetic"}"#),
+            None
+        );
+        assert!(signed_in(&mut first, one).is_some());
         // Whatever kept the next pass from looking, it does not know.
-        sign_ins.begin_pass();
-        assert_eq!(sign_ins.signed_in_since(Provider::Codex, &home), None);
+        first.begin_pass();
+        assert_eq!(first.signed_in_since(Provider::Codex, &home), None);
+
+        let mut untold = SignIns::new(None, None);
+        let failed_ms = now_ms();
+        assert_eq!(signed_in(&mut untold, half_written), None);
+        let since_ms = signed_in(&mut untold, one);
+        assert!(since_ms >= Some(failed_ms), "{since_ms:?}, {failed_ms}");
+        assert_eq!(signed_in(&mut untold, one), since_ms);
     }
 
     #[test]
