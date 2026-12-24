@@ -2883,6 +2883,7 @@ fn session_agent(home: &Home, root: &Root, started: u64, evidence: &str) -> Agen
     let conversation = root.conversation(home);
     Agent {
         liveness: crate::model::Liveness::Confirmed,
+        actions: &[],
         id: crate::wire::row_id(&conversation, root.process.key, None),
         parent_id: None,
         kind: RowKind::Session,

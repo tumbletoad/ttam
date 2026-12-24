@@ -55,6 +55,7 @@ test("an unknown value of an open set is kept as it is", () => {
   const agent = snapshot.agents[0];
   Object.assign(agent, { provider: "gemini", kind: "swarm_worker", liveness: "inferred", activity: "dreaming" });
   agent.conversation.provider = "gemini";
+  agent.actions = ["end", "invented"];
   snapshot.diagnostics.push({ severity: "notice", source: "demo", message: "an invented note" });
   const read_ = read("Snapshot", snapshot);
   assert.ok(read_.ok, read_.ok ? "" : read_.error);
@@ -63,6 +64,7 @@ test("an unknown value of an open set is kept as it is", () => {
     [kept?.provider, kept?.kind, kept?.liveness, kept?.activity, kept?.conversation.provider],
     ["gemini", "swarm_worker", "inferred", "dreaming", "gemini"],
   );
+  assert.deepEqual(kept?.actions, ["end", "invented"]);
   assert.equal(read_.value.diagnostics.at(-1)?.severity, "notice");
 });
 

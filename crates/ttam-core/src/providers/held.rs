@@ -342,6 +342,7 @@ impl<'a> Row<'a> {
             conversation,
             child_id: None,
             liveness: Liveness::Confirmed,
+            actions: &[],
             name: String::new(),
             owner: process.key,
             shared_with: None,

@@ -289,6 +289,13 @@ impl Conversation {
     }
 }
 
+/// What a snapshot suggests the caller can offer for this row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowAction {
+    End,
+}
+
 /// One row of the agents list. See docs/json-schema.md for the identity and
 /// stability rules.
 #[derive(Debug, Clone, Serialize)]
@@ -310,6 +317,8 @@ pub struct Agent {
     /// session rows.
     pub child_id: Option<String>,
     pub liveness: Liveness,
+    /// Set from the complete set of rows, never by a provider.
+    pub actions: &'static [RowAction],
     pub name: String,
     pub owner: ProcessKey,
     /// Another process owns transcript accounting for this conversation.
@@ -1444,6 +1453,8 @@ pub struct OwnershipResult {
 
 #[derive(Debug, Default)]
 pub struct ProcessSnapshot {
+    /// This monitor and its ancestors in the inventory used for this pass.
+    pub lineage: Option<Vec<u32>>,
     /// The agent candidates.
     pub processes: Vec<ProcessInfo>,
     /// Provider processes that a usage query of a TTAM instance started.

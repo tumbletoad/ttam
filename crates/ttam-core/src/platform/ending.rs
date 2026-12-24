@@ -7,9 +7,9 @@ use super::linux;
 use super::macos;
 #[cfg(windows)]
 use super::windows;
+use super::{Inventory, creation_token, inventory, kept_arguments, owner_process};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::{classify::mode_from_arguments, unix_backend};
-use super::{creation_token, inventory, kept_arguments, owner_process};
 use crate::model::{ProcessInfo, ProcessKey, ProcessRole, Provider};
 use std::path::PathBuf;
 
@@ -64,11 +64,13 @@ pub struct TerminateReport {
 /// the parent exited, so a stale entry can name an unrelated process. That
 /// only makes the refusal wider.
 pub fn monitor_lineage() -> Option<Vec<u32>> {
-    crate::watch::reading(crate::watch::Subject::Processes, lineage_now)
+    crate::watch::reading(
+        crate::watch::Subject::Processes,
+        || monitor_in(&inventory()),
+    )
 }
 
-fn lineage_now() -> Option<Vec<u32>> {
-    let inventory = inventory();
+pub(super) fn monitor_in(inventory: &Inventory) -> Option<Vec<u32>> {
     lineage_in(std::process::id(), |pid| {
         inventory.get(&pid).map(|listed| listed.parent)
     })
@@ -94,12 +96,21 @@ fn lineage_in(own: u32, listed: impl Fn(u32) -> Option<Option<u32>>) -> Option<V
     Some(lineage)
 }
 
-/// Why a PID is never signalled, before any identity check.
-fn protected(pid: u32, lineage: Option<&[u32]>) -> Option<&'static str> {
+pub(crate) fn reserved_pid(pid: u32) -> Option<&'static str> {
     match pid {
         0 => Some("PID 0, which is never a process to end"),
         1 => Some("PID 1, the system's first process"),
         _ if pid > i32::MAX as u32 => Some("outside the range of valid PIDs"),
+        _ => None,
+    }
+}
+
+/// Why a PID is never signalled, before any identity check.
+fn protected(pid: u32, lineage: Option<&[u32]>) -> Option<&'static str> {
+    if let Some(why) = reserved_pid(pid) {
+        return Some(why);
+    }
+    match pid {
         _ if pid == std::process::id() => Some("this monitor's own process"),
         _ => match lineage {
             None => Some("not checked: this monitor's ancestors could not be read"),

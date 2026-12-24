@@ -68,6 +68,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Port the parser",
       "owner": {
         "pid": 6100,
@@ -137,6 +138,9 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [
+        "end"
+      ],
       "name": "synthetic-project",
       "owner": {
         "pid": 4242,
@@ -200,6 +204,7 @@
       },
       "child_id": "a1b2c3d4e5f60718",
       "liveness": "reported",
+      "actions": [],
       "name": "Survey the fixtures",
       "owner": {
         "pid": 4242,
@@ -265,6 +270,7 @@
       },
       "child_id": "b2c3d4e5f6071829",
       "liveness": "reported",
+      "actions": [],
       "name": "scout",
       "owner": {
         "pid": 4242,
@@ -330,6 +336,7 @@
       },
       "child_id": "c3d4e5f60718293a",
       "liveness": "reported",
+      "actions": [],
       "name": "Check the build",
       "owner": {
         "pid": 4242,
@@ -396,6 +403,9 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [
+        "end"
+      ],
       "name": "synthetic-project",
       "owner": {
         "pid": 4343,
@@ -465,6 +475,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "API documentation",
       "owner": {
         "pid": 7700,
@@ -531,6 +542,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Map endpoints",
       "owner": {
         "pid": 7700,
@@ -603,6 +615,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Release checklist",
       "owner": {
         "pid": 7700,
@@ -669,6 +682,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Sort the import queue",
       "owner": {
         "pid": 9310,
@@ -732,6 +746,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Write the changelog",
       "owner": {
         "pid": 9410,
