@@ -180,8 +180,10 @@ and stays one while it is observed. Until then its process is a helper.
 means no action is known to be available. Ignore actions you do not recognise.
 
 - `end` means TTAM saw a verified session with its own CLI process and found no reason to
-  refuse it in this pass. Its subagents and any child threads in that process would end too.
-  A shared server or a child in a parent's process has no such action.
+  refuse it in this pass. Subagents, workflow members (`workflow_agent`) and child threads
+  sharing that process would end too. A shared server or a child in a parent's process
+  has no such action. Cursor and Grok sessions never offer `end`. See
+  [What it refuses](guide.md#what-it-refuses) for the reasons.
 - Use the list as a hint for what to show. In a query or stream, wait for `settling` to be
   false before offering an action. TTAM may still refuse it when it checks again. Demo rows
   describe a simulation.
