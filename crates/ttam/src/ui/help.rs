@@ -135,7 +135,7 @@ pub(super) fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("PgUp PgDn", "move one page".into()),
         Pair("Home End", "first or last session".into()),
         Pair("w", "next session shown waiting, and after the last one the first".into()),
-        Pair("W", "pauses in the last hour and time waiting together. Pick a pause with ↑↓, then Enter to select its session".into()),
+        Pair("W", "pauses in the last hour and time waiting together. ↑↓ picks a pause, Enter selects a live session. ▼ ended".into()),
         Pair("/", "match words across name, project, branch, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session. End shows its last hour".into()),
