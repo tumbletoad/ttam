@@ -22,7 +22,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { cpus, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -1886,22 +1886,46 @@ async function fontsOf(tab, selector) {
 /** A cell's width in px and how many cells the bar, the table and PLAN have. */
 const ROOM = `(() => { const cell = ${CELL}; const cells = (id) => { const e = document.getElementById(id); const s = getComputedStyle(e); return Math.floor((e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)) / cell); }; return \`a cell is \${cell.toFixed(2)} px; bar \${cells("bar")}, table \${cells("agents")}, PLAN \${cells("plan-body")} cells\`; })()`;
 
+/** What a program prints. @param {string} program @param {string[]} args */
+const said = async (program, args) => (await promisify(execFile)(program, args, { encoding: "utf8" })).stdout.trim();
+
+// Windows gives a process's CPU time in clock ticks of 15.6 ms, each billed to
+// the thread that it finds running. The cycles are what the process used, but
+// Windows does not say how many a ms has, so `PerMs` runs and counts them. An
+// interruption leaves a turn too few, never too many: the most of five turns
+// is the nearest.
+const CYCLES = `Add-Type -Namespace Smoke -Name Cycles -MemberDefinition '
+  [DllImport("kernel32.dll")] static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
+  [DllImport("kernel32.dll")] static extern bool QueryThreadCycleTime(IntPtr thread, out ulong cycles);
+  public static string Of(IntPtr process) {
+    ulong used;
+    return QueryProcessCycleTime(process, out used) ? used.ToString() : "";
+  }
+  public static ulong PerMs() {
+    IntPtr thisThread = (IntPtr) (-2);
+    ulong most = 0, from, to;
+    for (int turn = 0; turn < 5; turn++) {
+      var watch = System.Diagnostics.Stopwatch.StartNew();
+      if (!QueryThreadCycleTime(thisThread, out from)) return 0;
+      while (watch.ElapsedMilliseconds < 20) {}
+      if (!QueryThreadCycleTime(thisThread, out to)) return 0;
+      most = Math.Max(most, (ulong) ((to - from) / watch.Elapsed.TotalMilliseconds));
+    }
+    return most;
+  }'`;
+
+/** One of the {@link CYCLES}, NaN where it is unknown. @param {string} call */
+const cycles = async (call) => Number.parseInt(await said("powershell", ["-NoProfile", "-Command", `${CYCLES}; [Smoke.Cycles]::${call}`]).catch(() => ""), 10);
+
 /**
- * The CPU time a process has used, in ms, or NaN where it cannot be read,
- * which is within no limit. It never holds up the checks that run beside it.
+ * The CPU time a process has used, in cycles on Windows and in ms elsewhere,
+ * or NaN where it cannot be read. It never holds up the checks that run
+ * beside it.
  * @param {number} pid
  */
-async function cpuMs(pid) {
-  /** @param {string} program @param {string[]} args */
-  const said = async (program, args) => (await promisify(execFile)(program, args, { encoding: "utf8" })).stdout.trim();
+async function cpuUsed(pid) {
   try {
-    if (WINDOWS) {
-      // The CPU time Windows gives is in clock ticks of 15.6 ms, each billed to
-      // the thread that it finds running. The cycles are what a process used.
-      const api = `Add-Type -PassThru -Namespace Smoke -Name Cpu -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);'`;
-      const cycles = await said("powershell", ["-NoProfile", "-Command", `$used = [uint64] 0; if ((${api})::QueryProcessCycleTime((Get-Process -Id ${pid}).Handle, [ref] $used)) { "$used" }`]);
-      return Number.parseInt(cycles, 10) / ((cpus()[0]?.speed || NaN) * 1000);
-    }
+    if (WINDOWS) return await cycles(`Of((Get-Process -Id ${pid}).Handle)`);
     if (MACOS) {
       // [[dd-]hh:]mm:ss.cc
       const time = await said("ps", ["-o", "time=", "-p", String(pid)]);
@@ -2133,10 +2157,13 @@ async function onlyPage(session) {
   // The page's open connections close at the server's 5 s idle limit,
   // which costs a little CPU once; the quiet is measured after that.
   await sleep(6_000);
-  const idleFrom = await cpuMs(pid);
+  const perMs = WINDOWS ? await cycles("PerMs()") : 1;
+  if (WINDOWS) note(`a thread has ${perMs.toLocaleString("en")} cycles in a ms here`);
+  const idleFrom = await cpuUsed(pid);
   await sleep(idleMs);
-  const used = (await cpuMs(pid)) - idleFrom;
-  check(used < 10, `the only page hidden ${idleMs / 1000} s: ttam web used ${used.toFixed(1)} ms of CPU`);
+  const used = (await cpuUsed(pid)) - idleFrom;
+  // Neither holds where a reading is missing.
+  check(used >= 0 && used < 10 * perMs, `the only page hidden ${idleMs / 1000} s: ttam web used ${(used / perMs).toFixed(1)} ms of CPU`);
   const asked = one.requests.slice(asksFrom).map((r) => ` ${r.url} after ${((r.at - quietFrom) / 1000).toFixed(1)} s`);
   check(asked.length === 0, `and the page asked nothing${asked.length === 0 ? "" : `: it asked${asked.join()}`}`);
   check(await shownAgain(session), "shown again after that, it is live with a new pass");
