@@ -1,14 +1,16 @@
 #[cfg(test)]
 mod tests;
 
+use super::hierarchy::Candidate;
 use super::prompt::{Projects, locate_transcript};
 use super::read::{
     Budget, MAX_ENTRIES, MAX_PARSED, MAX_RECORD, NOT_READ_BUDGET, NOT_READ_FILES, Stamp, absent,
     bounded, file_stamp, read_metadata, written_before,
 };
+use super::roots::Root;
 use super::rows::{apply_capacity, apply_transcript, child_agent, transcript_activity};
 use super::stream::{ConsumedTail, ReadPlan, StartEvent, StreamKind};
-use super::{Candidate, ClaudeCollector, Root, Scalar, safe_id, warn};
+use super::{ClaudeCollector, Scalar, safe_id, warn};
 use crate::model::{Activity, Home, Provider, ProviderResult, RowKind, Verdict, VerdictStatus};
 use serde::Deserialize;
 use std::collections::{BTreeMap, VecDeque};

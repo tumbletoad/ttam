@@ -1,6 +1,7 @@
 mod turns;
 
 use super::fixtures::*;
+use super::registration::registration_evidence;
 use super::*;
 use crate::claude_status::StatuslineReading;
 use crate::model::{Home, VerdictStatus, now_ms};

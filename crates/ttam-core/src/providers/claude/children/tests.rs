@@ -2,7 +2,7 @@ mod discovery;
 mod recovery;
 mod scheduling;
 
-use super::super::{Candidate, fixtures::*, parent_key};
+use super::super::{fixtures::*, hierarchy::parent_key};
 use super::*;
 use crate::model::{
     Activity, Conversation, Prompt, Provider, ProviderResult, RowKind, VerdictStatus, now_ms,

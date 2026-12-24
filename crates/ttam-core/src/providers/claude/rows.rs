@@ -1,6 +1,7 @@
+use super::Scalar;
 use super::registration::Registration;
+use super::roots::Root;
 use super::stream::StreamData;
-use super::{Root, Scalar};
 use crate::model::{Activity, Agent, Home, Prompt, ProviderResult, RowKind, WaitingFor};
 
 /// A running child whose transcript has no record this long is shown with

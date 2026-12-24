@@ -1,4 +1,8 @@
-use super::super::{Root, fixtures::*, rows::root_agent, writer_rank};
+use super::super::{
+    fixtures::*,
+    roots::{Root, writer_rank},
+    rows::root_agent,
+};
 use super::*;
 use crate::model::{Activity, Home, ProcessInfo, VerdictStatus, now_ms};
 use crate::platform::PidDomain;

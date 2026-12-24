@@ -5,9 +5,11 @@
 mod children;
 #[cfg(test)]
 mod fixtures;
+mod hierarchy;
 mod prompt;
 mod read;
 mod registration;
+mod roots;
 mod rows;
 mod stream;
 #[cfg(test)]
@@ -16,25 +18,21 @@ mod tests;
 use crate::claude_status::StatuslineReading;
 use crate::explain::{OUTPUT_DETAIL, row_details};
 use crate::model::{
-    Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, ProcessKey, Prompt, Provider,
-    ProviderResult, Verdict, VerdictStatus, now_ms, unix_ms,
+    Activity, Agent, Diagnostic, Home, ProcessInfo, ProcessKey, Prompt, Provider, ProviderResult,
+    Verdict, VerdictStatus, now_ms, unix_ms,
 };
 use crate::platform::PidDomain;
-use crate::providers::is_uuid as uuid;
 use children::{DISCOVERY_KEEP, Listing, Parsed, WriterPlan};
-use prompt::PromptScan;
+use hierarchy::Candidate;
+use prompt::{Projects, PromptScan};
 use read::{Budget, MAX_ENTRIES, RECENT_BYTES, Stamp, StartupBudget};
-use registration::{
-    Pass, Registration, RegistrationCache, argument_session, coding_cli, match_registration,
-    registration_evidence, registration_subject, turn_shown, uses_home,
-};
+use registration::{Pass, RegistrationCache, turn_shown};
+use roots::Root;
 use rows::{apply_capacity, apply_transcript, root_agent};
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use stream::{HeaderMemo, Observation, Stream, StreamKind};
-
-const MAX_DEPTH: usize = 16;
 
 pub(crate) const CONTEXT_ASSISTANT: &str =
     "newest deduplicated assistant call: input + cache read + cache creation + output";
@@ -69,8 +67,6 @@ impl RowOutput {
         (row, row.carried + (total - row.base))
     }
 }
-
-type WriterRank = (bool, bool, u64, u64, u32);
 
 /// Why [`ClaudeCollector::place`] left a process without a home.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,95 +127,6 @@ pub struct ClaudeCollector {
     active: HashMap<PathBuf, u64>,
     /// How far each root transcript was read for a first prompt.
     prompt_scans: HashMap<PathBuf, PromptScan>,
-}
-
-struct Root {
-    registration: Option<Registration>,
-    process: ProcessInfo,
-    resumed: bool,
-    session: String,
-    evidence: String,
-}
-
-impl Root {
-    fn conversation(&self, home: &Home) -> Conversation {
-        Conversation::new(
-            Provider::Claude,
-            home.id(Provider::Claude),
-            self.session.clone(),
-        )
-    }
-
-    fn child_id(&self, home: &Home, segment: &str) -> String {
-        crate::wire::row_id(&self.conversation(home), self.process.key, Some(segment))
-    }
-}
-
-/// A child's identity among one root's children: its workflow run (`None`
-/// for a native subagent) and its agent ID. Agent IDs can repeat across
-/// workflow runs.
-type ChildKey = (Option<String>, String);
-
-struct Candidate {
-    subject: &'static str,
-    key: ChildKey,
-    /// The provider's parent agent ID, if any.
-    parent: Option<String>,
-    started: u64,
-    agent: Option<Agent>,
-}
-
-impl Candidate {
-    fn label(&self) -> String {
-        match &self.key {
-            (Some(run), id) => format!("{run}/{id}"),
-            (None, id) => id.clone(),
-        }
-    }
-}
-
-/// Which candidate a child's parent agent ID names: a member of the child's
-/// own workflow run first, then a native subagent. A native subagent may name
-/// a workflow member only when exactly one run has that agent ID. `None`
-/// when no candidate matches or the match would be a guess between runs.
-fn parent_key(candidates: &[Candidate], run: &Option<String>, parent: &str) -> Option<ChildKey> {
-    let exists = |key: &ChildKey| candidates.iter().any(|c| &c.key == key);
-    let own = (run.clone(), parent.to_owned());
-    if exists(&own) {
-        return Some(own);
-    }
-    let native = (None, parent.to_owned());
-    if exists(&native) {
-        return Some(native);
-    }
-    if run.is_some() {
-        return None;
-    }
-    let mut members = candidates
-        .iter()
-        .filter(|c| c.key.0.is_some() && c.key.1 == parent);
-    match (members.next(), members.next()) {
-        (Some(only), None) => Some(only.key.clone()),
-        _ => None,
-    }
-}
-
-fn writer_rank(root: &Root) -> WriterRank {
-    let registration = root.registration.as_ref();
-    (
-        !root.process.suspended,
-        matches!(
-            registration.and_then(|r| r.status.as_deref()),
-            Some("busy" | "working" | "running")
-        ),
-        registration
-            .and_then(|r| r.started_at.as_ref())
-            .and_then(Scalar::timestamp)
-            .unwrap_or(root.process.started_at_ms)
-            .max(root.process.started_at_ms),
-        root.process.key.started,
-        root.process.key.pid,
-    )
 }
 
 #[derive(Clone, Deserialize)]
@@ -291,7 +198,6 @@ impl ClaudeCollector {
         *turn = turn.wrapping_add(1);
         self.turn = *turn;
         self.now = now;
-        let generation = self.generation;
         self.startup = StartupBudget::default();
         self.traversed = 0;
         // This cycle's registration pass, read before the homes were
@@ -306,170 +212,8 @@ impl ClaudeCollector {
             read,
             complete,
         } = pass;
-        let mut roots: HashMap<(String, ProcessKey), Root> = HashMap::new();
-        let mut rejected: HashMap<u32, String> = HashMap::new();
-        let by_pid: HashMap<_, _> = processes.iter().map(|p| (p.key.pid, p)).collect();
-        for (name, reg) in read {
-            let process = by_pid.get(&reg.pid).copied();
-            match match_registration(&reg, process, &self.domain) {
-                // The collector records the one decision on such a process.
-                Ok(p) if self.unplaced.contains_key(&p.key) => {}
-                // One process incarnation belongs to one home. A copy of a home
-                // can hold another home's registration.
-                Ok(p) if p.provider_home.is_some() && !uses_home(p, home) => {
-                    let mut verdict = Verdict::new(
-                        Provider::Claude,
-                        registration_subject(&name),
-                        VerdictStatus::Rejected,
-                        "registration names a process that belongs to another home",
-                    )
-                    .process(p.key)
-                    .detail(format!("registered PID {}", reg.pid));
-                    if uuid(&reg.session_id) {
-                        verdict = verdict.session(reg.session_id.clone());
-                    }
-                    out.verdict(verdict);
-                }
-                Ok(p) => {
-                    roots.insert(
-                        (reg.session_id.clone(), p.key),
-                        Root {
-                            registration: Some(reg),
-                            process: p.clone(),
-                            resumed: false,
-                            session: String::new(),
-                            evidence: registration_evidence(&self.domain).into(),
-                        },
-                    );
-                }
-                Err(mismatch) => {
-                    let subject = registration_subject(&name);
-                    if let Some(message) = mismatch.diagnostic() {
-                        warn(&mut out, message);
-                    }
-                    let reason = mismatch.reason();
-                    // A stale registration of an unplaced process's PID is a
-                    // detail of the one decision on that process.
-                    if let Some(p) = process.filter(|p| self.unplaced.contains_key(&p.key)) {
-                        self.stale
-                            .entry(p.key)
-                            .or_default()
-                            .push(format!("{subject} in home {:?}: {reason}", home.label));
-                        continue;
-                    }
-                    rejected.insert(reg.pid, reason.clone());
-                    let mut verdict =
-                        Verdict::new(Provider::Claude, subject, mismatch.status(), reason)
-                            .detail(format!("registered PID {}", reg.pid));
-                    if uuid(&reg.session_id) {
-                        verdict = verdict.session(reg.session_id.clone());
-                    }
-                    if let Some(p) = process {
-                        verdict = verdict.process(p.key);
-                    }
-                    out.verdict(verdict);
-                }
-            }
-        }
-        let registered: HashSet<_> = roots.keys().map(|(_, key)| *key).collect();
-        for p in processes
-            .iter()
-            .filter(|p| coding_cli(p) && uses_home(p, home))
-        {
-            // Registrations track in-process session switches; startup args do not.
-            if registered.contains(&p.key) {
-                continue;
-            }
-            if p.key.started == 0 {
-                warn(
-                    &mut out,
-                    "process creation identity is unavailable; owner omitted",
-                );
-                out.verdict(
-                    Verdict::new(
-                        Provider::Claude,
-                        "process",
-                        VerdictStatus::Unknown,
-                        "live Claude Code CLI whose creation identity is unavailable; owner omitted",
-                    )
-                    .process(p.key),
-                );
-                continue;
-            }
-            // Its registration may be one this pass did not read, naming a
-            // later session than its startup arguments.
-            if !complete {
-                out.verdict(
-                    Verdict::new(
-                        Provider::Claude,
-                        "process",
-                        VerdictStatus::Unknown,
-                        "live Claude Code CLI without a registration read this cycle, while the home's registration pass was incomplete; its startup arguments are not used",
-                    )
-                    .process(p.key),
-                );
-                continue;
-            }
-            if let Some((session, resumed)) = argument_session(&p.args) {
-                let entry = roots
-                    .entry((session.clone(), p.key))
-                    .or_insert_with(|| Root {
-                        registration: None,
-                        process: p.clone(),
-                        resumed,
-                        session: session.clone(),
-                        evidence: if resumed {
-                            "live CLI --resume UUID (shared conversation may be ambiguous)"
-                        } else {
-                            "live CLI --session-id UUID"
-                        }
-                        .into(),
-                    });
-                entry.resumed |= resumed;
-            } else {
-                let mut verdict = Verdict::new(
-                    Provider::Claude,
-                    "process",
-                    VerdictStatus::Unknown,
-                    "live Claude Code CLI without session evidence: no accepted registration and no single --session-id/--resume UUID argument",
-                )
-                .process(p.key);
-                if let Some(reason) = rejected.get(&p.key.pid) {
-                    verdict =
-                        verdict.detail(format!("its registration was not accepted: {reason}"));
-                }
-                out.verdict(verdict);
-            }
-        }
-        let mut roots: Vec<_> = roots.into_iter().collect();
-        roots.sort_by(|a, b| a.0.cmp(&b.0));
-        if roots.len() > 32 {
-            warn(&mut out, "live root limit reached; coverage is partial");
-            for ((session, key), _) in roots.drain(32..) {
-                out.verdict(
-                    Verdict::new(
-                        Provider::Claude,
-                        "session",
-                        VerdictStatus::Unknown,
-                        "live root limit (32) reached; this session was not collected",
-                    )
-                    .process(key)
-                    .session(session),
-                );
-            }
-        }
-        // A conversation can be open in several live CLIs. Account for its
-        // transcript exactly once, preferring the process most likely writing.
-        let mut writers: HashMap<String, (ProcessKey, WriterRank)> = HashMap::new();
-        for ((session, _), root) in &roots {
-            let rank = writer_rank(root);
-            let writer = writers
-                .entry(session.clone())
-                .or_insert((root.process.key, rank));
-            if rank > writer.1 {
-                *writer = (root.process.key, rank);
-            }
-        }
+        let mut roots = self.roots(home, processes, read, complete, &mut out);
+        let writers = roots::writers(&roots);
         // Each pass starts at another root, so no root's children always
         // come last for stream slots and metadata reads.
         if !roots.is_empty() {
@@ -481,9 +225,8 @@ impl ClaudeCollector {
         let mut projects = None;
         let mut pending = Vec::with_capacity(roots.len());
         let mut writers_left = writers.len();
-        for ((session, _), mut root) in roots {
-            root.session = session;
-            let plan = (writers[&root.session].0 == root.process.key).then(|| {
+        for root in roots {
+            let plan = (writers[&root.session] == root.process.key).then(|| {
                 let entry_cap =
                     budget.entries + MAX_ENTRIES.saturating_sub(budget.entries) / writers_left;
                 writers_left -= 1;
@@ -496,13 +239,28 @@ impl ClaudeCollector {
         let mut writers_left = writers.len();
         let mut unresolved = Vec::new();
         for (root, plan) in pending {
-            let mut agent = root_agent(home, &root, self.now);
-            let root_id = agent.id.clone();
+            let (mut agent, children) = match plan {
+                Some(plan) => {
+                    let allowance = budget.remaining / writers_left;
+                    writers_left -= 1;
+                    let mut part = budget.part(allowance);
+                    part.files_left += plan.reads;
+                    let read =
+                        self.read_writer(home, &root, plan, &mut projects, &mut part, &mut out);
+                    budget.settle(allowance, part);
+                    read
+                }
+                None => {
+                    let writer = writers[&root.session];
+                    (shared_agent(home, &root, writer, self.now), Vec::new())
+                }
+            };
             let measured = statusline
                 .iter()
                 .filter(|r| r.session_id == root.session && r.context_capacity.is_some())
                 .max_by_key(|r| r.written_at_ms)
                 .and_then(|r| r.context_capacity);
+            apply_capacity(&mut agent, measured);
             let verdict = Verdict::new(
                 Provider::Claude,
                 "session",
@@ -511,223 +269,19 @@ impl ClaudeCollector {
             )
             .process(root.process.key)
             .session(root.session.clone())
-            .row(root_id.clone());
-            let writer = writers[&root.session].0;
-            // Evidence of a prompt that costs no read: a turn of its
-            // registration.
-            let keeps_transcript = !root
-                .process
-                .args
-                .iter()
-                .any(|arg| arg == "--no-session-persistence");
-            let registration = match &root.registration {
-                Some(registration) => turn_shown(registration, keeps_transcript),
-                None => Err("registration: none found"),
-            };
-            let Some(plan) = plan else {
-                agent.prompt = match registration {
-                    Ok(()) => Prompt::Seen,
-                    Err(registration) => Prompt::NotSeen(vec![
-                        registration.into(),
-                        // The writer's own decision says what its lookup
-                        // found: a prompt it shows makes this one a row too.
-                        format!(
-                            "transcript: lookup left to PID {}, which shares the conversation",
-                            writer.pid
-                        ),
-                    ]),
-                };
-                agent.shared_with = Some(writer);
-                agent.notes.push(format!(
-                    "Conversation transcript accounted to likely writer PID {}.",
-                    writer.pid
-                ));
-                apply_capacity(&mut agent, measured);
-                out.verdict(verdict.detail(format!(
+            .row(agent.id.clone());
+            out.verdict(match agent.shared_with {
+                Some(writer) => verdict.detail(format!(
                     "shared conversation; transcript accounted to likely writer PID {}",
                     writer.pid
-                )));
-                out.agents.push(agent);
-                continue;
-            };
-            let allowance = budget.remaining / writers_left;
-            writers_left -= 1;
-            let mut root_budget = budget.part(allowance);
-            root_budget.files_left += plan.reads;
-            let transcript = plan.transcript;
-            let mut candidates = Vec::new();
-            // Read after child discovery and the row's own read, which need
-            // the bytes more.
-            let mut prompt = |this: &mut Self, budget: &mut Budget, out: &mut ProviderResult| {
-                let Err(registration) = registration else {
-                    return Prompt::Seen;
-                };
-                match this.transcript_prompt(
-                    &home.path,
-                    &root.session,
-                    transcript.as_deref(),
-                    &mut projects,
-                    budget,
-                    out,
-                ) {
-                    Ok(()) => Prompt::Seen,
-                    Err(mut why) => {
-                        why.insert(0, registration.into());
-                        Prompt::NotSeen(why)
-                    }
-                }
-            };
-            if let Some(path) = &transcript {
-                // Child ownership/status sources are processed before heavy
-                // root logs, while reserving a fair recent root observation.
-                let root_log_reserve = (root_budget.remaining / 3).min(RECENT_BYTES);
-                root_budget.remaining -= root_log_reserve;
-                self.children(
-                    home,
-                    &root,
-                    plan.children,
-                    &mut root_budget,
-                    &mut out,
-                    &mut candidates,
-                );
-                root_budget.remaining += root_log_reserve;
-                let data = self.scan(
-                    path,
-                    StreamKind::RootTranscript,
-                    generation,
-                    &mut root_budget,
-                    &mut out,
-                );
-                // A reply the row's reader found settles it before the scan
-                // from the start, which a long first prompt keeps for passes.
-                agent.prompt = if data.replied {
-                    Prompt::Seen
-                } else {
-                    prompt(self, &mut root_budget, &mut out)
-                };
-                apply_transcript(&mut agent, &data, &mut out);
-                // What is still to be read can hold the next message.
-                if agent.activity == Activity::Idle
-                    && data.complete
-                    && let Some(failure) = data.failure
-                {
-                    agent.activity = Activity::Failed;
-                    agent
-                        .activity_source
-                        .push_str("; the newest message is an API error");
-                    agent.failure = Some(failure.kind);
-                    // A dialog that you open and close gives `idle` a later date.
-                    agent.activity_since_ms = failure.at;
-                }
-                apply_capacity(&mut agent, measured);
-            } else {
-                agent.prompt = prompt(self, &mut root_budget, &mut out);
-                agent
-                    .notes
-                    .push("transcript not found within bounded project discovery".into());
-                apply_capacity(&mut agent, measured);
-            }
-            // The stale status of a helper's registration hides no activity.
-            if agent.prompt == Prompt::Seen
-                && agent
-                    .notes
-                    .iter()
-                    .any(|n| n.starts_with("registration status is stale"))
-            {
-                warn(
-                    &mut out,
-                    "registration activity status is stale or has no understood timestamp",
-                );
-            }
-            out.verdict(row_details(verdict, &agent));
+                )),
+                None => row_details(verdict, &agent),
+            });
+            let root_id = agent.id.clone();
             out.agents.push(agent);
-            // Resolve explicit nesting only through live candidates. Unknown or
-            // terminal parents never silently turn into root children. Parent
-            // keys are fixed before admission, so the order candidates were
-            // found in cannot change the hierarchy.
-            let parents: Vec<Option<Option<ChildKey>>> = candidates
-                .iter()
-                .map(|c| {
-                    c.parent
-                        .as_deref()
-                        .map(|parent| parent_key(&candidates, &c.key.0, parent))
-                })
-                .collect();
-            let mut admitted: HashMap<ChildKey, (String, u64)> = HashMap::new();
-            for _ in 0..MAX_DEPTH {
-                let mut changed = false;
-                for (candidate, parent_key) in candidates.iter_mut().zip(&parents) {
-                    if candidate.agent.is_none() {
-                        continue;
-                    }
-                    let parent = match parent_key {
-                        None => Some((root_id.clone(), root.process.started_at_ms)),
-                        Some(None) => None,
-                        Some(Some(key)) => admitted.get(key).cloned(),
-                    };
-                    if let Some((parent_id, parent_started)) = parent {
-                        if candidate.started < parent_started {
-                            continue;
-                        }
-                        let mut child = candidate.agent.take().expect("checked above");
-                        child.parent_id = Some(parent_id);
-                        admitted
-                            .insert(candidate.key.clone(), (child.id.clone(), candidate.started));
-                        out.verdict(row_details(
-                            Verdict::new(
-                                Provider::Claude,
-                                candidate.subject,
-                                VerdictStatus::Shown,
-                                child.evidence.clone(),
-                            )
-                            .process(root.process.key)
-                            .session(root.session.clone())
-                            .row(child.id.clone()),
-                            &child,
-                        ));
-                        out.agents.push(child);
-                        changed = true;
-                    }
-                }
-                if !changed {
-                    break;
-                }
-            }
-            if candidates.iter().any(|c| c.agent.is_some()) {
-                warn(
-                    &mut out,
-                    "child hierarchy has a missing, stale, cyclic or too-deep parent; children omitted",
-                );
-                for candidate in &candidates {
-                    let Some(child) = &candidate.agent else {
-                        continue;
-                    };
-                    unresolved.push(child.id.clone());
-                    out.verdict(
-                        Verdict::new(
-                            Provider::Claude,
-                            candidate.subject,
-                            VerdictStatus::Rejected,
-                            "parent is missing, not live, started later, cyclic or too deep",
-                        )
-                        .process(root.process.key)
-                        .session(root.session.clone())
-                        .detail(format!("child {}", candidate.label())),
-                    );
-                }
-            }
-            budget.settle(allowance, root_budget);
+            unresolved.extend(hierarchy::admit(&root, &root_id, children, &mut out));
         }
-        // This home's streams that this cycle did not use are dropped.
-        // Other homes' streams were used by their own collections.
-        self.streams
-            .retain(|path, s| s.generation == generation || !path.starts_with(&home.path));
-        let recent = |seen: u64| generation.wrapping_sub(seen) < DISCOVERY_KEEP;
-        self.parsed.retain(|_, (_, _, seen)| recent(*seen));
-        self.headers.retain(|_, memo| recent(memo.seen));
-        self.listings.retain(|_, listing| recent(listing.seen));
-        self.active.retain(|_, seen| recent(*seen));
-        self.prompt_scans.retain(|_, scan| recent(scan.seen));
+        self.drop_unused(home);
         self.observe_rows(home, unresolved, &mut out);
         // Verdict details were written before the per-row normalization above.
         let since: HashMap<&str, u64> = out
@@ -754,6 +308,134 @@ impl ClaudeCollector {
         out.incomplete = budget.remaining == 0 || !complete;
         out
     }
+
+    /// The row and the children of a session whose process writes its
+    /// transcript, read within `budget`.
+    fn read_writer(
+        &mut self,
+        home: &Home,
+        root: &Root,
+        plan: WriterPlan,
+        projects: &mut Option<Projects>,
+        budget: &mut Budget,
+        out: &mut ProviderResult,
+    ) -> (Agent, Vec<Candidate>) {
+        let mut agent = root_agent(home, root, self.now);
+        let mut children = Vec::new();
+        let transcript = plan.transcript.as_deref();
+        let data = transcript.map(|path| {
+            // Child ownership/status sources are processed before heavy
+            // root logs, while reserving a fair recent root observation.
+            let root_log_reserve = (budget.remaining / 3).min(RECENT_BYTES);
+            budget.remaining -= root_log_reserve;
+            self.children(home, root, plan.children, budget, out, &mut children);
+            budget.remaining += root_log_reserve;
+            let kind = StreamKind::RootTranscript;
+            self.scan(path, kind, self.generation, budget, out)
+        });
+        // Read after child discovery and the row's own read, which need the
+        // bytes more. A reply the row's reader found settles it before the
+        // scan from the start, which a long first prompt keeps for passes.
+        agent.prompt = match registered_turn(root) {
+            _ if data.as_ref().is_some_and(|data| data.replied) => Prompt::Seen,
+            Ok(()) => Prompt::Seen,
+            Err(registration) => {
+                let session = &root.session;
+                match self.transcript_prompt(&home.path, session, transcript, projects, budget, out)
+                {
+                    Ok(()) => Prompt::Seen,
+                    Err(mut why) => {
+                        why.insert(0, registration.into());
+                        Prompt::NotSeen(why)
+                    }
+                }
+            }
+        };
+        if let Some(data) = data {
+            apply_transcript(&mut agent, &data, out);
+            // What is still to be read can hold the next message.
+            if agent.activity == Activity::Idle
+                && data.complete
+                && let Some(failure) = data.failure
+            {
+                agent.activity = Activity::Failed;
+                agent
+                    .activity_source
+                    .push_str("; the newest message is an API error");
+                agent.failure = Some(failure.kind);
+                // A dialog that you open and close gives `idle` a later date.
+                agent.activity_since_ms = failure.at;
+            }
+        } else {
+            agent
+                .notes
+                .push("transcript not found within bounded project discovery".into());
+        }
+        // The stale status of a helper's registration hides no activity.
+        if agent.prompt == Prompt::Seen
+            && agent
+                .notes
+                .iter()
+                .any(|n| n.starts_with("registration status is stale"))
+        {
+            warn(
+                out,
+                "registration activity status is stale or has no understood timestamp",
+            );
+        }
+        (agent, children)
+    }
+
+    /// Drop what is kept per file and no longer used.
+    fn drop_unused(&mut self, home: &Home) {
+        let generation = self.generation;
+        // This home's streams that this cycle did not use are dropped.
+        // Other homes' streams were used by their own collections.
+        self.streams
+            .retain(|path, s| s.generation == generation || !path.starts_with(&home.path));
+        let recent = |seen: u64| generation.wrapping_sub(seen) < DISCOVERY_KEEP;
+        self.parsed.retain(|_, (_, _, seen)| recent(*seen));
+        self.headers.retain(|_, memo| recent(memo.seen));
+        self.listings.retain(|_, listing| recent(listing.seen));
+        self.active.retain(|_, seen| recent(*seen));
+        self.prompt_scans.retain(|_, scan| recent(scan.seen));
+    }
+}
+
+/// Whether the session's registration shows a turn, which costs no read.
+fn registered_turn(root: &Root) -> Result<(), &'static str> {
+    let keeps_transcript = !root
+        .process
+        .args
+        .iter()
+        .any(|arg| arg == "--no-session-persistence");
+    match &root.registration {
+        Some(registration) => turn_shown(registration, keeps_transcript),
+        None => Err("registration: none found"),
+    }
+}
+
+/// The row of a session that `writer`, another process, most likely writes.
+fn shared_agent(home: &Home, root: &Root, writer: ProcessKey, now: u64) -> Agent {
+    let mut agent = root_agent(home, root, now);
+    agent.prompt = match registered_turn(root) {
+        Ok(()) => Prompt::Seen,
+        Err(registration) => Prompt::NotSeen(vec![
+            registration.into(),
+            // The writer's own decision says what its lookup found: a prompt
+            // it shows makes this one a row too.
+            format!(
+                "transcript: lookup left to PID {}, which shares the conversation",
+                writer.pid
+            ),
+        ]),
+    };
+    agent.shared_with = Some(writer);
+    agent.notes.push(format!(
+        "Conversation transcript accounted to likely writer PID {}.",
+        writer.pid
+    ));
+    agent
 }
 
 impl crate::providers::Sessions for ClaudeCollector {
