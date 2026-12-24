@@ -52,8 +52,14 @@ pub(super) fn draw_footer(
                     .filter(|(_, until)| *until > view.at_ms)
                     .map(|(text, _)| text)
             })
-            .or_else(|| state.pane_hint.as_ref().map(|(_, text, _)| text))
             .map(|text| vec![text.clone()])
+            .or_else(|| {
+                state
+                    .pane_hint
+                    .as_ref()
+                    .filter(|_| state.on_dashboard())
+                    .map(|(_, forms, _)| forms.clone())
+            })
     };
     let overlay = state.help || state.panel != Panel::None;
     let save = if state.kill.is_some() || state.searching || (state.settings.open && !state.help) {

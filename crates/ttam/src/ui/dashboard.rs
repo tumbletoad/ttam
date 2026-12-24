@@ -106,7 +106,7 @@ pub(super) fn draw(
             if let Some(pane) = fit_check.filter(|&pane| pane != Pane::Details) {
                 state.pane_hint = Some((
                     pane,
-                    pane_space_hint(pane, "needs a larger window"),
+                    pane_space_hints(pane, "needs a larger window"),
                     at_ms + 5_000,
                 ));
             }
@@ -117,7 +117,9 @@ pub(super) fn draw(
         }
     }
     state.pane_hint.take_if(|(pane, _, until)| {
-        *until <= at_ms || state.placed.is_none_or(|placed| placed[*pane as usize])
+        *until <= at_ms
+            || (compact && *pane == Pane::Details)
+            || state.placed.is_none_or(|placed| placed[*pane as usize])
     });
     let dashboard = state.on_dashboard();
     state.none_calls.take_if(|until| {
@@ -400,11 +402,16 @@ fn grow_events(view: &View<'_>, row: &mut CardRow, spare: &mut u16, available: u
     }
 }
 
-fn pane_space_hint(pane: Pane, reason: &str) -> String {
+fn pane_space_hints(pane: Pane, reason: &str) -> Vec<String> {
     match pane {
-        Pane::Coverage => format!("C for all notes · COVERAGE {reason}"),
-        Pane::Details => format!("DETAILS {reason} · Enter opens the full view"),
-        _ => format!("{} {reason}", pane_title(pane)),
+        Pane::Coverage => vec![format!("C for all notes · COVERAGE {reason}")],
+        Pane::Details => vec![
+            format!("DETAILS {reason} · Enter opens the full view"),
+            "DETAILS does not fit · Enter opens the full view".into(),
+            "DETAILS does not fit · Enter opens it".into(),
+            "Enter opens DETAILS".into(),
+        ],
+        _ => vec![format!("{} {reason}", pane_title(pane))],
     }
 }
 
@@ -506,12 +513,12 @@ fn draw_dashboard(
     if let Some(pane) = fit_check {
         let note = if !present(pane) {
             match pane {
-                Pane::Plan => Some("no account usage to show".to_owned()),
-                Pane::Helpers => Some("no helper processes right now".to_owned()),
+                Pane::Plan => Some(vec!["no account usage to show".into()]),
+                Pane::Helpers => Some(vec!["no helper processes right now".into()]),
                 _ => None,
             }
         } else if sizes[pane as usize].is_none() {
-            Some(pane_space_hint(pane, "does not fit at this height"))
+            Some(pane_space_hints(pane, "does not fit at this height"))
         } else {
             None
         };

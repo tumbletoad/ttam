@@ -659,6 +659,46 @@ fn a_first_selection_says_when_details_do_not_fit() {
 }
 
 #[test]
+fn the_details_notice_keeps_the_key_to_open_the_session_when_resizing() {
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Down);
+    for width in [100, 80, 60, 41] {
+        let frame = text(&render(&s, &mut state, width, 13));
+        let footer = frame.lines().last().unwrap();
+        assert!(
+            footer.contains("DETAILS") && footer.contains("Enter opens") && !footer.contains('…'),
+            "{width}: {footer}"
+        );
+    }
+    key(&mut state, &s, KeyCode::Enter);
+    let frame = text(&render(&s, &mut state, 41, 13));
+    assert!(frame.contains("DETAILS · dev-72"), "{frame}");
+}
+
+#[test]
+fn the_details_notice_only_offers_enter_while_it_opens_the_session() {
+    let s = demo();
+    let mut state = UiState::new();
+    let footer = |state: &mut UiState, w| lines(&render(&s, state, w, 24)).pop().unwrap();
+    key(&mut state, &s, KeyCode::Down);
+    assert!(footer(&mut state, 100).contains("Enter opens"));
+    key(&mut state, &s, KeyCode::Char('/'));
+    let filter = footer(&mut state, 80);
+    assert!(
+        filter.contains("keep") && !filter.contains("DETAILS"),
+        "{filter}"
+    );
+    key(&mut state, &s, KeyCode::Enter);
+    assert!(footer(&mut state, 80).contains("Enter opens"));
+    key(&mut state, &s, KeyCode::Char('?'));
+    assert!(!footer(&mut state, 100).contains("DETAILS"));
+    key(&mut state, &s, KeyCode::Esc);
+    assert!(footer(&mut state, 100).contains("Enter opens"));
+    assert!(!footer(&mut state, 40).contains("DETAILS"));
+}
+
+#[test]
 fn narrow_summaries_keep_stale_in_words_and_counts_whole() {
     let s = crowded();
     let context = ctx(Palette::Mono, false);
