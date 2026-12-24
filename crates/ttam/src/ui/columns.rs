@@ -345,7 +345,7 @@ impl Content {
             if let Some(branch) = &agent.branch {
                 self.branch = self.branch.max(cells + 1 + tw(&clean(branch)));
             }
-            self.folders.add(agent, ctx);
+            self.folders.put([named, own], agent.branch.as_deref());
         }
         if let Some(model) = &agent.model {
             self.model = self.model.max(tw(&model_text(agent, model)));
