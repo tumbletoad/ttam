@@ -876,26 +876,27 @@ pub fn save_setting(path: &Path, key: &str, value: Option<&SettingValue>) -> Res
 }
 
 fn write_atomically(path: &Path, text: &str) -> Result<()> {
-    use std::io::Write as _;
     let dir = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(dir).with_context(|| format!("Cannot create {}", dir.display()))?;
-    let name = path
-        .file_name()
-        .context("The configuration path has no file name")?;
-    let temp = dir.join(format!(
-        ".{}.{}.tmp",
-        name.to_string_lossy(),
-        std::process::id()
-    ));
-    let result = (|| -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&temp)?;
+    let id = getrandom::u64().context("Cannot name the temporary settings file")?;
+    let temp = dir.join(format!(".ttam-{id:016x}.tmp"));
+    replace_via(path, &temp, text).with_context(|| format!("Cannot write {}", path.display()))
+}
+
+fn replace_via(path: &Path, temp: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    // Only a file we created is ours to remove on failure.
+    let mut file = options.write(true).create_new(true).open(temp)?;
+    let result = (|| {
         #[cfg(unix)]
         if let Ok(meta) = fs::metadata(path) {
             file.set_permissions(meta.permissions())?;
@@ -903,12 +904,12 @@ fn write_atomically(path: &Path, text: &str) -> Result<()> {
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temp, path)
+        fs::rename(temp, path)
     })();
     if result.is_err() {
-        let _ = fs::remove_file(&temp);
+        let _ = fs::remove_file(temp);
     }
-    result.with_context(|| format!("Cannot write {}", path.display()))
+    result
 }
 
 #[cfg(test)]
@@ -1667,9 +1668,65 @@ homes = { work = '~/.codex-synthetic' }
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names, ["config.toml"]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        }
         let config = load(&path).unwrap();
         assert_eq!(config.theme, "dark");
         assert!(config.layout.panes.helpers);
+    }
+
+    #[test]
+    fn an_occupied_temporary_name_leaves_both_files_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let draft = tmp.path().join("draft");
+        fs::write(&path, "bell = false\n").unwrap();
+        fs::write(&draft, "another draft").unwrap();
+        let error = replace_via(&path, &draft, "bell = true\n").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "bell = false\n");
+        assert_eq!(fs::read_to_string(&draft).unwrap(), "another draft");
+    }
+
+    #[test]
+    fn a_save_works_with_a_long_config_file_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(format!("{}.toml", "a".repeat(248)));
+        fs::write(&path, "bell = false\n").unwrap();
+        save_setting(&path, "bell", Some(&SettingValue::Bool(true))).unwrap();
+        assert!(load(&path).unwrap().bell);
+    }
+
+    #[test]
+    fn a_failed_rename_leaves_no_temporary_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("settings");
+        fs::create_dir(&folder).unwrap();
+        assert!(write_atomically(&folder, "bell = true\n").is_err());
+        assert!(folder.is_dir());
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_through_a_link_keeps_the_link_and_the_file_mode() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("settings.toml");
+        let link = tmp.path().join("config.toml");
+        fs::write(&target, "bell = false\n").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        symlink("settings.toml", &link).unwrap();
+        save_setting(&link, "bell", Some(&SettingValue::Bool(true))).unwrap();
+        assert!(link.is_symlink());
+        assert!(load(&target).unwrap().bell);
+        assert_eq!(
+            fs::metadata(target).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
     }
 
     #[test]
