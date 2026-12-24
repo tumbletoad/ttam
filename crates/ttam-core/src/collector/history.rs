@@ -66,7 +66,8 @@ struct Seen {
     output: Output,
     parent: Option<String>,
     wait: Option<Wait>,
-    /// The newest error of the row: its ID, and the provider's date of it.
+    /// The newest error of the row and the provider's date of it. Without
+    /// the ID of its turn the date tells it from another.
     error: Option<(String, Option<u64>)>,
     provider: Provider,
     model: Option<String>,
@@ -494,7 +495,12 @@ impl History {
                     output: Output::default(),
                     parent: a.parent_id.clone(),
                     wait: None,
-                    error: a.error_id.clone().map(|id| (id, a.activity_since_ms)),
+                    error: {
+                        let at = a.activity_since_ms;
+                        let date = at.filter(|_| a.activity == Activity::Failed);
+                        let id = a.error_id.clone().or(date.map(|at| at.to_string()));
+                        id.map(|id| (id, at))
+                    },
                     provider: a.provider,
                     model: a.model.clone(),
                     effort: a.effort.clone(),

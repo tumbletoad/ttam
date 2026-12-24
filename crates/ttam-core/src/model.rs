@@ -331,8 +331,8 @@ pub struct Agent {
     /// helper. Internal: never part of the JSON output.
     #[serde(skip)]
     pub prompt: Prompt,
-    /// What tells the error of a failed row from the row's others: the turn's
-    /// ID, or the error's own time where that is exact. Internal as well.
+    /// The ID of the turn that an error ended, where the provider has one:
+    /// two errors can have one date. Internal as well.
     #[serde(skip)]
     pub error_id: Option<String>,
 }
