@@ -109,16 +109,23 @@ pub(super) fn draw_footer(
         right.push(seg(view.filter_count(width, width), t.s(Role::Dim)));
     } else if state.panel != Panel::None {
         let projects = matches!(state.panel, Panel::Projects(_)) && state.projects.has_rows;
-        let picking = state.panel == Panel::Pauses && state.pauses.has_rows || projects;
+        let resources = matches!(state.panel, Panel::Resources(_))
+            && !(view.s.resources.is_empty() && view.s.helpers.is_empty());
+        let picking =
+            state.panel == Panel::Pauses && state.pauses.has_rows || projects || resources;
         keys.push(("q".into(), "quit".into(), u8::MAX));
         if picking {
             can_shorten_exits = true;
             keys.push(("↑↓".into(), "pick".into(), 9));
-            if projects && state.projects.folder_picked() {
+            if resources && state.resources.can_open(view) {
+                let action = if width < 24 { "open" } else { "agents" };
+                keys.push(("Enter".into(), action.into(), 10));
+            } else if projects && state.projects.folder_picked() {
                 let action = if width < 24 { "open" } else { "sessions" };
                 keys.push(("Enter".into(), action.into(), 10));
             } else if (projects && state.projects.agent(view).is_some())
-                || (!projects && state.pauses.session().is_some())
+                || (resources && state.resources.agent(view).is_some())
+                || (state.panel == Panel::Pauses && state.pauses.session().is_some())
             {
                 keys.push(("Enter".into(), "agent".into(), 10));
             }
@@ -131,7 +138,7 @@ pub(super) fn draw_footer(
             keys.push(("u".into(), "refresh".into(), 2));
         }
         let other = match state.panel {
-            Panel::Resources(order) => Some(order.other().label()),
+            Panel::Resources(order) if !state.resources.inside() => Some(order.other().label()),
             Panel::Projects(order) => Some(order.next().label()),
             _ => None,
         };
@@ -351,9 +358,12 @@ pub(super) fn draw_footer(
                     // Even at 20 columns, " q  Enter agent  Esc" fits.
                     Some((_, rank)) if rank >= 9 && can_shorten_exits => {
                         can_shorten_exits = false;
-                        // In a project's sessions, Esc goes up one level.
+                        // Inside a project or a host, Esc goes up one level.
                         // Keep that distinction even on a one-row page.
-                        if matches!(state.panel, Panel::Projects(_)) && state.projects.sessions() {
+                        if matches!(state.panel, Panel::Projects(_)) && state.projects.sessions()
+                            || matches!(state.panel, Panel::Resources(_))
+                                && state.resources.inside()
+                        {
                             for (key, label, _) in &mut keys {
                                 if key == "q" {
                                     label.clear();

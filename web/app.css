@@ -1035,7 +1035,8 @@ tr:has(.leads:focus-visible) {
   width: 17ch;
 }
 
-.list .u-agents {
+.list .u-agents,
+#resources .u-state {
   width: 16ch;
 }
 
@@ -1139,14 +1140,14 @@ tr:has(.leads:focus-visible) {
   width: 100%;
 }
 
-.project-trail {
+.list-trail {
   text-align: start;
   padding: .5lh 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.project-trail button {
+.list-trail button {
   margin-inline-end: 2ch;
   white-space: nowrap;
 }

@@ -3,7 +3,7 @@
 // HELPERS and COVERAGE, as the terminal view writes them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentsPane } from "../agents.js";
+import { agentsPane, keyOf } from "../agents.js";
 import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "../cards.js";
 import { COLUMNS, pausesPane } from "../pauses.js";
 import { planPane } from "../plan.js";
@@ -112,6 +112,24 @@ for (const at of CELLS.cases) {
     for (const { row_id, cells } of pausesPane(pane.table, setup)?.rows ?? []) {
       if (cells[4]?.[0]?.[0] === "ended") assert.equal(row_id, null);
       else assert.ok(row_id !== null && found.includes(row_id), row_id ?? "missing session link");
+    }
+  });
+
+  test(`a host lists every agent on that process and links only direct matches: ${at.name}`, () => {
+    const { pane, setup, snapshot } = paneOf(at);
+    const list = (/** @type {string | null} */ key) => resourcesPane(pane.table, setup.home, at.now_ms, "cpu", true, key);
+    for (const { key, host } of list(null)?.rows ?? []) {
+      const expected = snapshot.agents.filter((agent) => keyOf(agent.owner) === key);
+      if (expected.length === 0) {
+        assert.equal(host, null);
+        continue;
+      }
+      assert.equal(host, expected[0]?.owner.pid);
+      const agents = list(key);
+      assert.equal(agents?.showing?.key, key);
+      assert.equal(agents.rows.length, expected.length);
+      const matches = expected.map((a) => a.row_id).filter((id) => pane.rows.some((r) => r.kind === "agent" && r.found && r.row_id === id));
+      assert.deepEqual(agents.rows.flatMap(({ row_id }) => row_id ?? []).sort(), matches.sort());
     }
   });
 

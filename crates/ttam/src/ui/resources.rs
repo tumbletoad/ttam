@@ -4,11 +4,14 @@
 use super::{
     ViewContext,
     dashboard::card_title,
-    panels::{ScrollTitle, draw_scroll_panel, panel_table_width, scroll_area},
+    panels::{
+        Picker, ScrollTitle, draw_scroll_panel, mark_picked, panel_area, panel_table_width,
+        scroll_area,
+    },
     plain::lasted,
     project::Folders,
-    state::PanelScroll,
-    table::{cpu_role, meter_in},
+    state::{Scroll, UiState},
+    table::{agent_name_text, cpu_role, meter_in},
     text::{
         Align, Seg, bytes, clean, cpu_text, fit, plural, put_line, scaled_sparkline, seg,
         state_age, surface_text, total_cpu, tw, whole_percent, width_of,
@@ -18,11 +21,11 @@ use super::{
 };
 use ratatui::{
     buffer::Buffer,
-    layout::Rect,
+    layout::{Rect, Size},
     text::{Line, Span},
 };
 use std::{cmp::Ordering, collections::HashMap};
-use ttam_core::model::{Agent, Helper, ProcessKey, Provider, Snapshot};
+use ttam_core::model::{Agent, Helper, ProcessKey, Provider, ResourceUsage, Snapshot};
 
 const READINGS: usize = 12;
 
@@ -93,8 +96,8 @@ impl Joint {
         }
     }
 
-    pub(super) fn join(self, other: Self) -> Self {
-        let busy = |state: Self| match state.shown {
+    fn priority(self) -> u8 {
+        match self.shown {
             Shown::Idle => 0,
             Shown::Failed => 1,
             Shown::Suspended => 2,
@@ -103,8 +106,11 @@ impl Joint {
             Shown::Shell => 5,
             Shown::Working => 6,
             Shown::Waiting => 7,
-        };
-        let lasted = match busy(self).cmp(&busy(other)) {
+        }
+    }
+
+    pub(super) fn join(self, other: Self) -> Self {
+        let lasted = match self.priority().cmp(&other.priority()) {
             Ordering::Less => return other,
             Ordering::Greater => return self,
             Ordering::Equal if self.shown == Shown::Idle => {
@@ -171,21 +177,13 @@ impl Process<'_> {
                     }
                     return vec![seg(name, t.bold(Role::Bright))];
                 }
-                let mut name = vec![seg(clean(&agent.name), t.s(Role::Bright))];
-                if let Some(surface) = surface_text(agent.surface.as_deref())
-                    && width_of(&name) + 3 + tw(&surface) <= width
-                {
-                    name.push(seg(format!(" · {surface}"), t.s(Role::Dim)));
-                }
-                let room = width.saturating_sub(width_of(&name) + 3);
-                let styles = [Role::Subtle, Role::Purple].map(|role| t.s(role));
-                if room >= 12
-                    && let Some(project) = table.folders.segs(agent, room, ctx, styles)
-                {
-                    name.push(seg(" · ", t.s(Role::Subtle)));
-                    name.extend(project);
-                }
-                name
+                agent_name(
+                    seg(clean(&agent.name), t.s(Role::Bright)),
+                    agent,
+                    width,
+                    &table.folders,
+                    ctx,
+                )
             }
             Source::Helper(helper) => {
                 let mut name = vec![
@@ -204,6 +202,31 @@ impl Process<'_> {
             }
         }
     }
+}
+
+fn agent_name(
+    label: Seg,
+    agent: &Agent,
+    width: usize,
+    folders: &Folders,
+    ctx: &ViewContext,
+) -> Vec<Seg> {
+    let t = ctx.theme;
+    let mut name = vec![label];
+    if let Some(surface) = surface_text(agent.surface.as_deref())
+        && width_of(&name) + 3 + tw(&surface) <= width
+    {
+        name.push(seg(format!(" · {surface}"), t.s(Role::Dim)));
+    }
+    let room = width.saturating_sub(width_of(&name) + 3);
+    let styles = [Role::Subtle, Role::Purple].map(|role| t.s(role));
+    if room >= 12
+        && let Some(project) = folders.segs(agent, room, ctx, styles)
+    {
+        name.push(seg(" · ", t.s(Role::Subtle)));
+        name.extend(project);
+    }
+    name
 }
 
 fn processes<'a>(view: &View<'a>) -> Vec<Process<'a>> {
@@ -534,19 +557,252 @@ pub(super) fn whole(view: &View<'_>, order: Order, ctx: &ViewContext) -> Whole {
     }
 }
 
+/// Keep the process list and its scroll position while looking at one host.
+#[derive(Debug, Default)]
+pub(super) struct Cursor {
+    picked: Option<ProcessKey>,
+    page: Picker,
+    agents: Option<Agents>,
+}
+
+#[derive(Debug, Default)]
+struct Agents {
+    picked: Option<String>,
+    page: Picker,
+}
+
+impl Cursor {
+    pub(super) fn inside(&self) -> bool {
+        self.agents.is_some()
+    }
+
+    pub(super) fn back(&mut self) {
+        self.agents = None;
+    }
+
+    fn host(&self, view: &View<'_>) -> Option<ProcessKey> {
+        let key = self.picked?;
+        view.host(key).usage?;
+        Some(key)
+    }
+
+    fn open_host<'a>(&self, view: &View<'a>) -> Option<(&'a ResourceUsage, Vec<Member<'a>>)> {
+        self.agents.as_ref()?;
+        let key = self.picked?;
+        let usage = view.host(key).usage?;
+        let rows = members(view, key);
+        (!rows.is_empty()).then_some((usage, rows))
+    }
+
+    pub(super) fn can_open(&self, view: &View<'_>) -> bool {
+        !self.inside()
+            && self
+                .host(view)
+                .is_some_and(|key| view.s.agents.iter().any(|a| a.owner == key))
+    }
+
+    pub(super) fn agent(&self, view: &View<'_>) -> Option<&str> {
+        let key = self.host(view)?;
+        let id = self.agents.as_ref()?.picked.as_deref()?;
+        // A refresh may have moved the row onto another process or
+        // left it visible only as the parent of a filter match.
+        view.selectable_agents()
+            .any(|(_, row)| {
+                let a = &view.s.agents[row.index];
+                a.owner == key && a.id == id
+            })
+            .then_some(id)
+    }
+
+    pub(super) fn enter(&mut self, view: &View<'_>) -> Option<String> {
+        if self.can_open(view) {
+            self.agents = Some(Agents::default());
+            return None;
+        }
+        self.agent(view).map(str::to_owned)
+    }
+
+    fn locate(&self, rows: &[Process<'_>]) -> Option<usize> {
+        let key = self.picked?;
+        rows.iter().position(|row| row.key == key)
+    }
+
+    pub(super) fn step(&mut self, view: &View<'_>, size: Option<Size>, order: Order, step: Scroll) {
+        if self.inside() {
+            if let Some((_, rows)) = self.open_host(view)
+                && let Some(agents) = &mut self.agents
+            {
+                let picked = agents.locate(&rows);
+                let next = agents
+                    .page
+                    .step(view, size, false, rows.len(), picked, step);
+                agents.picked = Some(rows[next].agent.id.clone());
+            } else {
+                self.back();
+            }
+            return;
+        }
+        let mut rows = processes(view);
+        if rows.is_empty() {
+            *self = Self::default();
+            return;
+        }
+        rank(&mut rows, order);
+        let picked = self.locate(&rows);
+        let next = self.page.step(view, size, false, rows.len(), picked, step);
+        self.picked = Some(rows[next].key);
+    }
+}
+
+struct Member<'a> {
+    agent: &'a Agent,
+    state: Joint,
+    child: bool,
+    matches: bool,
+}
+
+fn members<'a>(view: &View<'a>, key: ProcessKey) -> Vec<Member<'a>> {
+    let mut found = vec![false; view.s.agents.len()];
+    for (_, row) in view.selectable_agents() {
+        found[row.index] = true;
+    }
+    let mut rows: Vec<_> = view
+        .s
+        .agents
+        .iter()
+        .enumerate()
+        .filter(|(_, agent)| agent.owner == key)
+        .map(|(index, agent)| Member {
+            agent,
+            state: Joint::of(view, index),
+            child: !view.is_root[index],
+            matches: found[index],
+        })
+        .collect();
+    // Start with the state that put the host in the overview.
+    rows.sort_unstable_by(|a, b| {
+        b.state
+            .priority()
+            .cmp(&a.state.priority())
+            .then_with(|| a.agent.name.cmp(&b.agent.name))
+            .then_with(|| a.agent.id.cmp(&b.agent.id))
+    });
+    rows
+}
+
+impl Agents {
+    fn locate(&self, rows: &[Member<'_>]) -> Option<usize> {
+        let id = self.picked.as_ref()?;
+        rows.iter().position(|row| &row.agent.id == id)
+    }
+
+    fn draw(
+        &mut self,
+        buf: &mut Buffer,
+        rect: Rect,
+        rows: &[Member<'_>],
+        usage: &ResourceUsage,
+        ctx: &ViewContext,
+    ) {
+        let picked = self.locate(rows);
+        if picked.is_none() {
+            self.picked = None;
+        }
+        let t = ctx.theme;
+        let width = panel_table_width(rect.width) as usize;
+        let mut title = card_title(t, &format!("HOST {}", usage.owner.pid), None);
+        let found = rows.iter().filter(|row| row.matches).count();
+        if found < rows.len() {
+            let count = format!(" · {}", plural(found, "match", "matches"));
+            if width_of(&title) + tw(&count) <= width {
+                title.push(seg(count, t.s(Role::Subtle)));
+            }
+        }
+        let totals = format!(
+            " · CPU {} · MEM {}",
+            cpu_text(usage.cpu_percent),
+            bytes(usage.rss_bytes)
+        );
+        if width_of(&title) + tw(&totals) <= width {
+            title.push(seg(totals, t.s(Role::Dim)));
+        }
+        let mut folders = Folders::default();
+        for row in rows {
+            folders.add(row.agent, ctx);
+        }
+        let state = if width >= AGENTS + 12 { AGENTS } else { 11 };
+        let gap = if width >= 40 { 2 } else { 1 };
+        let header = Line::styled(
+            format!("{:<state$}{:gap$}AGENT", "STATE", ""),
+            t.bold(Role::Subtle),
+        );
+        let (area, win) = scroll_area(
+            buf,
+            rect,
+            ScrollTitle::WithHints(title),
+            &[header],
+            rows.len(),
+            |n, h| self.page.window(n, h, picked),
+            t,
+        );
+        for (i, row) in rows[win.start..win.end].iter().enumerate() {
+            let y = area.y + i as u16;
+            let cells = if state == AGENTS {
+                row.state.segs(t)
+            } else {
+                let shown = row.state.shown;
+                vec![seg(
+                    format!("{} {}", shown.glyph(), shown.label()),
+                    t.s(shown.role()),
+                )]
+            };
+            let mut line = fit(cells, state, Align::Left);
+            line.push(Span::raw(" ".repeat(gap)));
+            let room = width.saturating_sub(state + gap);
+            let label = agent_name_text(row.agent, usize::from(row.child));
+            let name = seg(
+                label,
+                t.s(if row.matches { Role::Bright } else { Role::Dim }),
+            );
+            line.extend(fit(
+                agent_name(name, row.agent, room, &folders, ctx),
+                room,
+                Align::Left,
+            ));
+            put_line(buf, area.x, y, width, &Line::from(line));
+            if picked == Some(win.start + i) {
+                mark_picked(buf, rect, area, y, state, t);
+            }
+        }
+    }
+}
+
 pub(super) fn draw(
     buf: &mut Buffer,
-    rect: Rect,
+    body: Rect,
     view: &View<'_>,
     order: Order,
-    scroll: &mut PanelScroll,
+    state: &mut UiState,
     ctx: &ViewContext,
+    compact: bool,
 ) {
     let t = ctx.theme;
+    let host = state.resources.open_host(view);
+    let lines = host.as_ref().map_or_else(
+        || view.s.resources.len() + view.s.helpers.len(),
+        |(_, rows)| rows.len(),
+    );
+    let rect = panel_area(buf, body, view, state, ctx, compact, lines + 1, false);
+    let cursor = &mut state.resources;
+    if let (Some((usage, rows)), Some(agents)) = (host, &mut cursor.agents) {
+        return agents.draw(buf, rect, &rows, usage, ctx);
+    }
+    cursor.back();
     let mut rows = processes(view);
     let width = panel_table_width(rect.width) as usize;
     let s = view.s;
     if rows.is_empty() {
+        *cursor = Cursor::default();
         let empty = if s.generation == 0 {
             "Collecting…"
         } else {
@@ -557,7 +813,7 @@ pub(super) fn draw(
             rect,
             ScrollTitle::WithHints(card_title(t, "RESOURCES", None)),
             &[Line::styled(empty, t.s(Role::Dim))],
-            scroll,
+            &mut state.panel_scroll,
             t,
         );
         return;
@@ -584,17 +840,25 @@ pub(super) fn draw(
     }
     title.extend(sums);
     rank(&mut rows, order);
+    let picked = cursor.locate(&rows);
+    if picked.is_none() {
+        cursor.picked = None;
+    }
     let (area, win) = scroll_area(
         buf,
         rect,
         ScrollTitle::WithHints(title),
         &[table.line(None, ctx)],
         rows.len(),
-        |n, h| scroll.window(n, h),
+        |n, h| cursor.page.window(n, h, picked),
         t,
     );
     for (row, p) in rows[win.start..win.end].iter().enumerate() {
         let line = table.line(Some(p), ctx);
-        put_line(buf, area.x, area.y + row as u16, width, &line);
+        let y = area.y + row as u16;
+        put_line(buf, area.x, y, width, &line);
+        if picked == Some(win.start + row) {
+            mark_picked(buf, rect, area, y, table.columns[0].1, t);
+        }
     }
 }

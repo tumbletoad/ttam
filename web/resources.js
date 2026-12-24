@@ -1,7 +1,7 @@
 // RESOURCES as the terminal writes it (crates/ttam/src/ui/resources.rs): each
 // host and helper, the one that uses the most CPU or memory first, and what
 // they use together. app.css says which columns a narrow pane leaves out.
-import { SHOWN, bars, byProcess, cpuRole, keyOf, lastedOf, meter, projectOf, providerOf, providerRole, shortAge } from "./agents.js";
+import { SHOWN, bars, byCodePoint, byProcess, cpuRole, keyOf, lastedOf, meter, nameText, projectOf, providerOf, providerRole, shortAge } from "./agents.js";
 import { cardTitle } from "./cards.js";
 import { blank, bytes, clean, cpuText, f32, plural, seg, surfaceText, wholePercent } from "./cells.js";
 
@@ -16,7 +16,7 @@ import { blank, bytes, clean, cpuText, f32, plural, seg, surfaceText, wholePerce
 /** @typedef {{ state: State, agent: Agent | null }} Host `agent` is the first that no other agent of the process started. */
 /** @typedef {{ owner: ProcessKey, cpu: number | null, mem: number, host: Host | null, helper: Helper | null, history: readonly number[] }} Process */
 /** @typedef {{ id: string, label: string, align: "left" | "right", sorts?: boolean }} Column Whether its heading sorts the list. */
-/** A list that its headings sort: `head` sums it up, also while it is closed and has no rows, and `whole` is the last cell where nothing is cut. Its optional `prefix` stands in for a hidden column. A `row_id` leads to a session in AGENTS. @typedef {{ title: Seg[], head: Seg[], order: string, columns: readonly Column[], rows: readonly { key: string, cells: Seg[][], whole: Seg[], prefix?: Seg | undefined, row_id?: string | null }[] }} List */
+/** A list that its headings sort: `head` sums it up, also while it is closed and has no rows, and `whole` is the last cell where nothing is cut. Its optional `prefix` stands in for a hidden column. A `row_id` leads to a session in AGENTS. @typedef {{ title: Seg[], head: Seg[], order: string, columns: readonly Column[], rows: readonly { key: string, cells: Seg[][], whole: Seg[], prefix?: Seg | undefined, row_id?: string | null, host?: number | null }[] }} List */
 
 /** Hosts whose agents have been idle for this long are added up in the head. */
 const LONG_IDLE_MS = 3_600_000;
@@ -94,11 +94,16 @@ function nameOf(table, { owner, host, helper }, home) {
   if (agent === null) return plain([seg("host", "dim")]);
   const threads = table.hostRoots.get(keyOf(owner)) ?? 0;
   if (threads > 1) return plain([seg(`${threads} threads · shared host`, "bright", "bold")]);
+  return agentName(table, agent, clean(agent.name), home);
+}
+
+/** @param {Table} table @param {Agent} agent @param {string} label @param {string | null} home @param {boolean} [matches] */
+function agentName(table, agent, label, home, matches = true) {
   const surface = surfaceText(agent.surface);
   /** @type {Seg[]} */
-  const name = [seg(clean(agent.name), "bright")];
+  const name = [seg(label, matches ? "bright" : "dim")];
   if (surface !== null) name.push(seg(` · ${surface}`, "dim"));
-  if (agent.project === null) return plain(name);
+  if (agent.project === null) return { name, whole: name };
   name.push(seg(" · ", "subtle"));
   const { segs: [folder, ...branch], own } = projectOf(table, agent, agent.project, home);
   const at = (/** @type {Seg | undefined} */ path) => [...name, seg(path?.[0] ?? "", "subtle"), ...branch];
@@ -140,6 +145,21 @@ function sumsOf(table, processes) {
   return sums;
 }
 
+/** The agents on one host. The state shown for the whole host comes first.
+ * @param {Table} table @param {string} key @param {number} atMs @param {string | null} home */
+function onHost(table, key, atMs, home) {
+  const members = table.snapshot.agents.flatMap((agent, index) =>
+    keyOf(agent.owner) === key ? [{ agent, index, state: stateAt(table, index, atMs) }] : [],
+  );
+  members.sort((a, b) => BUSY.indexOf(b.state.shown) - BUSY.indexOf(a.state.shown) || byCodePoint(a.agent.name, b.agent.name) || byCodePoint(a.agent.row_id, b.agent.row_id));
+  return members.map(({ agent, index, state }) => {
+    const matches = table.found.has(index);
+    const { name, whole } = agentName(table, agent, nameText(agent, table.isRoot[index] ? 0 : 1), home, matches);
+    return { key: `agent ${key} ${agent.row_id}`, row_id: matches ? agent.row_id : null, cells: [stateSegs(state), name], whole };
+  });
+}
+
+
 /**
  * RESOURCES of the processes, or null while there is none.
  * @param {Table} table
@@ -147,14 +167,27 @@ function sumsOf(table, processes) {
  * @param {number} atMs
  * @param {Order} [order]
  * @param {boolean} [open]
- * @returns {List | null}
+ * @param {string | null} [picked] The host whose agents to show.
+ * @returns {(List & { showing: { key: string, name: Seg } | null }) | null}
  */
-export function resourcesPane(table, home, atMs, order = "cpu", open = true) {
+export function resourcesPane(table, home, atMs, order = "cpu", open = true, picked = null) {
   const processes = processesOf(table, atMs);
   if (processes.length === 0) return null;
-  const columns = columnsOf(order);
-  const pane = { title: cardTitle("RESOURCES", null), head: sumsOf(table, processes), order, columns, rows: [] };
+  const pane = { title: cardTitle("RESOURCES", null), head: sumsOf(table, processes), order, columns: columnsOf(order), showing: null, rows: [] };
   if (!open) return pane;
+  if (picked !== null) {
+    const host = processes.find((p) => p.host !== null && keyOf(p.owner) === picked);
+    if (host) {
+      const rows = onHost(table, picked, atMs, home);
+      const found = rows.filter((row) => row.row_id !== null).length;
+      const count = found < rows.length ? ` · ${plural(found, "match", "matches")}` : "";
+      const name = seg(`HOST ${host.owner.pid}${count} · CPU ${cpuText(host.cpu)} · MEM ${bytes(host.mem)}`, "bright");
+      /** @type {Column[]} */
+      const columns = [{ id: "state", label: "STATE", align: "left" }, { id: "name", label: "AGENT", align: "left" }];
+      return { ...pane, columns, showing: { key: picked, name }, rows };
+    }
+  }
+  const { columns } = pane;
   // A rate that is not known comes after a zero.
   const [by, then] = order === "cpu" ? /** @type {const} */ (["cpu", "mem"]) : /** @type {const} */ (["mem", "cpu"]);
   const ranked = processes.toSorted((a, b) => (b[by] ?? -1) - (a[by] ?? -1) || (b[then] ?? -1) - (a[then] ?? -1) || byProcess(a.owner, b.owner));
@@ -178,7 +211,7 @@ export function resourcesPane(table, home, atMs, order = "cpu", open = true) {
       app: [seg(provider === null ? "—" : providerOf(table.providers, provider).label, tone)],
       name,
     };
-    return { key: keyOf(p.owner), cells: columns.map(({ id }) => cells[id] ?? []), whole };
+    return { key: keyOf(p.owner), host: p.host ? p.owner.pid : null, cells: columns.map(({ id }) => cells[id] ?? []), whole };
   });
   return { ...pane, rows };
 }

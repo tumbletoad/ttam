@@ -658,6 +658,15 @@ pub fn scenarios() -> Vec<Scenario> {
                 .with(vec![Step::Key(Char('R'))])
                 .review(),
         );
+        let mut agents = Scenario::new(format!("dark-{w}x{h}-host-agents"), demo.clone(), w, h)
+            .with(vec![
+                Step::Key(Char('R')),
+                Step::Key(Down),
+                Step::Key(Enter),
+                Step::Key(Down),
+            ]);
+        agents.golden = w == 100;
+        out.push(agents);
     }
     for (w, h) in [(20, 5), (40, 12), (60, 20), (100, 24), (160, 40)] {
         out.push(

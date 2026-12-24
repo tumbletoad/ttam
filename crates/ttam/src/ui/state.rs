@@ -162,6 +162,7 @@ pub(super) struct UiState {
     pub(super) details: details::Reading,
     pub(super) pauses: pauses::Cursor,
     pub(super) projects: projects::Cursor,
+    pub(super) resources: resources::Cursor,
     /// Whether the table shows what its rows did in the last hour.
     pub(super) timeline: bool,
     /// First visible table row (group rows count).
@@ -560,6 +561,7 @@ impl UiState {
 
     fn open_panel(&mut self, panel: Panel) {
         self.details = details::Reading::default();
+        self.resources = resources::Cursor::default();
         if !matches!(
             (self.panel, panel),
             (Panel::Projects(_), Panel::Projects(_))
@@ -770,9 +772,15 @@ impl UiState {
                         self.panel = Panel::None;
                     }
                 }
-                KeyCode::Enter if matches!(self.panel, Panel::Projects(_)) => {
+                KeyCode::Enter
+                    if matches!(self.panel, Panel::Projects(_) | Panel::Resources(_)) =>
+                {
                     let view = View::build(snapshot, &self.filter, at_ms);
-                    if let Some(id) = self.projects.enter(&view) {
+                    let agent = match self.panel {
+                        Panel::Projects(_) => self.projects.enter(&view),
+                        _ => self.resources.enter(&view),
+                    };
+                    if let Some(id) = agent {
                         self.select(Some(id));
                         self.panel = Panel::None;
                     }
@@ -781,6 +789,11 @@ impl UiState {
                     if matches!(self.panel, Panel::Projects(_)) && self.projects.sessions() =>
                 {
                     self.projects.back();
+                }
+                KeyCode::Esc
+                    if matches!(self.panel, Panel::Resources(_)) && self.resources.inside() =>
+                {
+                    self.resources.back()
                 }
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
                 KeyCode::Left | KeyCode::Right if self.panel == Panel::Details => {
@@ -808,7 +821,9 @@ impl UiState {
                     self.open_panel(match self.panel {
                         Panel::Events => Panel::Pauses,
                         Panel::Pauses => Panel::Events,
-                        Panel::Resources(order) => Panel::Resources(order.other()),
+                        Panel::Resources(order) if !self.resources.inside() => {
+                            Panel::Resources(order.other())
+                        }
                         Panel::Projects(order) => {
                             let back = key.code == KeyCode::BackTab
                                 || key.modifiers.contains(KeyModifiers::SHIFT);
@@ -818,13 +833,19 @@ impl UiState {
                     });
                 }
                 KeyCode::Char('u') => self.request_refresh(keys),
-                code if matches!(self.panel, Panel::Projects(_)) => {
+                code if matches!(self.panel, Panel::Projects(_) | Panel::Resources(_)) => {
                     let Some(step) = Scroll::from_key(code) else {
                         return InputResult::Ignored;
                     };
                     let view = View::build(snapshot, &self.filter, at_ms);
-                    if let Panel::Projects(order) = self.panel {
-                        self.projects.step(&view, self.visible.size, order, step);
+                    match self.panel {
+                        Panel::Projects(order) => {
+                            self.projects.step(&view, self.visible.size, order, step)
+                        }
+                        Panel::Resources(order) => {
+                            self.resources.step(&view, self.visible.size, order, step)
+                        }
+                        _ => unreachable!(),
                     }
                 }
                 code if self.panel == Panel::Pauses => {

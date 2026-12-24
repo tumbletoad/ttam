@@ -518,7 +518,7 @@ function planOf(table, atMs) {
 /** @typedef {ReturnType<typeof planOf>} Plan */
 
 /** A row's name, after its kind for a subagent whose kind says more. @param {Agent} agent @param {number} depth */
-function nameText(agent, depth) {
+export function nameText(agent, depth) {
   const name = clean(trim(agent.name));
   const kind = agent.agent_type === null ? null : trim(agent.agent_type);
   return depth > 0 && kind !== null && kind !== "" && kind !== name ? `${clean(kind)} · ${name}` : name;

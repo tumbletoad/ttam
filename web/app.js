@@ -4,7 +4,7 @@
 // screen reader then announces the status once per change. Choosing a row
 // stays in this page's memory. A person can also end the chosen row's
 // session: end.js decides, this file shows and sends.
-import { createDom, projectId } from "./dom.js";
+import { createDom, listId } from "./dom.js";
 import * as end from "./end.js";
 import { startPage } from "./page.js";
 import { NOTHING, afterKey, afterPick, goOn, nextWaiting, settle, stepped, tabStop } from "./selection.js";
@@ -105,8 +105,8 @@ let ids = [];
 let waiting = [];
 /** @type {import("./view.js").Orders} */
 let order = { projects: "worked", resources: "cpu" };
-/** The chosen folder in PROJECTS, or null in the overview. @type {string | null} */
-let project = null;
+/** The chosen folder and host, null in each overview. @type {{ projects: string | null, resources: string | null }} */
+const picked = { projects: null, resources: null };
 /** The PLAN blocks open to their account's details, by their keys. @type {Set<string>} */
 const open = new Set();
 
@@ -116,7 +116,7 @@ function render() {
   // Only the last render's time stays measured, for a check to read.
   performance.clearMeasures("render");
   const began = performance.now();
-  const says = () => present(view, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open, projects: projects.open, project, resources: uses.open, order, filter: filter.value });
+  const says = () => present(view, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open, projects: projects.open, project: picked.projects, resources: uses.open, host: picked.resources, order, filter: filter.value });
   let text = says();
   const before = ids;
   ({ ids, waiting } = text);
@@ -125,7 +125,8 @@ function render() {
     selection = settled;
     text = says();
   }
-  project = text.projects?.showing?.key ?? null;
+  picked.projects = text.projects?.showing?.key ?? null;
+  picked.resources = text.resources?.showing?.key ?? null;
   write(version, text.version);
   status.dataset["status"] = text.state;
   write(status, text.status);
@@ -233,7 +234,7 @@ function inView() {
 }
 const intoView = () => document.activeElement?.scrollIntoView({ block: "nearest" });
 
-/** The session that a line of TIMELINE, PAUSES or PROJECTS led to last, and that line's button. @type {{ row: string, line: string } | null} */
+/** The session that a line of TIMELINE, PAUSES, PROJECTS or RESOURCES led to last, and that line's button. @type {{ row: string, line: string } | null} */
 let led = null;
 
 /**
@@ -260,8 +261,8 @@ function opensOnKey(key, name) {
     const reading = details.open && pane.contains(document.activeElement);
     if (event.key !== key && !(event.key === "Escape" && reading)) return;
     event.preventDefault();
-    if (details === projects && event.key === "Escape" && project !== null) {
-      showProject(null);
+    if ((name === "projects" || name === "resources") && event.key === "Escape" && picked[name] !== null) {
+      showList(name, null);
       return;
     }
     if (!details.open) {
@@ -307,23 +308,20 @@ for (const list of ["projects", "resources"]) {
 /** Whether a click only ended a drag that selected text. A click on a button leaves a selection elsewhere as it is. @param {MouseEvent} event */
 const dragged = (event) => event.detail > 0 && event.target instanceof Element && event.target.closest("button") === null && getSelection()?.isCollapsed === false;
 
-/** Enter a folder or go back to its row even if it has moved. @param {string | null} key */
-function showProject(key) {
-  const target = key === null && project !== null ? projectId(project) : "all-projects";
-  project = key;
+/** Enter a folder or host, or go back to its row even if it has moved. @param {keyof typeof picked} name @param {string | null} key */
+function showList(name, key) {
+  const prior = picked[name];
+  const target = key === null && prior !== null ? listId(name, prior) : `all-${name}`;
+  picked[name] = key;
   render();
-  const next = document.getElementById(target) ?? element("projects-head");
+  const next = document.getElementById(target) ?? element(`${name}-head`);
   next.focus({ preventScroll: true });
   next.scrollIntoView({ block: "nearest" });
 }
 
-element("projects").addEventListener("click", (event) => {
-  if (event.target instanceof Element && event.target.closest("#all-projects")) showProject(null);
-});
-
 /**
  * Arrow keys go from one button to the next. Enter, Space or a click opens
- * that session or folder.
+ * that session, folder or host.
  * @param {string} name
  */
 function leads(name) {
@@ -337,10 +335,13 @@ function leads(name) {
     buttons[next]?.focus();
   });
   rows.addEventListener("click", (event) => {
+    if ((name === "projects" || name === "resources") && event.target instanceof Element && event.target.closest(`#all-${name}`)) return showList(name, null);
     const button = event.target instanceof Element ? event.target.closest("tr")?.querySelector("button.leads") : null;
     if (!(button instanceof HTMLElement) || dragged(event)) return;
     const folder = button.dataset["folder"];
-    if (folder !== undefined) return showProject(folder);
+    if (folder !== undefined) return showList("projects", folder);
+    const host = button.dataset["host"];
+    if (host !== undefined) return showList("resources", host);
     const row = button.dataset["row"];
     if (row === undefined) return;
     led = { row, line: button.id };
@@ -350,6 +351,7 @@ function leads(name) {
 leads("timeline");
 leads("pauses");
 leads("projects");
+leads("resources");
 
 /** Clears the filter. The keys go from it to the sessions, and from anywhere else nowhere. */
 function clearFilter() {
