@@ -721,6 +721,18 @@ async function filterByKey(tab, dir) {
       check(none === `${on} | scout working | 0 of 17 | 0 | 0` && back === working && seen && next !== null && next !== back, `${opens} ${keys.join(" ")}: the keys go on in view from the only match once it is none any more (${none}, ${back}, ${seen}, ${next})`);
     });
   }
+  // An empty snapshot can take every row away for a single refresh.
+  await evaluate(tab, `(() => {
+    const row = [...document.querySelectorAll("#agents [data-row-id]")].at(-1);
+    row.focus();
+    row.scrollIntoView({ block: "center" });
+  })()`);
+  const [last, visible] = await evaluate(tab, stands);
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    check(await evaluate(tab, 'document.activeElement.matches("#agents > .empty")') && (await evaluate(tab, stands))[1], "the no-agents message holds the focus in view");
+  });
+  const [returned, showing] = await evaluate(tab, stands);
+  check(last !== null && visible && returned === last && showing, "the last agent gets the focus back in view");
   await resize(tab, 1440, 900);
   await onlyMatch();
   await evaluate(tab, `document.getElementById("help-head").focus()`);

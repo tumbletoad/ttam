@@ -140,14 +140,13 @@ function render() {
   const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("#events-pane, .pane[tabindex]") ?? null];
   const listed = buttonsOf(list);
   const onPlan = focus?.classList.contains("b-head");
-  const seen = (row !== null || list !== null || onPlan || (focus === filter && !parkedFilter)) && inView(focus === list);
+  const seen = (kept || list !== null || onPlan || (focus === filter && !parkedFilter)) && inView(focus === list);
   draw.render(text, selection, open);
   drawn = text.pane === null ? null : { view, table: text.pane.table };
   const snapshot = view.line?.snapshot;
   act(view.actions ? end.rows(ending, snapshot?.agents.map((agent) => agent.row_id) ?? [], snapshot?.homes ?? []) : end.withdrawn(ending));
   performance.measure("render", { start: began });
-  if (!kept) noRow = false;
-  else if (rowOf(document.activeElement) === null) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids));
+  if (kept && !onSessions()) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids));
   const lostPlan = onPlan && document.activeElement === document.body && text.plan?.blocks.length === 0;
   let lostList = list?.hasAttribute("hidden") === true;
   if (list !== null && !lostList && focus?.isConnected === false) {
@@ -174,14 +173,14 @@ const buttonsOf = (list) => [...(list?.querySelectorAll("button") ?? [])].map((b
 still.addEventListener("change", () => render());
 for (const pane of [hour, pauses, projects, uses]) pane.addEventListener("toggle", () => render());
 
-/** The keys are on the sessions, of which none is shown: once one is, they are on it. */
-let noRow = false;
-/** Whether the keys are on the sessions rather than on anything else on the page. */
-const onSessions = () => rowOf(document.activeElement) !== null || (noRow && document.activeElement === document.body);
-/** Puts the keys on a row of the sessions, or on none while there is none. @param {string | null} id */
+/** When the last match goes, its message holds the focus until a row comes back. */
+function onSessions() {
+  const focus = document.activeElement;
+  return rowOf(focus) !== null || (focus !== null && focus === draw.row(null));
+}
+/** @param {string | null} id */
 function toRow(id) {
-  const row = id === null ? null : draw.row(id);
-  noRow = row === null;
+  const row = draw.row(id);
   if (row === null) focusAgain(null);
   else row.focus({ preventScroll: true });
 }
