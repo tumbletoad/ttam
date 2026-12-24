@@ -57,8 +57,6 @@ import { elementsOf, part } from "./elements.js";
  * @property {HTMLElement} help
  */
 
-
-
 /**
  * @param {Pick<Document, "createElement" | "activeElement">} doc
  * @param {Places} at

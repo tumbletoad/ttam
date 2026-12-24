@@ -900,6 +900,19 @@ test("each run of a TIMELINE strip has its cells in any font", () => {
   }
 });
 
+test("TIMELINE has WROTE's cell on every line and the legend of what it shows, also when the filter leaves one subagent", () => {
+  const { at, show } = page();
+  const legend = () => at.timelineLegend.children.map((item) => item.textContent);
+  for (const [filter, states] of /** @type {const} */ ([["", ["1+ working 1h", "2+ at once 1h", "peak 5", "▆ working", "◆ waiting", "❯ shell", "✗ failed", "▁ idle", "║ suspended", "… quiet", "? unknown", "blank: no history"]], ["scan fixtures", ["▆ working", "◆ waiting", "▁ idle", "blank: no history"]]])) {
+    show(START_MS, 1, NOTHING, new Set(), {}, null, null, filter);
+    assert.deepEqual(legend(), states);
+    for (const row of at.timeline.children) {
+      assert.deepEqual(row.children.slice(-3).map((cell) => cell.className), ["cell t-time a-right", "cell t-time a-right", "cell t-time a-right t-wrote"]);
+    }
+  }
+  assert.equal(at.timeline.children.at(-1)?.textContent, "", "no session of its own to add up");
+});
+
 test("EVENTS keeps focus on a session while its age changes", () => {
   const { log, at, show } = page();
   show(START_MS);
@@ -1269,6 +1282,8 @@ test("PROJECTS opens the sessions of a folder and returns to the overview when i
   assert.equal(ended?.children.at(-1)?.children[0]?.tag, "span");
   open(3);
   sameElements(at.projects.children, [caption, head, live, ended]);
+  show(START_MS, 3, NOTHING, new Set(), {}, buttons[1]?.dataset["folder"]);
+  assert.equal(at.projects.children[0]?.children[1]?.textContent, buttons[1]?.textContent);
   gone = true;
   open(4);
   assert.equal(at.projects.children.length, 2);
