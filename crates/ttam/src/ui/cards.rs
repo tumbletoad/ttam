@@ -62,17 +62,24 @@ pub(super) fn event_segs(
                 } else {
                     line.provider_width = 0;
                 }
+                if line.provider_width > 0 || line.action_width > room {
+                    line.verb.clear();
+                }
             }
         }
-        // When styling is lost, keep "build" waiting distinct from
-        // "build waiting". The mark still gives the action.
-        for i in 0..lines.len() {
+        // A name can be another name plus its action. Resolve the longest
+        // names first since dropping one action can reveal another clash.
+        let mut order: Vec<_> = (0..lines.len()).collect();
+        order.sort_unstable_by_key(|&i| std::cmp::Reverse(lines[i].label.len()));
+        for i in order {
             let line = &lines[i];
-            if line.provider_width == 0
-                && !line.verb.is_empty()
-                && line.action_width <= room
-                && lines.iter().any(|other| {
-                    other.provider_width == 0
+            if !line.verb.is_empty()
+                && lines.iter().enumerate().any(|(j, other)| {
+                    // A shared provider can reappear as the window grows.
+                    let same = events[i].provider == events[j].provider;
+                    let hidden = line.provider_width == 0 && other.provider_width == 0;
+                    (same || hidden)
+                        && other.verb.is_empty()
                         && other.mark == line.mark
                         && other.label.strip_prefix(&line.label) == Some(line.verb.as_str())
                 })
@@ -97,12 +104,10 @@ pub(super) fn event_segs(
                 seg(format!("{age:>cells$}"), t.s(Role::Dim)),
                 seg(format!("{pad}{}{pad}", line.mark), t.s(line.role)),
             ];
-            let mut remaining = available;
             if line.provider_width > 0
                 && let Some(provider) = event.provider
             {
                 let name = truncate(provider.label(), line.provider_width);
-                remaining = remaining.saturating_sub(tw(&name) + tw(" · "));
                 segs.push(seg(name, t.s(t.provider_detail(provider))));
                 segs.push(seg(" · ", t.s(Role::Dim)));
             }
@@ -110,7 +115,7 @@ pub(super) fn event_segs(
                 segs.extend(line.model);
             }
             segs.push(seg(line.label, t.s(Role::Text)));
-            if !line.verb.is_empty() && line.action_width <= remaining {
+            if !line.verb.is_empty() {
                 segs.push(seg(line.verb, t.s(Role::Subtle)));
             }
             segs

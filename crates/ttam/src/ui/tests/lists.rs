@@ -91,6 +91,15 @@ fn waiting_events(names: &[(&str, Provider)]) -> Snapshot {
     s
 }
 
+fn wait_names(frame: &str) -> HashSet<&str> {
+    frame
+        .lines()
+        .filter(|l| l.contains("1m "))
+        .filter_map(|l| l.split_once('◆'))
+        .map(|(_, label)| label.trim().trim_end_matches('│').trim())
+        .collect()
+}
+
 #[test]
 fn an_action_cannot_turn_into_another_visible_name() {
     let s = waiting_events(&[
@@ -102,20 +111,62 @@ fn an_action_cannot_turn_into_another_visible_name() {
     key(&mut state, &s, KeyCode::Char('E'));
     for width in 20..=43 {
         let frame = text(&render(&s, &mut state, width, 10));
-        let waits: HashSet<_> = frame
-            .lines()
-            .filter(|l| l.contains("1m "))
-            .filter_map(|l| l.split_once('◆'))
-            .map(|(_, label)| label.trim().trim_end_matches('│').trim())
-            .collect();
+        let waits = wait_names(&frame);
         assert_eq!(waits.len(), 3, "{frame}");
         if width == 20 {
             assert!(
-                waits.contains(&"build") && waits.contains(&"build waiting"),
+                waits.contains("build") && waits.contains("build waiting"),
                 "{frame}"
             );
         }
+        if width >= 33 {
+            assert!(waits.contains("Claude · build waiting"), "{frame}");
+        }
     }
+}
+
+#[test]
+fn shared_names_do_not_hide_the_difference_between_a_name_and_an_action() {
+    let mut s = waiting_events(&[
+        ("build", Provider::Claude),
+        ("build waiting", Provider::Claude),
+        ("build waiting", Provider::Codex),
+    ]);
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('E'));
+    for provider in [Some(Provider::Claude), Some(Provider::Cursor), None] {
+        s.events[1].provider = provider;
+        for width in 20..=45 {
+            let frame = text(&render(&s, &mut state, width, 8));
+            let names = wait_names(&frame);
+            assert_eq!(names.len(), 3, "{frame}");
+            if (width == 20 && provider == Some(Provider::Cursor))
+                || (width == 32 && provider.is_none())
+            {
+                assert!(names.contains("build waiting"), "{frame}");
+            }
+            if width >= 43 {
+                assert!(names.contains("Claude · build waiting"), "{frame}");
+            }
+        }
+    }
+}
+
+#[test]
+fn different_marks_distinguish_an_action_from_a_name() {
+    let mut s = waiting_events(&[
+        ("build", Provider::Claude),
+        ("build started", Provider::Codex),
+    ]);
+    s.events[0].kind = EventKind::Started;
+    s.events[0].message = "build started".into();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('E'));
+    let frame = text(&render(&s, &mut state, 20, 8));
+    assert!(
+        frame.contains("▲ build started") && frame.contains("◆ build started"),
+        "{frame}"
+    );
 }
 
 #[test]
