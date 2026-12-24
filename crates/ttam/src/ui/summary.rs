@@ -4,8 +4,8 @@ use super::{
     APP_TITLE, ViewContext, is_stale,
     state::UiState,
     text::{
-        Align, Seg, age, bytes, clean, clock, cpu_text, cut_middle, put, seg, state_age, total_cpu,
-        truncate, tw, width_of,
+        Align, Seg, age, bytes, clean, clock, cpu_text, cut_middle, line_of, put, seg, state_age,
+        total_cpu, truncate, tw, width_of,
     },
     theme::Role,
     view::{Shown, View},
@@ -305,7 +305,7 @@ pub(super) fn summary(
             t.s(Role::Text),
         ));
     }
-    let host = truncate(&clean(s.host.trim()), 30);
+    let host = truncate(&line_of(&s.host), 30);
     let stale = is_stale(s, at_ms, ctx.interval);
     let stalled = ctx
         .waiting

@@ -11,7 +11,7 @@ use super::{
         waits_until, window_for, window_lag, window_state, windows_of,
     },
     table::{empty_track, meter, severity},
-    text::{Align, Seg, age, clean, put, seg, truncate, tw, width_of, wrap},
+    text::{Align, Seg, age, put, said, seg, truncate, tw, width_of, wrap},
     theme::{Palette, Role, Theme},
 };
 use ratatui::{buffer::Buffer, layout::Rect, style::Style, text::Line, widgets::Widget};
@@ -407,7 +407,7 @@ fn slot(width: usize) -> usize {
 /// not used, and for an entry without a reading why it has none. A failed
 /// or refused request beside figures says so in its state alone.
 fn reason(entry: &AccountUsage, state: State, at_ms: u64) -> Option<String> {
-    let text = |text: Option<&String>| text.map(|t| clean(t.trim())).filter(|t| !t.is_empty());
+    let text = |text: Option<&String>| said(text.map(String::as_str));
     let error = text(entry.status.error.as_ref());
     match state {
         State::Unseen => error.or_else(|| text(entry.note.as_ref())),

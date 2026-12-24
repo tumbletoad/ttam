@@ -15,7 +15,7 @@ mod tests;
 pub use arguments::{Mode, is_executable, label, mode};
 
 use super::held::{
-    HeldCollector, HeldProvider, Layout, Ownership, Row, Sessions, read_json, runs_in, text,
+    HeldCollector, HeldProvider, Layout, Ownership, Row, Sessions, name, read_json, runs_in, text,
 };
 use crate::model::{
     Activity, Home, ProcessInfo, ProcessKey, Prompt, Provider, ProviderResult, VerdictStatus,
@@ -139,8 +139,8 @@ impl HeldProvider for Grok {
             let agent = &mut rows[at].agent;
             if let Some((told, _)) = record {
                 agent.parent_id = parent_id;
-                agent.agent_type = told.subagent_type.as_deref().and_then(text);
-                if let Some(task) = told.description.as_deref().and_then(text) {
+                agent.agent_type = told.subagent_type.as_deref().and_then(name);
+                if let Some(task) = told.description.as_deref().and_then(name) {
                     agent.name = task;
                 }
             } else if marked[at] {

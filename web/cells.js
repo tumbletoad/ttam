@@ -32,8 +32,14 @@ export const trimEnd = (text) => text.replace(TRAILING, "");
 /** @param {string} text */
 export const trim = (text) => trimEnd(text.replace(LEADING, ""));
 
-/** Control characters and line separators become spaces. @param {string} text */
-export const clean = (text) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, " ");
+/** Control characters and line separators become spaces, and what only directs the text around it goes. @param {string} text */
+export const clean = (text) => text.replace(/\p{Bidi_Control}/gu, "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, " ");
+
+/** What a line shows of a text, without the space around that. @param {string} text */
+export const lineOf = (text) => trim(clean(text));
+
+/** The line of a text, null where that is empty. Whether there is a text and whether two say the same is decided on this. @param {string | null} text */
+export const said = (text) => (text === null ? "" : lineOf(text)) || null;
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /**
@@ -347,17 +353,16 @@ export function shortModel(model) {
   return `${out.join("-")}${suffix}`;
 }
 
-/** @param {string} effort */
+/** @param {string | null} effort */
 export function shortEffort(effort) {
-  const value = trim(effort);
+  const value = said(effort);
   if (value === "medium") return "med";
   if (value === "minimal") return "min";
-  return clean(value);
+  return value;
 }
 
 /** @type {Readonly<Record<string, string | null>>} */
 const SURFACES = {
-  "": null,
   cli: null,
   tui: null,
   terminal: null,
@@ -383,12 +388,12 @@ const SURFACES = {
 
 /** A surface as the SURFACE column shows it: its tag, `CLI` for a terminal, null while unknown. @param {string | null} surface */
 export function surfaceText(surface) {
-  const raw = surface === null ? "" : trim(surface);
-  if (raw === "") return null;
+  const raw = said(surface);
+  if (raw === null) return null;
   const lower = raw.toLowerCase();
   if (Object.hasOwn(SURFACES, lower)) return SURFACES[lower] ?? "CLI";
   if (lower.startsWith("sdk")) return "SDK";
-  return truncate(clean(raw), 12);
+  return truncate(raw, 12);
 }
 
 /** @type {Readonly<Record<string, string>>} */
@@ -404,12 +409,12 @@ const TOOLS = {
 
 /** `mcp__server__tool` → `server·tool`; Codex item types → short verbs. @param {string} tool */
 export function toolLabel(tool) {
-  const name = trim(tool);
+  const name = lineOf(tool);
   if (name.startsWith("mcp__")) {
     const parts = name.slice(5).split("__").filter((part) => part !== "");
-    if (parts.length >= 2) return clean(`${parts[0]}·${parts[parts.length - 1]}`);
+    if (parts.length >= 2) return `${parts[0]}·${parts[parts.length - 1]}`;
   }
-  return Object.hasOwn(TOOLS, name) ? /** @type {string} */ (TOOLS[name]) : clean(name);
+  return Object.hasOwn(TOOLS, name) ? /** @type {string} */ (TOOLS[name]) : name;
 }
 
 /** ASCII letters folded, as Rust's eq_ignore_ascii_case compares. @param {string} text */

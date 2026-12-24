@@ -11,7 +11,9 @@ use super::{
     },
     project::Folders,
     state::{PanelScroll, Scroll, UiState},
-    text::{Align, Seg, clean, cut_middle, fit, plural, put_line, seg, state_age, tw, width_of},
+    text::{
+        Align, Seg, clean, cut_middle, fit, line_of, plural, put_line, seg, state_age, tw, width_of,
+    },
     theme::{Role, Theme},
     timeline,
     view::{Shown, View, matching_agent},
@@ -39,6 +41,17 @@ impl Source {
 
     fn ended(self) -> bool {
         matches!(self, Self::Ended(_))
+    }
+
+    fn name(self, view: &View<'_>) -> String {
+        let (prefix, name) = match self {
+            Source::Live(i) => (
+                if view.is_root[i] { "" } else { "↳ " },
+                &view.s.agents[i].name,
+            ),
+            Source::Ended(i) => ("▼ ", &view.s.ended_sessions[i].name),
+        };
+        format!("{prefix}{}", line_of(name))
     }
 }
 
@@ -198,13 +211,15 @@ impl Concurrent {
 
 pub(super) struct List {
     rows: Vec<Pause>,
-    waiting: Concurrent,
+    sources: Vec<Source>,
+    waiting: Intervals,
 }
 
 impl List {
     pub(super) fn of(view: &View<'_>) -> Self {
         let end = view.s.captured_at_ms;
         let mut rows = Vec::new();
+        let mut sources = Vec::new();
         let mut intervals = Intervals::default();
         let mut add =
             |source: Source, (stretch, from, to, next): (Stretch, u64, u64, Option<Activity>)| {
@@ -214,6 +229,10 @@ impl List {
                 }
                 if kind == Shown::Waiting {
                     intervals.add(from, to, next.is_none());
+                }
+                // Stretches arrive together by session, before the duration sort.
+                if sources.last() != Some(&source) {
+                    sources.push(source);
                 }
                 rows.push(Pause {
                     kind,
@@ -244,7 +263,8 @@ impl List {
         rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.duration), row.end, row.source));
         Self {
             rows,
-            waiting: intervals.measure(end, 60),
+            sources,
+            waiting: intervals,
         }
     }
 
@@ -257,11 +277,11 @@ impl List {
     }
 
     fn has_summary(&self) -> bool {
-        self.count(Shown::Waiting) > 0
+        self.rows.iter().any(|row| row.kind == Shown::Waiting)
     }
 
     pub(super) fn draw(
-        &self,
+        self,
         buf: &mut Buffer,
         body: Rect,
         view: &View<'_>,
@@ -269,7 +289,7 @@ impl List {
         ctx: &ViewContext,
         compact: bool,
     ) {
-        let picked = state.pauses.locate(view, self);
+        let picked = state.pauses.locate(view, &self);
         if picked.is_none() {
             state.pauses.picked = None;
         }
@@ -309,10 +329,11 @@ impl List {
             return;
         }
         let width = panel_table_width(rect.width) as usize;
-        let table = Table::new(width, &self.rows, view, !filter.is_empty(), ctx);
+        let table = Table::new(width, &self, view, !filter.is_empty(), ctx);
         let mut headers = Vec::with_capacity(2);
         if self.has_summary() {
-            headers.push(self.waiting.summary(width, t));
+            let waiting = self.waiting.measure(view.s.captured_at_ms, 60);
+            headers.push(waiting.summary(width, t));
         }
         headers.push(table.line(None, view, ctx));
         cursor.has_rows = true;
@@ -366,19 +387,23 @@ impl List {
 
     /// All of it with nothing cut, for the browser page's tests.
     #[cfg(test)]
-    pub(super) fn whole(&self, view: &View<'_>, ctx: &ViewContext) -> Whole {
+    pub(super) fn whole(self, view: &View<'_>, ctx: &ViewContext) -> Whole {
         const WIDTH: usize = 1_000;
-        let table = Table::new(WIDTH, &self.rows, view, false, ctx);
+        let table = Table::new(WIDTH, &self, view, false, ctx);
         let cells = |row: &Pause| {
             let cell = |&(field, width)| row.cell(field, width, &table.folders, view, ctx);
             table.columns.iter().map(cell).collect()
         };
+        let hints = self.hints(ctx.theme);
+        let waiting = self
+            .has_summary()
+            .then(|| self.waiting.measure(view.s.captured_at_ms, 60));
         Whole {
-            hints: self.hints(ctx.theme),
-            summary: self
-                .has_summary()
-                .then(|| self.waiting.totals(WIDTH, self.waiting.peak(), ctx.theme)),
-            minutes: self.has_summary().then(|| self.waiting.peaks.clone()),
+            hints,
+            summary: waiting
+                .as_ref()
+                .map(|w| w.totals(WIDTH, w.peak(), ctx.theme)),
+            minutes: waiting.map(|w| w.peaks),
             columns: table
                 .columns
                 .iter()
@@ -531,33 +556,19 @@ struct Table {
 }
 
 impl Table {
-    fn new(
-        width: usize,
-        rows: &[Pause],
-        view: &View<'_>,
-        filtered: bool,
-        ctx: &ViewContext,
-    ) -> Self {
+    fn new(width: usize, list: &List, view: &View<'_>, filtered: bool, ctx: &ViewContext) -> Self {
         // Keep duration, the state mark, end and name at 20 columns.
         // Add fields in order so none disappears as the window grows.
         let snapshot = view.s;
         let (mut app, mut pid) = (3, 0);
-        let mut folders = Folders::default();
-        for row in rows {
-            let provider = match row.source {
+        for &source in &list.sources {
+            let provider = match source {
                 Source::Live(i) => {
                     let agent = &snapshot.agents[i];
-                    folders.add(agent, ctx);
                     pid = pid.max(agent.owner.pid);
                     agent.provider
                 }
-                Source::Ended(i) => {
-                    let session = &snapshot.ended_sessions[i];
-                    if let Some(path) = session.project.as_deref() {
-                        folders.add_folder(path, ctx);
-                    }
-                    session.provider
-                }
+                Source::Ended(i) => snapshot.ended_sessions[i].provider,
             };
             app = app.max(provider.label().len());
         }
@@ -584,7 +595,18 @@ impl Table {
         } else {
             1
         };
+        let mut folders = Folders::default();
         if project > 0 {
+            for &source in &list.sources {
+                match source {
+                    Source::Live(i) => folders.add(&snapshot.agents[i], ctx),
+                    Source::Ended(i) => {
+                        if let Some(path) = snapshot.ended_sessions[i].project.as_deref() {
+                            folders.add_folder(path, ctx);
+                        }
+                    }
+                }
+            }
             let extra = free.saturating_sub(18).div_ceil(2);
             project += extra;
             free -= extra;
@@ -594,13 +616,19 @@ impl Table {
         // Use spare cells in a narrow list only if the heading and every
         // marked name still fit beside the longest pause label.
         if kind == 1 {
-            let extra = rows
+            let extra = list
+                .rows
                 .iter()
                 .map(|row| tw(row.label()) + 1)
                 .max()
                 .unwrap_or(0);
             let room = free.saturating_sub(extra);
-            if room >= tw(agent_header) && rows.iter().all(|row| tw(&row.name(view)) <= room) {
+            if room >= tw(agent_header)
+                && list
+                    .sources
+                    .iter()
+                    .all(|source| tw(&source.name(view)) <= room)
+            {
                 kind += extra;
                 free = room;
             }
@@ -667,17 +695,6 @@ impl Pause {
         }
     }
 
-    fn name(&self, view: &View<'_>) -> String {
-        let (prefix, name) = match self.source {
-            Source::Live(i) => (
-                if view.is_root[i] { "" } else { "↳ " },
-                &view.s.agents[i].name,
-            ),
-            Source::Ended(i) => ("▼ ", &view.s.ended_sessions[i].name),
-        };
-        format!("{prefix}{}", clean(name.trim()))
-    }
-
     fn cell(
         &self,
         field: Field,
@@ -716,7 +733,7 @@ impl Pause {
                     seg(format!("{when}{ago}"), t.s(Role::Subtle))
                 }
             },
-            Field::Agent => seg(self.name(view), t.s(Role::Text)),
+            Field::Agent => seg(self.source.name(view), t.s(Role::Text)),
             Field::Now => match agent {
                 Some(agent) => {
                     let current = Shown::of(agent, view.s.captured_at_ms);

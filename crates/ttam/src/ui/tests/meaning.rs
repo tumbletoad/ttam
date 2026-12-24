@@ -261,7 +261,9 @@ fn hosted_codex_threads_are_never_called_detached() {
 #[test]
 fn plain_output_is_escape_free_with_human_ages() {
     let mut s = demo();
-    let hostile = "synthetic\u{1b}]0;title\u{7}\r\n\tvalue";
+    let directs = "\u{61c}\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
+    let hostile = &format!("synthetic\u{1b}]0;title\u{7}\r\n\t{directs}value");
+    let steers = |c: char| c.is_control() || directs.contains(c);
     s.host = hostile.into();
     s.agents[0].name = hostile.into();
     s.agents[0].project = Some(hostile.into());
@@ -282,9 +284,8 @@ fn plain_output_is_escape_free_with_human_ages() {
         balance: Some(hostile.into()),
     });
     let once = format_once(&s);
-    for control in ['\u{1b}', '\u{7}', '\r', '\t'] {
-        assert!(!once.contains(control), "{control:?} in plain output");
-    }
+    let lines: String = once.split('\n').collect();
+    assert!(!lines.contains(steers), "{lines:?}");
     assert!(
         once.contains("Events (newest first):") && once.contains("1s ago"),
         "{once}"
@@ -305,9 +306,83 @@ fn plain_output_is_escape_free_with_human_ages() {
         let buf = render(&s, &mut state, w, h);
         for cell in buf.content() {
             assert!(
-                !cell.symbol().chars().any(char::is_control),
+                !cell.symbol().contains(steers),
                 "control in cell at {w}x{h}"
             );
+        }
+    }
+}
+
+/// Whether there is a text, whether two say the same and which one goes first
+/// is told by what a line shows of them.
+#[test]
+fn characters_that_only_direct_text_change_nothing_that_is_drawn() {
+    let mut plain = demo();
+    let child = plain.agents.iter_mut().find(|a| a.name == "Map endpoints");
+    let child = child.unwrap();
+    child.agent_type = Some(child.name.clone());
+    let selected = child.id.clone();
+    let mut marked = plain.clone();
+    let mut count = 0;
+    // Each text gets a mark at its own place, and one that was missing is a mark.
+    let mut mark = |text: &mut String| {
+        let places: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+        count += 1;
+        let at = places.get(count % 5).copied().unwrap_or(text.len());
+        text.insert(at, ['\u{200e}', '\u{202e}', '\u{2069}'][count % 3]);
+    };
+    for agent in &mut marked.agents {
+        mark(&mut agent.name);
+        agent.name.insert_str(0, "\u{202b} ");
+        mark(agent.agent_type.get_or_insert_default());
+        mark(agent.effort.get_or_insert_default());
+        mark(agent.surface.get_or_insert_default());
+        let others = [&mut agent.model, &mut agent.last_tool, &mut agent.branch];
+        others.into_iter().flatten().for_each(&mut mark);
+    }
+    for one in &mut marked.ended_sessions {
+        mark(&mut one.name);
+        one.name.push_str(" \u{202c}");
+    }
+    for event in &mut marked.events {
+        let name = event.label.clone();
+        mark(&mut event.label);
+        event.message = event.message.replacen(&name, &event.label, 1);
+        mark(event.effort.get_or_insert_default());
+    }
+    for helper in &mut marked.helpers {
+        mark(&mut helper.label);
+    }
+    assert_eq!(format_once(&marked), format_once(&plain));
+    for keys in [
+        "",
+        "t",
+        "W",
+        "E",
+        "P",
+        "R",
+        "C",
+        "\n",
+        "j\n",
+        "/endpoints\n",
+    ] {
+        for (w, h) in [(200, 60), (100, 30), (60, 20)] {
+            let [with, without] = [&marked, &plain].map(|s| {
+                let mut state = UiState::new();
+                state.selected_id = Some(selected.clone());
+                for c in keys.chars() {
+                    let code = match c {
+                        '\n' => KeyCode::Enter,
+                        c => KeyCode::Char(c),
+                    };
+                    key(&mut state, s, code);
+                }
+                render(s, &mut state, w, h)
+            });
+            let [marked, plain] = [&with, &without].map(lines);
+            let other = marked.iter().zip(&plain).find(|(a, b)| a != b);
+            assert_eq!(other, None, "{keys:?} at {w}x{h}");
+            assert!(with == without, "the colours of {keys:?} at {w}x{h}");
         }
     }
 }
