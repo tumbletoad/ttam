@@ -354,7 +354,7 @@ pub(super) fn draw_table(
     // dashboard's selection or scroll position until Enter.
     let preview = match state.panel {
         Panel::Pauses => state.pauses.session(),
-        Panel::Events => state.events.session(view),
+        Panel::Events => state.events.session(view, state.demo),
         _ => None,
     };
     let selected = preview.or(state.selected_id.as_deref()).and_then(|id| {

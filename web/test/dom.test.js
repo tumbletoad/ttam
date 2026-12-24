@@ -705,7 +705,8 @@ test("a line of EVENTS leads to its session while the page shows it, and Tab sto
   const { at, show } = page((snapshot) => {
     const [first, second] = snapshot.events;
     ended[0] = first.row_id;
-    snapshot.events.splice(2, 0, { ...second, at_ms: second.at_ms - 1000, kind: "state", message: "scan fixtures: waiting" });
+    // It ended and came back in its row a second later.
+    snapshot.events.splice(2, 0, { ...second, at_ms: second.at_ms - 1000, kind: "ended", message: "No longer observed: scan fixtures" });
     snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => !ended.includes(agent.row_id));
     // The demo dates its events anew on each pass.
     snapshot.captured_at_ms += later;
@@ -718,7 +719,7 @@ test("a line of EVENTS leads to its session while the page shows it, and Tab sto
   assert.deepEqual(lines.slice(0, 3).map((line) => line.textContent), [
     "  3m ▲ Antigravity · gemini-4-flash · Review the cache eviction started",
     "  4m ▲ Claude · haiku-5.5·low · scan fixtures started",
-    "  4m ◆ Claude · haiku-5.5·low · scan fixtures waiting",
+    "  4m ▼ Claude · haiku-5.5·low · scan fixtures ended",
   ]);
   assert.deepEqual(leads().slice(0, 4), [null, [scout, "0"], [scout, "-1"], [explorer, "-1"]]);
   // The one after it is of a session that ended before this.

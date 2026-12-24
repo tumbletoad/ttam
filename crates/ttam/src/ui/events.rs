@@ -64,9 +64,12 @@ impl Cursor {
             .position(|event| Choice::of(event, view, demo) == *picked)
     }
 
-    /// The row that Enter goes to, while the table has it.
-    pub(super) fn session<'a>(&self, view: &View<'a>) -> Option<&'a str> {
-        let row = self.picked.as_ref()?.row.as_deref()?;
+    /// The row that Enter goes to, while the list has the event and the table
+    /// the row.
+    pub(super) fn session<'a>(&self, view: &View<'a>, demo: bool) -> Option<&'a str> {
+        let events = shown(view);
+        let event = events[self.locate(&events, view, demo)?];
+        let row = event.row_id.as_deref()?;
         view.selectable().map(|(_, id)| id).find(|id| *id == row)
     }
 
@@ -92,9 +95,6 @@ pub(super) fn draw(
     let t = ctx.theme;
     let events = shown(view);
     let picked = state.events.locate(&events, view, state.demo);
-    if picked.is_none() {
-        state.events.picked = None;
-    }
     let lines = events.len().max(1);
     let rect = panel_area(buf, body, view, state, ctx, compact, lines, false);
     let title = ScrollTitle::History(Heading::Events(events.len()));

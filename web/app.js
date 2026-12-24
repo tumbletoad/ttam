@@ -151,6 +151,8 @@ function render() {
     const button = next === null ? list.querySelector("summary") : document.getElementById(next);
     button?.focus({ preventScroll: !seen });
   }
+  // New lines above it can also push it out of the window.
+  if (seen && !inView()) intoView();
 }
 /** The buttons of a pane, by their ids. @param {Element | null} list */
 const buttonsOf = (list) => [...(list?.querySelectorAll("button") ?? [])].map((button) => button.id);

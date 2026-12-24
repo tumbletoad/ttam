@@ -774,7 +774,7 @@ impl UiState {
                 }
                 KeyCode::Enter if self.panel == Panel::Events => {
                     let view = View::build(snapshot, &self.filter, at_ms);
-                    if let Some(id) = self.events.session(&view) {
+                    if let Some(id) = self.events.session(&view, self.demo) {
                         self.select(Some(id.to_owned()));
                         self.panel = Panel::None;
                     }

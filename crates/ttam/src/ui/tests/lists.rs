@@ -1237,6 +1237,20 @@ fn an_event_leads_to_its_session_while_the_table_has_it() {
 }
 
 #[test]
+fn an_old_end_leads_to_a_session_that_is_back_in_its_row() {
+    use KeyCode::*;
+    let mut s = waiting_events(&[("Back", Provider::Claude)]);
+    let id = Some(s.agents[0].id.clone());
+    s.events[0].kind = EventKind::Ended;
+    s.events[0].row_id = id.clone();
+    let mut state = UiState::new();
+    for code in [Char('E'), Down, Enter] {
+        key(&mut state, &s, code);
+    }
+    assert_eq!((state.panel, state.selected_id), (Panel::None, id));
+}
+
+#[test]
 fn a_picked_event_stays_picked_as_others_come_in() {
     use KeyCode::*;
     let mut s = waiting_events(&[("Same", Provider::Claude), ("Same", Provider::Claude)]);
@@ -1258,10 +1272,16 @@ fn a_picked_event_stays_picked_as_others_come_in() {
     newer.at_ms += 30_000;
     s.events.insert(0, newer);
     assert_eq!(place(&s, &mut state), Some(3));
+    // Once it has left the list it leads nowhere, whether or not that was drawn.
+    let before = state.selected_id.clone();
+    key(&mut state, &s, Tab);
     s.events.pop();
-    assert_eq!(place(&s, &mut state), None, "it is no longer in the list");
+    for code in [BackTab, Enter] {
+        key(&mut state, &s, code);
+    }
+    assert_eq!(place(&s, &mut state), None);
     key(&mut state, &s, Enter);
-    assert_eq!(state.panel, Panel::Events);
+    assert_eq!((state.panel, &state.selected_id), (Panel::Events, &before));
 
     // The demo dates every event anew at the same age.
     let s = demo();

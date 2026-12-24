@@ -115,7 +115,7 @@ pub(super) fn draw_footer(
             _ => projects,
         };
         let agent = match state.panel {
-            Panel::Events => state.events.session(view).is_some(),
+            Panel::Events => state.events.session(view, state.demo).is_some(),
             Panel::Pauses => state.pauses.session().is_some(),
             _ => projects && state.projects.agent(view).is_some(),
         };

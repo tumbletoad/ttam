@@ -845,6 +845,15 @@ async function eventLines(tab, dir) {
     await resize(tab, width, height);
     const lines = await evaluate(tab, `[...document.querySelectorAll("#events .leads")].map((button) => [button.id, button.dataset.row])`);
     const [first, second] = lines;
+    const last = JSON.stringify(lines.at(-1)[0]);
+    const room = await evaluate(tab, `(() => { const line = document.getElementById(${last}); line.focus(); line.scrollIntoView({ block: "end" }); return Math.round(innerHeight - line.getBoundingClientRect().bottom); })()`);
+    const newer = (/** @type {any} */ s) => s.events.unshift(...s.agents.slice(0, 4).map((/** @type {any} */ agent) => ({ ...s.events[0], row_id: agent.row_id, at_ms: s.captured_at_ms - 1000 })));
+    await rewritten(tab, newer, async () => {
+      check(room < 40 && (await evaluate(tab, stands)) === `${lines.at(-1)[0]} true`, `${width}px: newer events do not push the line that has the focus out of the window (${room} px above its end)`);
+      await evaluate(tab, "scrollTo(0, 0)");
+      await sleep(1500);
+      check((await evaluate(tab, "scrollY")) === 0, `${width}px: nor does it come back once it is scrolled away`);
+    });
     await evaluate(tab, `document.getElementById(${JSON.stringify(first[0])}).focus()`);
     await press(tab, "ArrowDown");
     check((await evaluate(tab, stands)) === `${second[0]} true`, `${width}px: the arrow keys go along the lines of EVENTS (${lines.length})`);
