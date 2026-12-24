@@ -237,6 +237,48 @@ test("PAUSES keeps each request with its own wait and leaves unknown reasons gen
     ["◆ answer", "◆ approve", "◆ waiting", "◆ dialog"]);
 });
 
+test("PAUSES keeps the request on an earlier wait beside what the session needs at the scan", () => {
+  const { snapshot, setup } = paneOf(CELLS.cases[0]);
+  const end = snapshot.captured_at_ms;
+  for (const waiting_for of ["question", "future_value", null]) {
+    const timeline = [
+      { activity: "waiting", since_ms: end - 120_000, waiting_for: "approval" },
+      { activity: "working", since_ms: end - 60_000, waiting_for: null },
+      { activity: "waiting", since_ms: end - 10_000, waiting_for },
+    ];
+    const agent = { ...snapshot.agents[0], activity: "waiting", waiting_for, timeline };
+    const live = { ...snapshot, agents: [agent], ended_sessions: [] };
+    const page = pausesPane(agentsPane(live, setup, end, false).table, setup);
+    const now = waiting_for === "question" ? "answer" : "waiting";
+    assert.deepEqual(page?.rows.map(({ cells }) => [1, 4].map((i) => cells[i].map(([text]) => text).join(""))),
+      [["◆ approve", now], [`◆ ${now}`, now]]);
+  }
+});
+
+test("PAUSES keeps the same rows as the demo clock moves or a live wait grows", () => {
+  const { snapshot, setup } = paneOf(CELLS.cases[0]);
+  const start = snapshot.captured_at_ms;
+  /** @param {number} now @param {boolean} demo */
+  const keys = (now, demo) => {
+    const clock = demo ? now : start;
+    const timeline = [
+      { activity: "waiting", since_ms: clock - 240_000, waiting_for: "approval" },
+      { activity: "working", since_ms: clock - 120_000, waiting_for: null },
+      { activity: "waiting", since_ms: clock - 60_000, waiting_for: "question" },
+    ];
+    const agent = { ...snapshot.agents[0], activity: "waiting", activity_since_ms: clock - 60_000, waiting_for: "question", timeline };
+    const scan = { ...snapshot, captured_at_ms: now, agents: [agent], ended_sessions: [] };
+    const { table } = agentsPane(scan, setup, now, false);
+    const rows = pausesPane(table, { ...setup, demo })?.rows ?? [];
+    return rows.map(({ key }) => key);
+  };
+  for (const demo of [true, false]) {
+    const first = keys(start, demo);
+    assert.equal(new Set(first).size, 2);
+    assert.deepEqual(keys(start + 1_000, demo), first);
+  }
+});
+
 test("PAUSES finds simultaneous waits at the edges of a minute and at the scan", () => {
   const { pane: { table }, setup } = paneOf(CELLS.cases[0]);
   const { snapshot } = table;

@@ -934,7 +934,7 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   assert.equal(rows.length, 6);
   assert.deepEqual(
     rows[2]?.children.map((cell) => cell.textContent),
-    ["28m", "◆ answer", "open", "dev-72", "waiting", "Claude", "6001", "~/Dev"],
+    ["28m", "◆ answer", "open", "dev-72", "answer", "Claude", "6001", "~/Dev"],
   );
   assert.deepEqual([rows[2]?.children[3]?.attributes["scope"], rows[2]?.children[3]?.title], ["row", "dev-72"]);
   // A name is a button that leads to its session. Tab stops at the first one.

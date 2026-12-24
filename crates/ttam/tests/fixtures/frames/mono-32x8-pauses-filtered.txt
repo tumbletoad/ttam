@@ -1,8 +1,8 @@
  ◆ 12 work 7 wait 2           ● 
 ╭ PAUSES 1h /ttam-ui · 2 waits ╮
 │ waiting 10m · 2+ 0s · peak 1 │
-│ TIME↓    END MATCHES         │
-│    5m ◆  26m ttam-ui         │
-│    5m ◆  47m ttam-ui         │
+│ TIME↓ PAUSE      END MATCHES │
+│    5m ◆ approve  26m ttam-ui │
+│    5m ◆ answer   47m ttam-ui │
 ╰ Tab events ──────────────────╯
  q quit  ↑↓ pick  Esc back      
