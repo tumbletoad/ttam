@@ -1,0 +1,1036 @@
+mod discovery;
+mod recovery;
+mod scheduling;
+
+use super::super::{Candidate, fixtures::*, parent_key};
+use super::*;
+use crate::model::{
+    Activity, Conversation, Prompt, Provider, ProviderResult, RowKind, VerdictStatus, now_ms,
+};
+use serde_json::json;
+use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+#[test]
+fn child_rows_have_own_row_ids_the_root_conversation_and_stable_ids() {
+    let f = Fixture::new();
+    f.native("parent", None, 2000, false);
+    f.native("nested", Some("parent"), 2100, false);
+    f.workflow(
+        "running",
+        "{\"type\":\"started\",\"key\":\"one\",\"agentId\":\"child\"}\n",
+    );
+    let mut collector = ClaudeCollector::new();
+    let first = f.collect(&mut collector);
+    assert_eq!(first.agents.len(), 4, "{:#?}", first.verdicts);
+    let root = first.agents.iter().find(|a| a.child_id.is_none()).unwrap();
+    let by_child = |id: &str| {
+        first
+            .agents
+            .iter()
+            .find(|a| a.child_id.as_deref() == Some(id))
+            .unwrap()
+    };
+    let (parent, nested, member) = (by_child("parent"), by_child("nested"), by_child("child"));
+    let home_id = f.home.id(Provider::Claude);
+    assert_eq!(root.kind, RowKind::Session);
+    assert_eq!(
+        root.conversation,
+        Conversation::new(Provider::Claude, home_id.clone(), SESSION)
+    );
+    assert_eq!(parent.kind, RowKind::Subagent);
+    assert_eq!(nested.kind, RowKind::Subagent);
+    assert_eq!(member.kind, RowKind::WorkflowAgent);
+    assert_eq!(parent.parent_id.as_deref(), Some(root.id.as_str()));
+    assert_eq!(nested.parent_id.as_deref(), Some(parent.id.as_str()));
+    assert_eq!(member.parent_id.as_deref(), Some(root.id.as_str()));
+    let ids: HashSet<_> = first.agents.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids.len(), 4);
+    for agent in &first.agents {
+        // Children join through the root's conversation, not their own.
+        assert_eq!(agent.conversation, root.conversation);
+        assert_eq!(agent.home_id, home_id);
+        assert_eq!(agent.owner, f.process.key);
+        assert!(!agent.id.contains(&*f.home.path.to_string_lossy()));
+    }
+    let second = f.collect(&mut collector);
+    let again: HashSet<_> = second.agents.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(again, ids, "row IDs are stable across collections");
+    let schemas = crate::wire::schema_check::Schemas::load();
+    for agent in &first.agents {
+        let value = serde_json::to_value(agent).unwrap();
+        schemas.assert_valid(crate::wire::schema_check::SNAPSHOT, Some("Agent"), &value);
+        assert_eq!(value["owner"]["started"], "900");
+    }
+    for verdict in &first.verdicts {
+        let value = serde_json::to_value(verdict).unwrap();
+        schemas.assert_valid(crate::wire::schema_check::EXPLAIN, Some("Verdict"), &value);
+    }
+    // A restarted process is a new row, even for the same conversation.
+    let mut restarted = f.process.clone();
+    restarted.key.started += 1;
+    let result = ClaudeCollector::new().collect(&f.home, &[restarted]);
+    let root_again = result.agents.iter().find(|a| a.child_id.is_none()).unwrap();
+    assert_eq!(root_again.conversation, root.conversation);
+    assert_ne!(root_again.id, root.id);
+}
+
+#[test]
+fn workflow_runs_that_reuse_agent_ids_keep_their_own_hierarchy() {
+    let f = Fixture::new();
+    let workflows = f.session.join("workflows");
+    fs::create_dir_all(&workflows).unwrap();
+    for run in ["run-one", "run-two"] {
+        fs::write(
+            workflows.join(format!("{run}.json")),
+            json!({"runId":run,"status":"running","startTime":1500,"workflowProgress":[
+                    {"agentId":"child","state":"running","startedAt":1600},
+                    {"agentId":"nested","state":"running","startedAt":1700}]})
+            .to_string(),
+        )
+        .unwrap();
+        let members = f.session.join("subagents/workflows").join(run);
+        fs::create_dir_all(&members).unwrap();
+        // The nested member starts first in the journal: admission order
+        // must not decide its parent.
+        fs::write(
+            members.join("journal.jsonl"),
+            "{\"type\":\"started\",\"key\":\"b\",\"agentId\":\"nested\"}\n\
+                 {\"type\":\"started\",\"key\":\"a\",\"agentId\":\"child\"}\n",
+        )
+        .unwrap();
+        for (id, parent, at) in [("child", None, 1600), ("nested", Some("child"), 1700)] {
+            fs::write(
+                    members.join(format!("agent-{id}.jsonl")),
+                    format!(
+                        "{}\n",
+                        json!({"type":"user","sessionId":SESSION,"agentId":id,"parentAgentId":parent,"timestamp":at})
+                    ),
+                )
+                .unwrap();
+        }
+    }
+    // A native subagent that names the repeated ID cannot guess a run.
+    f.native("native", Some("child"), 1800, false);
+    let result = f.collect(&mut ClaudeCollector::new());
+    let members: Vec<_> = result
+        .agents
+        .iter()
+        .filter(|a| a.kind == RowKind::WorkflowAgent)
+        .collect();
+    assert_eq!(members.len(), 4, "{:#?}", result.verdicts);
+    let ids: HashSet<_> = members.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids.len(), 4);
+    let root = result.agents.iter().find(|a| a.child_id.is_none()).unwrap();
+    for run in ["run-one", "run-two"] {
+        let member = |id: &str| {
+            members
+                .iter()
+                .find(|a| a.id.ends_with(&format!(":{run}/{id}")))
+                .unwrap_or_else(|| panic!("{run}/{id} missing"))
+        };
+        let (child, nested) = (member("child"), member("nested"));
+        assert_eq!(child.parent_id.as_deref(), Some(root.id.as_str()));
+        assert_eq!(
+            nested.parent_id.as_deref(),
+            Some(child.id.as_str()),
+            "{run}"
+        );
+        assert_eq!(nested.child_id.as_deref(), Some("nested"));
+    }
+    assert!(
+        result
+            .agents
+            .iter()
+            .all(|a| a.child_id.as_deref() != Some("native"))
+    );
+    assert!(
+        result
+            .verdicts
+            .iter()
+            .any(|v| v.status == VerdictStatus::Rejected
+                && v.details.iter().any(|d| d == "child native"))
+    );
+}
+
+#[test]
+fn a_native_subagent_may_name_a_member_of_exactly_one_run() {
+    let candidate = |run: Option<&str>, id: &str| Candidate {
+        subject: "synthetic",
+        key: (run.map(str::to_owned), id.to_owned()),
+        parent: None,
+        started: 0,
+        agent: None,
+    };
+    let one = [candidate(Some("run-one"), "child")];
+    assert_eq!(
+        parent_key(&one, &None, "child"),
+        Some((Some("run-one".into()), "child".into()))
+    );
+    let two = [
+        candidate(Some("run-one"), "child"),
+        candidate(Some("run-two"), "child"),
+    ];
+    assert_eq!(parent_key(&two, &None, "child"), None);
+    // A member never resolves into another run.
+    assert_eq!(parent_key(&one, &Some("run-two".into()), "child"), None);
+    let native = [
+        candidate(None, "child"),
+        candidate(Some("run-one"), "child"),
+    ];
+    assert_eq!(
+        parent_key(&native, &Some("run-two".into()), "child"),
+        Some((None, "child".into()))
+    );
+    assert_eq!(
+        parent_key(&native, &Some("run-one".into()), "child"),
+        Some((Some("run-one".into()), "child".into()))
+    );
+}
+
+#[test]
+fn native_completion_resumed_parent_and_actual_nested_hierarchy() {
+    let mut f = Fixture::new();
+    f.native("parent", None, 2000, false);
+    fs::write(
+        f.session.join("subagents/agent-parent.meta.json"),
+        "{\"agentType\":\"synthetic\"}",
+    )
+    .unwrap();
+    f.native("nested", Some("parent"), 2100, false);
+    f.native("orphan", Some("missing"), 2100, false);
+    f.native("finished", None, 2000, true);
+    let mut collector = ClaudeCollector::new();
+    let result = f.collect(&mut collector);
+    assert_eq!(result.agents.len(), 3);
+    let parent = result
+        .agents
+        .iter()
+        .find(|a| a.id.ends_with(":parent"))
+        .unwrap();
+    let nested = result
+        .agents
+        .iter()
+        .find(|a| a.id.ends_with(":nested"))
+        .unwrap();
+    assert_eq!(nested.parent_id.as_deref(), Some(parent.id.as_str()));
+    f.native("parent", None, 2000, true);
+    assert_eq!(f.collect(&mut collector).agents.len(), 1);
+    f.native("parent", None, 2000, false);
+    f.process.key.started += 1;
+    f.process.started_at_ms = 3000;
+    let result = f.collect(&mut collector);
+    assert_eq!(result.agents.len(), 1);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("resumed-run liveness is unknown"))
+    );
+}
+
+#[test]
+fn an_unfinished_native_child_works_while_its_transcript_grows() {
+    // Background subagents, as T3 Code starts them, keep `finished`
+    // unset while they run and write their transcript as they work.
+    let f = Fixture::new();
+    let now = now_ms();
+    f.native("busy", None, 2000, false);
+    f.native("silent", None, 2000, false);
+    let busy = f.session.join("subagents/agent-busy.jsonl");
+    let mut transcript = fs::read_to_string(&busy).unwrap();
+    transcript.push_str(&format!("{}
+", json!({"type":"user","sessionId":SESSION,"agentId":"busy","timestamp":now,"message":{"content":"synthetic"}})));
+    fs::write(&busy, transcript).unwrap();
+    let result = f.collect(&mut ClaudeCollector::new());
+    let activity = |id: &str| {
+        result
+            .agents
+            .iter()
+            .find(|a| a.child_id.as_deref() == Some(id))
+            .map(|a| a.activity)
+    };
+    assert_eq!(activity("busy"), Some(Activity::Working));
+    assert_eq!(activity("silent"), Some(Activity::Unknown));
+}
+
+#[test]
+fn native_finished_parent_does_not_promote_nested_child() {
+    let f = Fixture::new();
+    f.native("parent", None, 2000, true);
+    f.native("nested", Some("parent"), 2100, false);
+    assert_eq!(f.collect(&mut ClaudeCollector::new()).agents.len(), 1);
+}
+
+#[test]
+fn version_named_native_cli_uses_the_shared_classifier() {
+    let mut f = Fixture::new();
+    f.process.executable = PathBuf::from("/home/synthetic/.local/share/claude/versions/2.1.322");
+    let result = f.collect(&mut ClaudeCollector::new());
+    assert_eq!(result.agents.len(), 1);
+    assert_eq!(result.agents[0].liveness, crate::model::Liveness::Confirmed);
+}
+
+#[test]
+fn suspended_workflow_is_reported_without_inventing_working_children() {
+    let mut f = Fixture::new();
+    f.process.suspended = true;
+    f.workflow(
+        "running",
+        "{\"type\":\"started\",\"key\":\"one\",\"agentId\":\"child\"}\n",
+    );
+    let result = f.collect(&mut ClaudeCollector::new());
+    assert_eq!(result.agents.len(), 2);
+    assert!(
+        result
+            .agents
+            .iter()
+            .all(|a| a.activity == Activity::Suspended)
+    );
+    assert_eq!(
+        result
+            .agents
+            .iter()
+            .filter(|a| a.liveness == crate::model::Liveness::Confirmed)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn workflow_exact_key_pair_and_terminal_summary_override() {
+    let f = Fixture::new();
+    let started = "{\"type\":\"started\",\"key\":\"one\",\"agentId\":\"child\"}\n";
+    let mut collector = ClaudeCollector::new();
+    f.workflow("running", started);
+    assert_eq!(f.collect(&mut collector).agents.len(), 2);
+    f.workflow("running", &format!("{started}{{\"type\":\"result\",\"key\":\"other\",\"agentId\":\"child\",\"result\":{{\"ignored\":true}}}}\n"));
+    assert_eq!(f.collect(&mut collector).agents.len(), 2);
+    f.workflow(
+        "running",
+        &format!("{started}{{\"type\":\"result\",\"key\":\"one\",\"agentId\":\"child\"}}\n"),
+    );
+    assert_eq!(f.collect(&mut collector).agents.len(), 1);
+    for status in ["completed", "killed", "failed"] {
+        f.workflow(status, started);
+        assert_eq!(f.collect(&mut collector).agents.len(), 1);
+    }
+}
+
+#[test]
+fn workflow_progress_phase_items_do_not_hide_running_members() {
+    let f = Fixture::new();
+    f.workflow(
+        "running",
+        "{\"type\":\"launched\"}
+{\"type\":\"started\",\"key\":\"v2:one\",\"agentId\":\"child\",\"label\":\"Synthetic member\"}
+",
+    );
+    fs::write(
+            f.session.join("workflows/run-one.json"),
+            json!({"runId":"run-one","status":"running","startTime":1500,"defaultModel":"claude-haiku-5-5",
+                "workflowProgress":[
+                    {"type":"workflow_phase","index":0,"title":"Synthetic phase"},
+                    {"type":"workflow_agent","index":1,"agentId":"child","state":"running","startedAt":1600,"model":"claude-opus-5-5"}
+                ]})
+            .to_string(),
+        )
+        .unwrap();
+    let result = f.collect(&mut ClaudeCollector::new());
+    assert_eq!(result.agents.len(), 2, "{:#?}", result.verdicts);
+    let member = result
+        .agents
+        .iter()
+        .find(|a| a.parent_id.is_some())
+        .unwrap();
+    assert_eq!(member.name, "Synthetic member");
+    assert_eq!(member.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(member.usage.context_capacity, Some(1_000_000));
+    assert!(
+        result
+            .verdicts
+            .iter()
+            .any(|v| v.subject == "workflow member" && v.status == VerdictStatus::Shown)
+    );
+}
+
+#[test]
+fn unchanged_terminal_history_is_not_reread_and_rewrites_are() {
+    let f = Fixture::new();
+    let started = "{\"type\":\"started\",\"key\":\"one\",\"agentId\":\"child\"}
+";
+    let summary = f.session.join("workflows/run-one.json");
+    let mut collector = ClaudeCollector::new();
+    f.workflow("completed", started);
+    assert_eq!(f.collect(&mut collector).agents.len(), 1);
+    assert!(matches!(
+        collector.parsed.get(&summary),
+        Some((_, Parsed::Terminal, _))
+    ));
+    // Same length and mtime: the cached terminal state is used without a
+    // read, so even unreadable bytes are not parsed.
+    let modified = fs::metadata(&summary).unwrap().modified().unwrap();
+    let len = fs::metadata(&summary).unwrap().len() as usize;
+    fs::write(&summary, "x".repeat(len)).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&summary)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let result = f.collect(&mut collector);
+    assert_eq!(result.agents.len(), 1);
+    assert!(
+        result
+            .verdicts
+            .iter()
+            .any(|v| v.subject == "workflow runs" && v.reason.starts_with("1 terminal"))
+    );
+    assert!(
+        !result
+            .verdicts
+            .iter()
+            .any(|v| v.reason.contains("invalid JSON"))
+    );
+    // A resumed run rewrites the summary and is read again.
+    f.workflow("running", started);
+    assert_eq!(f.collect(&mut collector).agents.len(), 2);
+    assert!(matches!(
+        collector.parsed.get(&summary),
+        Some((_, Parsed::Summary(_), _))
+    ));
+}
+
+#[test]
+fn workflow_unknown_partial_and_old_incarnation_have_no_live_claims() {
+    let mut f = Fixture::new();
+    let mut collector = ClaudeCollector::new();
+    let started = "{\"type\":\"started\",\"key\":\"one\",\"agentId\":\"child\"}\n";
+    for journal in [
+        format!("{started}{{\"type\":\"result\""),
+        format!("{started}{{\"type\":\"unknown\"}}\n"),
+        format!("{started}not-json\n"),
+    ] {
+        f.workflow("running", &journal);
+        let result = f.collect(&mut collector);
+        assert_eq!(result.agents.len(), 1);
+        assert!(!result.diagnostics.is_empty());
+    }
+    f.workflow("running", started);
+    f.process.started_at_ms = 3000;
+    assert_eq!(f.collect(&mut collector).agents.len(), 1);
+}
+
+#[test]
+fn running_run_without_a_summary_shows_its_member_under_the_session() {
+    // Observed on Claude Code 2.1.323: a running run has only a journal
+    // (`launched`, `started`) and member files. The summary is written
+    // when the run ends, so the summary rule alone never showed it.
+    let f = Fixture::new();
+    let now = now_ms();
+    f.unsummarized(
+        "wf_live-001",
+        &format!("{LAUNCHED}{}", started("child")),
+        &[("child", 1600, now)],
+    );
+    let result = f.collect(&mut ClaudeCollector::new());
+    assert_eq!(result.agents.len(), 2, "{:#?}", result.verdicts);
+    let root = result
+        .agents
+        .iter()
+        .find(|a| a.parent_id.is_none())
+        .unwrap();
+    let member = result
+        .agents
+        .iter()
+        .find(|a| a.parent_id.is_some())
+        .unwrap();
+    assert_eq!(member.kind, RowKind::WorkflowAgent);
+    assert_eq!(member.parent_id.as_deref(), Some(root.id.as_str()));
+    assert_eq!(member.conversation, root.conversation);
+    assert_eq!(member.child_id.as_deref(), Some("child"));
+    assert!(member.id.ends_with(":wf_live-001/child"), "{}", member.id);
+    assert_eq!(member.name, "Synthetic child");
+    assert_eq!(member.evidence, UNSUMMARIZED_EVIDENCE);
+    assert_eq!(member.liveness, crate::model::Liveness::Reported);
+    assert_eq!(member.prompt, Prompt::Seen);
+    assert_eq!(member.activity, Activity::Working);
+    assert_eq!(member.started_at_ms, Some(1600));
+    // Model and context come from the member transcript, as for native
+    // children.
+    assert_eq!(member.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(member.usage.context_tokens, Some(1350));
+    assert_eq!(member.usage.context_capacity, Some(1_000_000));
+    assert_eq!(member.last_tool.as_deref(), Some("Read"));
+    let shown = result
+        .verdicts
+        .iter()
+        .find(|v| v.subject == "workflow member" && v.status == VerdictStatus::Shown)
+        .unwrap();
+    assert_eq!(shown.reason, UNSUMMARIZED_EVIDENCE);
+    assert_eq!(shown.row_id.as_deref(), Some(member.id.as_str()));
+    assert!(shown.details.iter().any(|d| d.contains("no summary yet")));
+}
+
+#[test]
+fn unsummarized_run_stops_showing_when_it_completes_or_is_killed() {
+    let f = Fixture::new();
+    let now = now_ms();
+    let open = format!("{LAUNCHED}{}{}", started("one"), started("two"));
+    let journal = f.unsummarized(
+        "wf_multi-001",
+        &open,
+        &[("one", 1600, now), ("two", 1700, now)],
+    );
+    let mut collector = ClaudeCollector::new();
+    assert_eq!(f.collect(&mut collector).agents.len(), 3);
+    // A member's result ends that member only.
+    fs::write(&journal, format!("{open}{}", result("one"))).unwrap();
+    let result_one = f.collect(&mut collector);
+    assert_eq!(result_one.agents.len(), 2);
+    assert!(
+        result_one
+            .agents
+            .iter()
+            .any(|a| a.child_id.as_deref() == Some("two"))
+    );
+    // All results but no summary yet (the instant before Claude Code
+    // writes it, or between agents): no live members.
+    fs::write(
+        &journal,
+        format!("{open}{}{}", result("one"), result("two")),
+    )
+    .unwrap();
+    let settled = f.collect(&mut collector);
+    assert_eq!(settled.agents.len(), 1);
+    assert!(settled.verdicts.iter().any(|v| {
+        v.subject == "workflow runs"
+            && v.reason
+                .starts_with("1 workflow runs without a summary have no started member")
+    }));
+    // A completed summary, and a killed one that leaves unmatched starts
+    // and members in state `progress` (both observed), end the run.
+    fs::write(&journal, &open).unwrap();
+    let summaries = f.session.join("workflows");
+    fs::create_dir_all(&summaries).unwrap();
+    for status in ["completed", "killed", "failed"] {
+        fs::write(
+            summaries.join("wf_multi-001.json"),
+            json!({"runId":"wf_multi-001","status":status,"startTime":1500,"workflowProgress":[
+                    {"type":"workflow_agent","agentId":"one","state":"done"},
+                    {"type":"workflow_agent","agentId":"two","state":"progress"}]})
+            .to_string(),
+        )
+        .unwrap();
+        let ended = f.collect(&mut collector);
+        assert_eq!(ended.agents.len(), 1, "{status}");
+        assert!(
+            !ended
+                .verdicts
+                .iter()
+                .any(|v| v.details.iter().any(|d| d.contains("no summary"))),
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn unsummarized_runs_of_an_earlier_incarnation_are_not_resurrected() {
+    let mut f = Fixture::new();
+    let now = now_ms();
+    // A member that started before the live parent process (observed:
+    // runs abandoned when an earlier process exited, never summarized).
+    f.unsummarized(
+        "wf_old-001",
+        &format!("{LAUNCHED}{}", started("old")),
+        &[("old", 500, 900)],
+    );
+    f.unsummarized(
+        "wf_live-001",
+        &format!("{LAUNCHED}{}", started("live")),
+        &[("live", 1600, now)],
+    );
+    let mut collector = ClaudeCollector::new();
+    let result = f.collect(&mut collector);
+    assert_eq!(result.agents.len(), 2, "{:#?}", result.verdicts);
+    assert!(
+        result
+            .agents
+            .iter()
+            .all(|a| a.child_id.as_deref() != Some("old"))
+    );
+    assert!(
+        result
+            .verdicts
+            .iter()
+            .any(|v| v.status == VerdictStatus::Rejected
+                && v.subject == "workflow member"
+                && v.reason.contains("earlier process incarnation")
+                && v.details.iter().any(|d| d.contains("wf_old-001/old")))
+    );
+    // The session resumed in a new process: neither run comes back.
+    f.process.key.started += 1;
+    f.process.started_at_ms = 3000;
+    let resumed = f.collect(&mut collector);
+    assert_eq!(resumed.agents.len(), 1, "{:#?}", resumed.verdicts);
+    // Journals last written before the live process started are history
+    // and are not read at all: these bytes would be invalid.
+    let journal = f
+        .session
+        .join("subagents/workflows/wf_old-001/journal.jsonl");
+    fs::write(&journal, "not-json\n").unwrap();
+    f.process.started_at_ms = now_ms() + 600_000;
+    let skipped = f.collect(&mut collector);
+    assert_eq!(skipped.agents.len(), 1);
+    assert!(skipped.verdicts.iter().any(|v| {
+        v.subject == "workflow runs"
+            && v.status == VerdictStatus::Rejected
+            && v.reason
+                .starts_with("2 workflow runs without a summary were last written before")
+    }));
+    assert!(
+        !skipped
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("journal JSON/schema is invalid"))
+    );
+}
+
+#[test]
+fn same_second_restart_never_adopts_the_previous_process_members() {
+    // The previous process started children 100 and 50 ms before its
+    // replacement was created, in the same wall-clock second. sysinfo
+    // exposes only that second, which admitted them.
+    let second = 1_794_000_000_000;
+    let created = second + 900;
+    let boot_s = 1_793_990_000;
+    let windows = crate::platform::filetime_window_ms(
+        crate::platform::FILETIME_UNIX_EPOCH + created * 10_000 + 5_000,
+    )
+    .unwrap();
+    let linux =
+        crate::platform::start_ticks_window_ms((created / 1_000 - boot_s) * 100 + 90, boot_s, 100)
+            .unwrap();
+    assert_eq!(windows.0, created);
+    assert_eq!(linux.0, created);
+    let now = now_ms();
+    for (platform, (earliest, latest)) in [("windows", windows), ("linux", linux)] {
+        let mut f = Fixture::new();
+        f.process.started_at_ms = earliest;
+        f.process.start_uncertainty_ms = latest - earliest;
+        f.unsummarized(
+            "wf_prev-001",
+            &format!("{LAUNCHED}{}", started("prev")),
+            &[("prev", second + 800, now)],
+        );
+        f.native("prev-native", None, second + 850, false);
+        f.unsummarized(
+            "wf_next-001",
+            &format!("{LAUNCHED}{}", started("next")),
+            &[("next", latest + 50, now)],
+        );
+        // Inside the interval that holds the creation instant: the same
+        // millisecond on Windows, about a second on Linux.
+        f.unsummarized(
+            "wf_edge-001",
+            &format!("{LAUNCHED}{}", started("edge")),
+            &[("edge", earliest, now)],
+        );
+        let result = f.collect(&mut ClaudeCollector::new());
+        let children: Vec<_> = result
+            .agents
+            .iter()
+            .filter_map(|a| a.child_id.as_deref())
+            .collect();
+        assert_eq!(children, ["next"], "{platform}: {:#?}", result.verdicts);
+        let verdict = |status: VerdictStatus, member: &str| {
+            result
+                .verdicts
+                .iter()
+                .any(|v| v.status == status && v.details.iter().any(|d| d.contains(member)))
+        };
+        assert!(
+            verdict(VerdictStatus::Rejected, "wf_prev-001/prev"),
+            "{platform}"
+        );
+        assert!(
+            verdict(VerdictStatus::Unknown, "child prev-native"),
+            "{platform}"
+        );
+        assert!(
+            result
+                .verdicts
+                .iter()
+                .any(|v| v.status == VerdictStatus::Unknown
+                    && v.reason == START_UNCERTAIN
+                    && v.details.iter().any(|d| d.contains("wf_edge-001/edge"))),
+            "{platform}"
+        );
+    }
+}
+
+#[test]
+fn running_run_past_the_directory_entry_limit_is_found_and_kept() {
+    // More run directories than one cycle may list. The running run sorts
+    // last (NTFS lists by name), so a listing cut at the same place every
+    // cycle never reached it.
+    let f = Fixture::new();
+    let summaries = f.session.join("workflows");
+    fs::create_dir_all(&summaries).unwrap();
+    for n in 0..MAX_ENTRIES + 100 {
+        let run = format!("wf_done-{n:04}");
+        fs::create_dir_all(f.session.join("subagents/workflows").join(&run)).unwrap();
+        fs::write(
+            summaries.join(format!("{run}.json")),
+            json!({"runId":run,"status":"completed","startTime":1500}).to_string(),
+        )
+        .unwrap();
+    }
+    f.unsummarized(
+        "wf_zzz-live",
+        &format!("{LAUNCHED}{}", started("live")),
+        &[("live", 1600, now_ms())],
+    );
+    let shown = |result: &ProviderResult| {
+        result
+            .agents
+            .iter()
+            .any(|a| a.child_id.as_deref() == Some("live"))
+    };
+    let mut collector = ClaudeCollector::new();
+    let first = f.collect(&mut collector);
+    assert!(first.verdicts.iter().any(|v| v.subject == "workflow runs"
+        && v.status == VerdictStatus::Unknown
+        && v.reason.starts_with("workflow run discovery is partial")));
+    // A one-shot snapshot says it is not a complete census.
+    assert!(
+        first
+            .diagnostics
+            .iter()
+            .any(|d| d.message.starts_with("workflow run discovery is partial"))
+    );
+    let mut found = shown(&first);
+    for _ in 0..2 {
+        if found {
+            break;
+        }
+        found = shown(&f.collect(&mut collector));
+    }
+    assert!(
+        found,
+        "the cursor reaches every run directory within a bounded number of cycles"
+    );
+    // Once found it is rechecked every cycle, whatever the window lists.
+    for _ in 0..4 {
+        let result = f.collect(&mut collector);
+        assert!(shown(&result), "{:#?}", result.verdicts);
+    }
+    // Ending the run releases it.
+    let journal = f
+        .session
+        .join("subagents/workflows/wf_zzz-live/journal.jsonl");
+    fs::write(
+        &journal,
+        format!("{LAUNCHED}{}{}", started("live"), result("live")),
+    )
+    .unwrap();
+    assert!(!shown(&f.collect(&mut collector)));
+}
+
+#[test]
+fn a_deferred_context_search_does_not_hide_the_next_workflow_member() {
+    let f = Fixture::new();
+    let other = f.project.join("other.jsonl");
+    fs::write(&other, filler(2100, 60 * 1024).repeat(2)).unwrap();
+    let journal = f.workflow("running", &started("child"));
+    let root = Root {
+        process: f.process.clone(),
+        registration: None,
+        resumed: false,
+        session: SESSION.into(),
+        evidence: "synthetic".into(),
+    };
+    let mut expired = roomy_startup();
+    expired.history.time = Duration::ZERO;
+    for startup in [history_budget(8192), expired] {
+        let mut collector = ClaudeCollector::new();
+        collector.startup = startup;
+        collector.generation = 1;
+        let mut out = ProviderResult::default();
+        collector.scan(
+            &other,
+            StreamKind::RootTranscript,
+            1,
+            &mut small_share(),
+            &mut out,
+        );
+        assert!(
+            out.diagnostics
+                .iter()
+                .any(|d| d.message.contains("bootstrap context search deferred"))
+        );
+        let run = WorkflowRun {
+            run: "run-one".into(),
+            dir: journal.parent().unwrap().into(),
+            summary_path: f.session.join("workflows/run-one.json"),
+            summary: None,
+        };
+        let member = collector.member(
+            &f.home,
+            &root,
+            Member::open(
+                &run,
+                "child".into(),
+                StartEvent {
+                    label: None,
+                    at: None,
+                },
+            )
+            .unwrap(),
+            &mut small_share(),
+            &mut out,
+        );
+        assert!(member.is_some(), "{:?}", out.diagnostics);
+    }
+}
+
+#[test]
+fn deferred_workflow_member_header_is_a_coverage_diagnostic() {
+    // Two 8.5 MiB original headers exceed the shared 16 MiB startup
+    // allowance: one member waits for the next cycle, and the snapshot
+    // says so instead of implying a complete census.
+    let f = Fixture::new();
+    let dir = f.session.join("subagents/workflows/wf_big-001");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("journal.jsonl"),
+        format!("{LAUNCHED}{}{}", started("big1"), started("big2")),
+    )
+    .unwrap();
+    for id in ["big1", "big2"] {
+        huge_first_record(
+            &dir.join(format!("agent-{id}.jsonl")),
+            17 * 512 * 1024,
+            id,
+            2000,
+        );
+    }
+    let mut collector = ClaudeCollector::new();
+    let first = f.collect(&mut collector);
+    let members = |r: &ProviderResult| {
+        r.agents
+            .iter()
+            .filter(|a| a.kind == RowKind::WorkflowAgent)
+            .count()
+    };
+    assert_eq!(members(&first), 1, "{:#?}", first.verdicts);
+    for expected in [
+        "child original-header probe deferred",
+        "workflow member transcript identity is unverified; member omitted",
+    ] {
+        assert!(
+            first
+                .diagnostics
+                .iter()
+                .any(|d| d.message.starts_with(expected)),
+            "{expected}: {:#?}",
+            first.diagnostics
+        );
+    }
+    assert_eq!(members(&f.collect(&mut collector)), 2);
+}
+
+#[test]
+fn summaries_written_before_the_parent_started_are_history_without_a_read() {
+    let mut f = Fixture::new();
+    let started_line = "{\"type\":\"started\",\"key\":\"one\",\"agentId\":\"child\"}\n";
+    f.workflow("running", started_line);
+    fs::write(f.session.join("workflows/run-one.json"), "not-json").unwrap();
+    f.process.started_at_ms = now_ms() + 600_000;
+    let result = f.collect(&mut ClaudeCollector::new());
+    assert_eq!(result.agents.len(), 1);
+    assert!(result.verdicts.iter().any(|v| {
+        v.subject == "workflow runs"
+            && v.reason
+                .starts_with("1 workflow summaries were last written before")
+    }));
+    assert!(
+        !result
+            .verdicts
+            .iter()
+            .any(|v| v.reason.contains("invalid JSON"))
+    );
+}
+
+#[test]
+fn quiet_or_suspended_unsummarized_members_do_not_claim_work() {
+    let mut f = Fixture::new();
+    // The newest member record is far older than 15 minutes.
+    f.unsummarized(
+        "wf_quiet-001",
+        &format!("{LAUNCHED}{}", started("quiet")),
+        &[("quiet", 1600, 1700)],
+    );
+    let result = f.collect(&mut ClaudeCollector::new());
+    assert_eq!(result.agents.len(), 2);
+    let member = result
+        .agents
+        .iter()
+        .find(|a| a.parent_id.is_some())
+        .unwrap();
+    assert_eq!(member.activity, Activity::Unknown);
+    assert!(member.notes.iter().any(|n| n.contains("paused")));
+    f.process.suspended = true;
+    let suspended = f.collect(&mut ClaudeCollector::new());
+    assert!(
+        suspended
+            .agents
+            .iter()
+            .all(|a| a.activity == Activity::Suspended)
+    );
+}
+
+#[test]
+fn running_runs_are_not_starved_by_large_terminal_history() {
+    // Observed: a session with 60+ finished summaries (each 7-70 KiB)
+    // exhausted a one-shot read budget before any running run.
+    let f = Fixture::new();
+    let summaries = f.session.join("workflows");
+    fs::create_dir_all(summaries.join("scripts")).unwrap();
+    for n in 0..70 {
+        let run = format!("wf_done-{n:03}");
+        fs::write(
+            summaries.join(format!("{run}.json")),
+            json!({"runId":run,"script":"x".repeat(20 * 1024),"status":"completed",
+                    "startTime":1500,"workflowProgress":[
+                        {"type":"workflow_agent","agentId":"a","state":"done"}]})
+            .to_string(),
+        )
+        .unwrap();
+        let dir = f.session.join("subagents/workflows").join(&run);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("journal.jsonl"),
+            format!("{LAUNCHED}{}{}", started("a"), result("a")),
+        )
+        .unwrap();
+    }
+    let now = now_ms();
+    f.unsummarized(
+        "wf_live-001",
+        &format!("{LAUNCHED}{}", started("child")),
+        &[("child", 1600, now)],
+    );
+    let mut collector = ClaudeCollector::new();
+    let first = f.collect(&mut collector);
+    let member = first
+        .agents
+        .iter()
+        .find(|a| a.kind == RowKind::WorkflowAgent)
+        .unwrap_or_else(|| panic!("{:#?}", first.verdicts));
+    assert_eq!(member.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(member.usage.context_tokens, Some(1350));
+    // Deferred history is one aggregate decision, not one per summary.
+    assert!(
+        !first
+            .verdicts
+            .iter()
+            .any(|v| v.subject == "workflow run" && v.reason.contains("budget"))
+    );
+    assert_eq!(
+        first
+            .verdicts
+            .iter()
+            .filter(|v| v.subject == "workflow runs" && v.status == VerdictStatus::Unknown)
+            .count(),
+        1
+    );
+    // Later cycles read the rest once and then keep it as cached history.
+    let mut last = first;
+    for _ in 0..8 {
+        last = f.collect(&mut collector);
+        if !last.verdicts.iter().any(|v| v.reason.contains("not read")) {
+            break;
+        }
+    }
+    assert_eq!(last.agents.len(), 2);
+    assert!(last.verdicts.iter().any(|v| {
+        v.subject == "workflow runs"
+            && v.reason
+                .starts_with("70 terminal workflow runs are history")
+    }));
+    assert!(
+        !last.verdicts.iter().any(|v| v.reason.contains("not read")),
+        "{:#?}",
+        last.verdicts
+    );
+}
+
+#[test]
+fn workflow_runs_show_only_the_running_member() {
+    // Claude Code 2.1.323's layout: the running run has no summary yet;
+    // finished and killed runs have one; a run may have all results and
+    // no summary; an earlier incarnation's run was never summarized.
+    let (mut collector, home, process, manifest) = replay_fixture("workflow-runs-2.1.323");
+    let result = collector.collect_with(&home, std::slice::from_ref(&process), &[], now_ms());
+    let root = result
+        .agents
+        .iter()
+        .find(|a| a.parent_id.is_none())
+        .unwrap_or_else(|| panic!("{:#?}", result.verdicts));
+    let members: Vec<_> = result
+        .agents
+        .iter()
+        .filter(|a| a.kind == RowKind::WorkflowAgent)
+        .collect();
+    let expected: Vec<&str> = manifest["expected"]["workflow_agent_rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        result.agents.len(),
+        1 + expected.len(),
+        "{:#?}",
+        result.verdicts
+    );
+    for (member, segment) in members.iter().zip(&expected) {
+        assert!(member.id.ends_with(&format!(":{segment}")), "{}", member.id);
+        assert_eq!(member.parent_id.as_deref(), Some(root.id.as_str()));
+        assert_eq!(member.evidence, UNSUMMARIZED_EVIDENCE);
+        assert_eq!(member.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(member.usage.context_tokens, Some(1350));
+        // The synthetic records are long past: activity is not claimed.
+        assert_eq!(member.activity, Activity::Unknown);
+    }
+    let has = |subject: &str, status: VerdictStatus, text: &str| {
+        result
+            .verdicts
+            .iter()
+            .any(|v| v.subject == subject && v.status == status && v.reason.contains(text))
+    };
+    assert!(has(
+        "workflow runs",
+        VerdictStatus::Rejected,
+        "2 terminal workflow runs"
+    ));
+    assert!(has(
+        "workflow runs",
+        VerdictStatus::Rejected,
+        "1 workflow runs without a summary have no started member"
+    ));
+    assert!(has(
+        "workflow member",
+        VerdictStatus::Rejected,
+        "earlier process incarnation"
+    ));
+    assert!(
+        !result
+            .verdicts
+            .iter()
+            .any(|v| v.status == VerdictStatus::Unknown && v.subject.starts_with("workflow"))
+    );
+}
