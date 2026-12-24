@@ -139,6 +139,30 @@ for (const at of CELLS.cases) {
   });
 }
 
+test("TIMELINE spells out brief work and waits for screen readers", () => {
+  const at = CELLS.cases.find((/** @type {{name: string}} */ entry) => entry.name === "pauses");
+  const lines = timelinePane(paneOf(at).pane.table)?.lines ?? [];
+  const row = lines.find(({ strip, worked, waited }) => strip && worked[0] === "<1s" && waited[0] === "<1s");
+  assert.match(row?.strip?.spoken ?? "", /working less than one second/);
+  assert.match(row?.strip?.spoken ?? "", /waiting less than one second/);
+});
+
+test("TIMELINE distinguishes one second from a millisecond less", () => {
+  const { table } = paneOf(CELLS.cases[0]).pane;
+  const { snapshot } = table;
+  const end = snapshot.captured_at_ms;
+  const timeline = [
+    { activity: "working", since_ms: end - 1999 },
+    { activity: "waiting", since_ms: end - 1000 },
+    { activity: "idle", since_ms: end },
+  ];
+  const agents = snapshot.agents.map((agent) => ({ ...agent, timeline }));
+  const row = timelinePane({ ...table, snapshot: { ...snapshot, agents } })?.lines.find((line) => line.strip);
+  assert.equal(row?.worked[0], "<1s");
+  assert.equal(row?.waited[0], "1s");
+  assert.equal(row?.strip?.spoken, "working less than one second, waiting 1s");
+});
+
 test("TIMELINE's legend names a state that only a shorter strip draws", () => {
   const { pane } = paneOf(CELLS.cases[0]);
   const { snapshot } = pane.table;

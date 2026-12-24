@@ -126,11 +126,18 @@ pub(super) fn draw_footer(
         }
         let other = match state.panel {
             Panel::Resources(order) => Some(order.other().label()),
-            Panel::Projects(order) => Some(order.other().label()),
+            Panel::Projects(order) => Some(order.next().label()),
             _ => None,
         };
         if let Some(other) = other {
             keys.push(("Tab".into(), format!("by {other}"), 7));
+            if let Panel::Projects(order) = state.panel {
+                keys.push((
+                    "Shift+Tab".into(),
+                    format!("by {}", order.previous().label()),
+                    1,
+                ));
+            }
             keys.push(("?".into(), "help".into(), 8));
         } else if picking {
             keys.push(("?".into(), "help".into(), 8));
