@@ -12,7 +12,7 @@ mod transcript;
 
 use super::MAX_DIAGNOSTICS;
 use super::database::Unread;
-use super::held::text;
+use super::held::name;
 use super::is_uuid as conversation_id;
 use crate::diagnostics::Diagnostics;
 use crate::model::{
@@ -238,7 +238,7 @@ impl Pass<'_> {
                 .map(|p| crate::wire::strip_verbatim(&p)),
             surface,
             surface_source,
-            agent_type: summary.and_then(|s| s.agent.as_deref().and_then(text)),
+            agent_type: summary.and_then(|s| s.agent.as_deref().and_then(name)),
             ..Agent::session(conversation, owner.owner)
         };
         if self.summaries.is_some() && summary.is_none() {
@@ -290,13 +290,13 @@ impl Pass<'_> {
             agent.activity_source = "native process suspension state".into();
         }
         agent.name = summary
-            .and_then(|s| s.title.as_deref().and_then(text))
+            .and_then(|s| s.title.as_deref().and_then(name))
             .or_else(|| {
                 agent
                     .project
                     .as_deref()
                     .and_then(|p| p.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next())
-                    .and_then(text)
+                    .and_then(name)
             })
             .unwrap_or_else(|| format!("Antigravity {}", &id[..8]));
         agent
@@ -566,7 +566,7 @@ fn subagent_role(home: &Path, parent: &str, child: &str) -> Option<String> {
     {
         return None;
     }
-    record.subagent_descriptor?.role.as_deref().and_then(text)
+    record.subagent_descriptor?.role.as_deref().and_then(name)
 }
 
 fn brain(home: &Path, id: &str) -> PathBuf {

@@ -353,11 +353,11 @@ impl<'a> Row<'a> {
             .filter(|path| !path.is_empty())
             .map(|path| crate::wire::strip_verbatim(&path));
         let last = |path: &str| {
-            let name = path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']);
-            name.into_iter().next().and_then(text)
+            let mut parts = path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']);
+            parts.next().and_then(name)
         };
         self.agent.name = title
-            .and_then(text)
+            .and_then(name)
             .or_else(|| self.agent.project.as_deref().and_then(last))
             .unwrap_or_else(|| self.session.id.clone());
     }
@@ -373,7 +373,13 @@ pub(super) fn runs_in(process: &ProcessInfo, home: &Home) -> bool {
 pub(super) fn text(value: &str) -> Option<String> {
     let value = clean_text(value);
     let value: String = value.trim().chars().take(MAX_TEXT).collect();
-    shows(&value).then_some(value)
+    (!value.is_empty()).then_some(value)
+}
+
+/// A [`text`] that names a row or says what kind it is, so a line has to show
+/// something of it.
+pub(super) fn name(value: &str) -> Option<String> {
+    text(value).filter(|name| shows(name))
 }
 
 /// `None` when the file is missing, larger than [`MAX_META`] or not
@@ -679,9 +685,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_text_of_which_a_line_shows_nothing_is_none() {
-        assert_eq!(text(" \u{200e}\n\u{202e} "), None);
-        assert_eq!(text(" \u{200e}a\nb ").as_deref(), Some("\u{200e}a b"));
+    fn a_name_of_which_a_line_shows_nothing_is_none() {
+        assert_eq!(name(" \u{200e}\n\u{202e} "), None);
+        assert_eq!(name(" \u{200e}a\nb ").as_deref(), Some("\u{200e}a b"));
+        // It is still the newest model or tool, so none before it shows.
+        assert_eq!(text(" \u{202e} ").as_deref(), Some("\u{202e}"));
     }
 
     #[test]

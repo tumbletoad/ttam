@@ -533,6 +533,9 @@ fn surface_names_the_client_from_the_originator_and_never_guesses_from_vscode() 
             );
         }
         assert_eq!(surface(None, "|sub|agent"), None);
+        // Nor does it use up what is read of a source.
+        let far = format!("|{}vscode", " ".repeat(61));
+        assert_eq!(surface(None, &far).as_deref(), Some("app-server"));
     }
 
     // Through the state database, with and without the column.

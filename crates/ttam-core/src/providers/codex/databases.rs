@@ -539,8 +539,8 @@ fn codex_surface(
 ) -> Option<(String, String)> {
     // What a line leaves out makes no other client.
     let shown = |value: Option<&str>| {
-        let value = clean_metadata(value?.to_owned(), 64)?;
-        Some(crate::model::line_text(&value).trim().to_owned())
+        let value = clean_metadata(value?.to_owned(), usize::MAX)?;
+        clean_metadata(crate::model::line_text(&value), 64)
     };
     if let Some(raw) = shown(originator) {
         let key: String = raw

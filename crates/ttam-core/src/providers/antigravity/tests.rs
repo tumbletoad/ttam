@@ -377,6 +377,22 @@ fn a_live_conversation_and_its_subagent_show_with_state_model_and_context() {
     assert_eq!(root.usage.context_tokens, Some(11_400));
     assert_eq!(root.usage.output_since_start, Some(56));
     assert_eq!(root.last_tool.as_deref(), Some("run_command"));
+
+    // A model and a tool of which nothing shows leave none before them.
+    let mut newest = planner("2026-11-22T05:42:52Z", 500, 20, 1, Some("\u{202e}"));
+    newest["model"] = "\u{202e}".into();
+    f.transcript(ROOT, &[newest]);
+    let result = collector.collect(
+        &f.home,
+        std::slice::from_ref(&cli),
+        &Missed::default(),
+        &owners[..1],
+    );
+    let root = &result.agents[0];
+    assert_eq!(root.usage.context_tokens, Some(520));
+    for shown in [&root.model, &root.last_tool] {
+        assert_eq!(shown.as_deref(), Some("\u{202e}"));
+    }
 }
 
 #[test]
