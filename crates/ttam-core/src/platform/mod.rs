@@ -31,6 +31,7 @@ pub use classify::{
     classified, is_t3_code, owner_process, process_label, provider_for_process, rejected_candidate,
 };
 use classify::{plausible_provider_name, t3_code_name};
+pub(crate) use ending::reserved_pid;
 pub use ending::{
     Armed, GRACEFUL_STOP, Stop, TerminateReport, Termination, arm, ending_supported,
     monitor_lineage, refusal_by_arguments_now,
@@ -330,8 +331,11 @@ impl Platform {
 
     /// The snapshot of the inventory a scan took.
     fn scan_listed(&mut self, inventory: &Inventory) -> ProcessSnapshot {
-        let mut result = ProcessSnapshot::default();
-        if !inventory.contains_key(&std::process::id()) {
+        let mut result = ProcessSnapshot {
+            lineage: ending::monitor_in(inventory),
+            ..ProcessSnapshot::default()
+        };
+        if result.lineage.is_none() {
             result.diagnostics.push(Diagnostic::warning(
                 "processes",
                 "The operating system process inventory could not be read, so any process may be missing from this pass.",

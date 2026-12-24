@@ -79,6 +79,9 @@ The [JSON reference](json-schema.md) is the contract: the
 [snapshot](json-schema.md#snapshot), and [identity and joins](json-schema.md#identity-and-joins)
 for tying a row to a session your app started.
 
+Use a row's [actions](json-schema.md#actions) to decide which commands to offer. The core
+never acts. Always ask for confirmation, and let TTAM check the row again.
+
 ## The arguments
 
 The core's settings are its arguments. They may stand before or after `query`.
