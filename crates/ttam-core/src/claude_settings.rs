@@ -7,8 +7,8 @@
 //! and of it only which known setting is set is kept: never a value, nor a
 //! name as the file spells it.
 
-use crate::account_usage::{Stamp, native_stamp};
 use crate::claude_sign_in::{Family, family};
+use crate::files::{Stamp, native_stamp};
 use crate::secret::{Raw, file};
 use crate::token_usage::Object;
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};

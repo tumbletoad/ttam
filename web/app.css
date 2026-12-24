@@ -559,10 +559,13 @@ main {
   }
 }
 
-/* DETAILS: three columns when wide, two at medium widths, else one, at the
-   terminal's widths; a long value wraps where the terminal's card cuts it. */
+/* DETAILS: a column for each of its four sections when wide, then three with
+   the short LAST HOUR under ACTIVITY, then two, else one; a long value wraps
+   where the terminal's card cuts it. */
 #details-pane {
   container: details / inline-size;
+  /* Its title stands on the border, above the pane. */
+  scroll-margin-block-start: 1lh;
 }
 
 #details {
@@ -570,19 +573,33 @@ main {
   gap: 1lh 3ch;
 }
 
-@container details (width >= 112ch) {
-  #details {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@container details (76ch <= width < 112ch) {
+@container details (width >= 76ch) {
   #details {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+@container details (112ch <= width < 160ch) {
+  #details {
+    grid-template: auto 1fr / repeat(3, minmax(0, 1fr));
+  }
+
+  #details > :nth-child(1) {
+    grid-area: 1 / 1 / span 2;
+  }
 
   #details > :nth-child(3) {
-    grid-column: 2;
+    grid-area: 1 / 3 / span 2;
+  }
+
+  #details > :nth-child(4) {
+    grid-area: 2 / 2;
+  }
+}
+
+@container details (width >= 160ch) {
+  #details {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
@@ -918,7 +935,8 @@ summary:focus-visible {
   overflow: visible;
 }
 
-#resources button {
+#resources button,
+.leads {
   padding: 0;
   border: 0;
   background: none;
@@ -926,8 +944,29 @@ summary:focus-visible {
   cursor: pointer;
 }
 
-#resources button:hover {
+#resources button:hover,
+tr:hover .leads {
   text-decoration: underline;
+}
+
+/* The whole row leads to the session that its button names. */
+.leads {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  outline: none;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: inherit;
+}
+
+tr:has(.leads) {
+  outline-offset: -2px;
+  cursor: pointer;
+}
+
+tr:has(.leads:focus-visible) {
+  outline: 2px dashed var(--fg-accent);
 }
 
 #resources .u-cpu {

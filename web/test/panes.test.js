@@ -94,6 +94,13 @@ for (const at of CELLS.cases) {
     assert.deepEqual((said?.rows ?? []).map(({ cells }) => cells.map(whole)), expected.rows);
   });
 
+  test(`each line of TIMELINE and PAUSES leads to a row that can be chosen: ${at.name}`, () => {
+    const { pane, setup } = paneOf(at);
+    const found = pane.rows.flatMap((row) => (row.kind === "agent" && row.found ? [row.row_id] : []));
+    assert.deepEqual((timelinePane(pane.table)?.lines ?? []).flatMap(({ row_id }) => row_id ?? []), found);
+    for (const { row_id } of pausesPane(pane.table, setup)?.rows ?? []) assert.ok(found.includes(row_id), row_id);
+  });
+
   test(`RESOURCES says what the terminal's says: ${at.name}`, () => {
     const { setup, pane } = paneOf(at);
     const text = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => segs.map(([said]) => said).join("");

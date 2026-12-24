@@ -2467,11 +2467,10 @@ mod tests {
     #[test]
     fn a_claude_reading_no_query_asks_for_is_live_while_under_five_minutes_old() {
         use crate::account_usage::{
-            AccountUsageCollector, CLAUDE_MAX, SAVED_SOURCE, STATUSLINE_CACHED, STATUSLINE_SOURCE,
-            UNIDENTIFIED,
+            AccountUsageCollector, SAVED_SOURCE, STATUSLINE_CACHED, STATUSLINE_SOURCE, UNIDENTIFIED,
         };
-        use crate::claude_sign_in::CREDENTIALS_FILE;
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION, account_file, credentials};
+        use crate::claude_sign_in::{CLAUDE_MAX, CREDENTIALS_FILE};
         use crate::live_usage::tests::{SAVED_SHARE, home, save_answer_in};
         const BASE: u64 = 1_900_000_000_000;
         const FRESH: u64 = 5 * 60 * 1000;

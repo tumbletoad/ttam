@@ -2,8 +2,8 @@
 // each row of AGENTS did in the last hour, as a strip of cells, with the
 // time it worked, the time it waited and the tokens it wrote. app.css shows
 // the strip that fits the pane.
-import { SHOWN, groupTitle, nameSegs, providerOf, stateOf } from "./agents.js";
-import { age, blank, plural, seg, tokens } from "./cells.js";
+import { SHOWN, groupTitle, nameSegs, providerOf, shortAge, stateOf } from "./agents.js";
+import { age, blank, groupedDigits, plural, seg, tokens } from "./cells.js";
 import { cardTitle } from "./cards.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -51,12 +51,56 @@ function hourOf(agent, now, end) {
     const silent = Math.min(Math.max(agent.last_activity_ms ?? last.from, last.from), last.to);
     hour.splice(-1, 1, { ...last, to: silent }, { shown: "quiet", from: silent, to: last.to });
   }
-  return hour.filter(({ from, to }) => from < to);
+  // A pause that began with this pass has no length yet.
+  return hour.filter(({ shown, from, to }) => from < to || shown === "waiting" || shown === "suspended");
 }
 
 /** @param {readonly Stretch[]} hour @param {Shown} shown @param {number} [from] @param {number} [to] */
 const timeIn = (hour, shown, from = 0, to = Infinity) =>
   hour.reduce((ms, stretch) => (stretch.shown === shown ? ms + Math.max(Math.min(stretch.to, to) - Math.max(stretch.from, from), 0) : ms), 0);
+
+/** A time of up to an hour, to the second. @param {number} ms */
+export function lasted(ms) {
+  const s = Math.floor(ms / 1000);
+  if (s === 0 && ms > 0) return "<1s";
+  return s > 60 && s < 3600 && s % 60 > 0 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : shortAge(ms);
+}
+
+/**
+ * LAST HOUR in DETAILS: how long the row was in each state, how often it
+ * waited for you or was stopped, and the tokens it wrote.
+ * @param {Table} table @param {number} index The row's index in the snapshot.
+ * @returns {import("./details.js").Section}
+ */
+export function lastHour({ snapshot, shown: states }, index) {
+  const agent = /** @type {Agent} */ (snapshot.agents[index]);
+  const end = snapshot.captured_at_ms;
+  const hour = hourOf(agent, states[index], end);
+  const history = end - (hour[0]?.from ?? end);
+  /** @type {import("./details.js").Field[]} */
+  const fields = [];
+  if (hour.length === 0) fields.push(["history", "none yet", "shade"]);
+  else if (history < HOUR_MS) fields.push(["history", `${lasted(history)} of 1h`, "subtle"]);
+  for (const shown of STATES) {
+    const times = hour.filter((stretch) => stretch.shown === shown).map(({ from, to }) => to - from);
+    const last = times.at(-1);
+    if (last === undefined) continue;
+    let value = lasted(times.reduce((sum, ms) => sum + ms));
+    if (shown === "waiting" || shown === "suspended") {
+      const many = times.length > 1;
+      if (many) value += ` · ${times.length} ${shown === "waiting" ? "waits" : "stops"} · max ${lasted(Math.max(...times))}`;
+      if (states[index] === shown) value += many ? ` · open ${lasted(last)}` : " · open";
+    }
+    fields.push([shown === "working" ? "worked" : shown === "waiting" ? "waited" : SHOWN[shown].label, value, SHOWN[shown].role]);
+  }
+  const { output_last_hour: wrote, output_counted_since_ms: since } = agent.usage;
+  if (wrote === null) fields.push(["wrote", "—", "shade"]);
+  else {
+    const counted = since === null ? "" : ` in ${lasted(Math.min(Math.max(end - since, 0), HOUR_MS))}`;
+    fields.push(["wrote", `${groupedDigits(String(wrote))} ${wrote === 1 ? "token" : "tokens"}${counted} · with any subagents`, "text"]);
+  }
+  return { title: "LAST HOUR", fields };
+}
 
 /**
  * The state that took most of each of `cells` equal parts of the hour before
@@ -122,6 +166,7 @@ export function axis(cells) {
 /**
  * @typedef {object} Line
  * @property {string} key
+ * @property {string | null} row_id The row of AGENTS it leads to. Null on a group's line and on a parent that only shows where a match belongs.
  * @property {Seg[]} name
  * @property {{ long: Seg[], full: Seg[], short: Seg[], spoken: string } | null} strip Null on a group's line.
  * @property {Seg} worked
@@ -155,7 +200,7 @@ export function timelinePane(table, open = true) {
     if (line.kind === "host") continue;
     if (line.kind === "group") {
       group = together();
-      lines.push({ key: `group ${line.home}`, name: groupTitle(providerOf(table.providers, line.provider), line.profile), strip: null, ...NOTHING_YET });
+      lines.push({ key: `group ${line.home}`, row_id: null, name: groupTitle(providerOf(table.providers, line.provider), line.profile), strip: null, ...NOTHING_YET });
       groupLine = lines.at(-1);
       continue;
     }
@@ -181,6 +226,7 @@ export function timelinePane(table, open = true) {
     const spoken = STATES.map((shown) => ({ shown, ms: timeIn(hour, shown) })).filter(({ ms }) => ms > 0);
     lines.push({
       key: `agent ${agent.row_id}`,
+      row_id: table.parentsOnly.has(line.row.index) ? null : agent.row_id,
       name: nameSegs(table, line.row),
       strip: { long: marks(long ?? []), full: marks(full ?? []), short: marks(short ?? []), spoken: spoken.map(({ shown, ms }) => `${SHOWN[shown].label} ${age(ms)}`).join(", ") },
       worked: timeSeg(work, unknown, "green"),

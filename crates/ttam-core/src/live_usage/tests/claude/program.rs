@@ -1070,8 +1070,8 @@ fn a_sign_in_renewed_elsewhere_during_the_wait_is_read_by_a_web_attempt() {
 /// query after a switch reads to judge an answer a renewal drops.
 #[test]
 fn a_renewal_after_a_switch_reads_only_the_sign_in() {
-    use crate::account_usage::tests::opens_of;
     use crate::claude_sign_in::tests::{ORGANIZATION, account_file, credentials};
+    use crate::files::tests::opens_of;
     let (first, other) = (
         "00000000-0000-4000-8000-00000000c1a0",
         "00000000-0000-4000-8000-00000000c1a1",

@@ -815,7 +815,7 @@ impl Transport for ReplacedOnSend {
         if let Some(then) = self.then.lock().unwrap().take() {
             assert_eq!(fs::metadata(&self.path).unwrap().len(), then.len() as u64);
             if self.hidden {
-                crate::account_usage::tests::hide_changes(&self.path);
+                crate::files::tests::hide_changes(&self.path);
             }
             crate::sign_in::tests::replace_keeping_time(&self.path, &then, self.moved);
         }

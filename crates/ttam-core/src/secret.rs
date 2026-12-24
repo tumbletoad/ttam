@@ -1,7 +1,7 @@
 //! A saved sign-in, or an answer that names a person, held in memory that
 //! is zeroed when it is dropped.
 
-use crate::account_usage::open_regular;
+use crate::files::open_regular;
 use std::io::Read;
 use std::path::Path;
 use zeroize::Zeroize;

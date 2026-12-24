@@ -502,7 +502,7 @@ test("a chosen row is marked, Tab lands on it, and DETAILS shows it until it is 
   assert.equal(at.detailsTitle.textContent, "DETAILS · Debug Bluetooth pairing");
   assert.deepEqual(
     at.details.children.map((section) => section.children[0]?.textContent),
-    ["IDENTITY", "ACTIVITY", "RESOURCES AND USAGE"],
+    ["IDENTITY", "ACTIVITY", "RESOURCES AND USAGE", "LAST HOUR"],
   );
   const pid = at.details.children[0]?.children[1]?.children.find((field) => field.children[0]?.textContent === "pid");
   assert.equal(pid?.children[1]?.textContent, "7700 · host shared by 3 threads");
@@ -698,6 +698,13 @@ test("each run of a TIMELINE strip has its cells in any font", () => {
   }
 });
 
+test("Tab stops at the first line of TIMELINE that leads to a session", () => {
+  const { at, show } = page();
+  show(START_MS);
+  const buttons = at.timeline.children.flatMap((row) => row.children[0]?.children ?? []).filter((part) => part.tag === "button");
+  assert.deepEqual(buttons.map((button) => button.attributes["tabindex"]), Array.from({ length: 17 }, (_, index) => (index === 0 ? "0" : "-1")));
+});
+
 test("PAUSES names its columns and each pause's agent, and an answer keeps the lines that say the same", () => {
   const { at, show } = page();
   show(START_MS);
@@ -715,6 +722,11 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
     ["28m", "◆ waiting", "open", "dev-72", "waiting", "Claude", "6001", "~/Dev"],
   );
   assert.deepEqual([rows[1]?.children[3]?.attributes["scope"], rows[1]?.children[3]?.title], ["row", "dev-72"]);
+  // A name is a button that leads to its session. Tab stops at the first one.
+  const buttons = rows.map((row) => row.children[3]?.children[0]);
+  assert.deepEqual(buttons.map((button) => [button?.tag, button?.attributes["tabindex"]]), rows.map((_, index) => ["button", index === 0 ? "0" : "-1"]));
+  const agent = byRowId(at.agents).get(buttons[1]?.dataset["row"]);
+  assert.ok(cellIn(agent, "agent")?.textContent.includes("dev-72"));
   // The word is read where a phone shows only the mark.
   assert.deepEqual(rows[1]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" waiting", undefined]]);
   show(START_MS, 2);
