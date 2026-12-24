@@ -1226,6 +1226,37 @@ fn agents_names_its_readers_in_its_frame() {
 }
 
 #[test]
+fn footer_names_the_scroll_keys_only_where_a_page_goes_on() {
+    let s = demo_without_calls();
+    for (page, code) in [
+        ("help", KeyCode::Char('?')),
+        ("usage", KeyCode::Char('U')),
+        ("coverage", KeyCode::Char('C')),
+        ("details", KeyCode::Enter),
+    ] {
+        for (height, goes_on) in [(150, false), (10, true)] {
+            let mut state = UiState::new();
+            state.selected_id = Some(s.agents[0].id.clone());
+            key(&mut state, &s, code);
+            let frame = lines(&render(&s, &mut state, 160, height));
+            let footer = frame.last().unwrap();
+            assert_eq!(
+                footer.contains("scroll"),
+                goes_on,
+                "{page} {height}: {footer}"
+            );
+            if page != "help" {
+                assert_eq!(
+                    footer.contains("page"),
+                    goes_on,
+                    "{page} {height}: {footer}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn footer_turns_plain_before_it_drops_a_key() {
     let s = demo_without_calls();
     let squeeze = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");

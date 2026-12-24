@@ -58,6 +58,8 @@ pub(super) enum Scroll {
 pub(super) struct PanelScroll {
     pub(super) start: usize,
     lines_shown: Option<usize>,
+    /// Whether the last frame had more lines than fit.
+    pub(super) overflows: bool,
     pub(super) pending: Vec<Scroll>,
 }
 
@@ -122,6 +124,7 @@ impl PanelScroll {
         let start = self.start;
         let end = (start + height).min(total);
         self.lines_shown = Some(end - start);
+        self.overflows = total > height;
         Window {
             sticky: None,
             start,
