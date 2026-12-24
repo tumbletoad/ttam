@@ -186,7 +186,7 @@ fn projects_count_a_subagent_with_its_session() {
 }
 
 /// What a session did in the hour counts until a pass last saw it, also where
-/// its project has no other. One that is back counts as the session it is.
+/// its project has no other.
 #[test]
 fn projects_keep_the_sessions_that_ended_in_the_hour() {
     use Activity::*;
@@ -215,18 +215,17 @@ fn projects_keep_the_sessions_that_ended_in_the_hour() {
             30,
             1_000,
         ),
-        ended(&agent.id, "/src/app", &[(Working, 56)], 55, 0),
     ];
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('P'));
     let shown = panel(&s, &mut state, 120, 44);
     assert!(
-        shown[0].starts_with("· 2 projects · worked 42m · waited 4m · wrote 4.5k in 50m"),
+        shown[0].starts_with("· 2 projects · worked 41m · waited 4m · wrote 4.5k in 50m"),
         "{shown:?}"
     );
     let rows = [
-        "│ 27m ━━━━━━━━━━ 64% 4.0k 4m ○ idle 10m 1 +1 /src/app │",
-        "│ 15m ━━━━━━━━━━ 36% 500 0 ▼ ended 12m +2 /src/gone │",
+        "│ 26m ━━━━━━━━━━ 63% 4.0k 4m ○ idle 10m 1 +1 /src/app │",
+        "│ 15m ━━━━━━━━━━ 37% 500 0 ▼ ended 12m +2 /src/gone │",
     ];
     assert_eq!(shown[2..4], rows, "{shown:?}");
 }

@@ -20,7 +20,7 @@ use ratatui::{
     layout::Rect,
     text::{Line, Span},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Order {
@@ -62,7 +62,7 @@ pub(super) struct Project<'a> {
     sessions: usize,
     /// How many more ended in the hour, and how long ago the last of them.
     ended: usize,
-    ended_ago: u64,
+    ended_ago: Option<u64>,
     spent: Together,
     /// What its agents do now, subagents included, if it has any.
     state: Option<Joint>,
@@ -74,7 +74,7 @@ impl<'a> Project<'a> {
             folder,
             sessions: 0,
             ended: 0,
-            ended_ago: u64::MAX,
+            ended_ago: None,
             spent: Together::default(),
             state: None,
         }
@@ -107,17 +107,16 @@ impl<'a> List<'a> {
                 }
             }
         }
-        let back: HashSet<&str> = agents.iter().map(|agent| agent.id.as_str()).collect();
         for session in &view.s.ended_sessions {
             let folder = folder(&session.worktree_of, &session.project);
             let project = projects
                 .entry(folder.map(project::plain))
                 .or_insert_with(|| Project::new(folder));
-            if !back.contains(session.row_id.as_str()) {
-                project.ended += 1;
-                let ago = view.at_ms.saturating_sub(session.last_seen_ms);
-                project.ended_ago = project.ended_ago.min(ago);
-            }
+            project.ended += 1;
+            // The latest is first.
+            project
+                .ended_ago
+                .get_or_insert(view.at_ms.saturating_sub(session.last_seen_ms));
             for spent in [&mut project.spent, &mut all] {
                 spent.add_ended(session, view.s.captured_at_ms);
             }
@@ -338,7 +337,7 @@ impl Table {
             },
             Column::Agents => match p.state {
                 Some(state) => return state.segs(t),
-                None => return resources::state("▼", "ended", Some(p.ended_ago), Role::Dim, t),
+                None => return resources::state("▼", "ended", p.ended_ago, Role::Dim, t),
             },
             Column::Sessions => {
                 let mut counts = Vec::new();

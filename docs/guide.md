@@ -234,12 +234,12 @@ whose output TTAM has not read, or only once, or not in the last hour.
 
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
-session that ends takes its row along. A state shorter than the pace of the collections can be
-missed, and a row keeps its last 100 changes. `?` in the strip counts as neither work nor
-waiting. It marks a state
-TTAM does not know, the time in which a T3 Code thread that waits for its delegates has no process,
-or more than a minute in which TTAM could not read the row. With `--interval 60` that includes a
-collection that takes longer than ten seconds.
+session that ends takes its row along, until the same process opens it again. A state shorter than
+the pace of the collections can be missed, and a row keeps its last 100 changes. `?` in the strip
+counts as neither work nor waiting. It marks a state TTAM does not know, the time in which a T3 Code
+thread that waits for its delegates has no process or a session was closed before its process opened
+it again, or more than a minute in which TTAM could not read the row. With `--interval 60` that
+includes a collection that takes longer than ten seconds.
 
 Press `W` to see individual pauses in that hour, longest first. Two five-minute waits
 have separate lines even if the agent has gone back to work. `◆` means waiting for you and

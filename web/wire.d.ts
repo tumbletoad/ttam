@@ -17,7 +17,7 @@ export type Snapshot = {
   readonly homes: readonly Home[];
   /** Agent rows. Order is not significant. */
   readonly agents: readonly Agent[];
-  /** Sessions that this TTAM process saw end in the last hour, the latest first. */
+  /** Sessions that this TTAM process saw end in the last hour, the one it read last first. */
   readonly ended_sessions: readonly EndedSession[];
   /** Provider processes that own no row, among them the processes of sessions that have not started a prompt yet, and each T3 Code process with threads that wait for their delegates. */
   readonly helpers: readonly Helper[];
@@ -168,7 +168,7 @@ export type Agent = {
 
 /** A session that had a session row in the last hour. Its last hour adds to those of the session rows. */
 export type EndedSession = {
-  /** The row it had. A session that came back can have that row again. */
+  /** The row it had. No row of agents has it. */
   readonly row_id: string;
   readonly provider: Provider;
   readonly home_id: string;

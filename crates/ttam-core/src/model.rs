@@ -361,7 +361,8 @@ pub struct Event {
 /// its session.
 #[derive(Debug, Clone, Serialize)]
 pub struct EndedSession {
-    /// The row it had. A session that came back has that row again.
+    /// The row it had. A session that comes back in the same process has it
+    /// again, and is here no more.
     pub row_id: String,
     pub provider: Provider,
     pub home_id: String,
@@ -392,7 +393,7 @@ pub struct Snapshot {
     /// Every provider home, also configured homes that are not present.
     pub homes: Vec<HomeInfo>,
     pub agents: Vec<Agent>,
-    /// The latest first, at most 100.
+    /// The one read last first, at most 100.
     pub ended_sessions: Vec<EndedSession>,
     pub helpers: Vec<Helper>,
     /// Exactly one entry per hosting process, never repeated per session.
