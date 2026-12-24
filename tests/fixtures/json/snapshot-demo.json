@@ -1902,6 +1902,24 @@
         },
         "error": null,
         "unavailable": null
+      },
+      "output": {
+        "output_last_hour": 21000,
+        "output_counted_since_ms": 1794367800000,
+        "sessions": [
+          {
+            "row_id": "claude-ttam-ui",
+            "output_last_hour": 16400
+          },
+          {
+            "row_id": "lint-the-workspace",
+            "output_last_hour": 2400
+          },
+          {
+            "row_id": "claude-sdk-docs",
+            "output_last_hour": 2200
+          }
+        ]
       }
     },
     {
@@ -1949,7 +1967,17 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": {
+        "output_last_hour": 8700,
+        "output_counted_since_ms": 1794367800000,
+        "sessions": [
+          {
+            "row_id": "codex-work-api",
+            "output_last_hour": 8700
+          }
+        ]
+      }
     },
     {
       "provider": "codex",
@@ -1989,7 +2017,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "antigravity",
@@ -2072,7 +2101,25 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": {
+        "output_last_hour": 11200,
+        "output_counted_since_ms": 1794367800000,
+        "sessions": [
+          {
+            "row_id": "agy-atlas",
+            "output_last_hour": 5500
+          },
+          {
+            "row_id": "draft-the-tile-format-notes",
+            "output_last_hour": 3100
+          },
+          {
+            "row_id": "agy-uploader",
+            "output_last_hour": 2600
+          }
+        ]
+      }
     }
   ]
 }

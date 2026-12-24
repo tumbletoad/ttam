@@ -839,6 +839,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
                 }),
                 ..ResetCredits::default()
             }),
+            output: None,
             sign_in: None,
         },
         AccountUsage {
@@ -857,6 +858,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             note: Some("Cached observation; current limits may differ.".into()),
             status: AccountStatus::default(),
             reset_credits: None,
+            output: None,
             sign_in: None,
         },
         AccountUsage {
@@ -890,6 +892,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
                 ..AccountStatus::default()
             },
             reset_credits: None,
+            output: None,
             sign_in: None,
         },
         AccountUsage {
@@ -939,6 +942,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
                 ..AccountStatus::default()
             },
             reset_credits: None,
+            output: None,
             sign_in: None,
         },
     ];
@@ -1074,6 +1078,19 @@ fn set_history(s: &mut Snapshot, now: u64) {
             *parent.usage.output_last_hour.get_or_insert(0) += wrote;
         }
     }
+    for account in &mut s.account_usage {
+        let home = &account.home_id;
+        let open = s.agents.iter().filter(|a| a.parent_id.is_none());
+        let open = open.map(|a| (&a.home_id, &a.id, a.usage.output_last_hour));
+        let ended = s.ended_sessions.iter();
+        let ended = ended.map(|e| (&e.home_id, &e.row_id, e.output_last_hour));
+        let wrote: Vec<_> = open
+            .chain(ended)
+            .filter(|(at, ..)| *at == home)
+            .filter_map(|(_, id, wrote)| Some((id.as_str(), wrote?)))
+            .collect();
+        account.output = (!wrote.is_empty()).then(|| AccountOutput::new(wrote, opened));
+    }
 }
 
 /// The demo with three more Antigravity accounts, a Cursor and a Grok account
@@ -1112,6 +1129,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
             ..AccountStatus::default()
         },
         reset_credits: None,
+        output: None,
         sign_in: None,
     };
     let mut expired = account(
@@ -1188,6 +1206,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
             ..AccountStatus::default()
         },
         reset_credits: None,
+        output: None,
         sign_in: None,
     });
     // The Cursor reader gives no effort, version, last activity or output:
@@ -1292,6 +1311,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
             ..AccountStatus::default()
         },
         reset_credits: None,
+        output: None,
         sign_in: None,
     });
     let tui = key(9410);
@@ -1625,6 +1645,7 @@ pub fn accounts_at(now: u64, counts: PerProvider<usize>) -> Snapshot {
             let mut account = template(provider);
             account.home_id = crate::wire::home_id_in_style(provider, &path, false);
             account.profile = label.clone();
+            account.output = account.output.filter(|_| n == 0);
             account.observed_at_ms = Some(ago((n as u64 + 1) * 7 * S));
             for (index, window) in account.windows.iter_mut().enumerate() {
                 window.used_percent = ((n * 13 + index * 29) % 97) as f64;
