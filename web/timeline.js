@@ -218,6 +218,39 @@ export function axis(cells) {
  */
 
 /**
+ * Elapsed time and peak per minute of the hour, oldest first. Known transitions
+ * leave before other sessions start. A last sighting counts at that instant.
+ * @param {readonly {from: number, to: number, last?: boolean}[]} intervals
+ * @param {number} end
+ */
+export function concurrent(intervals, end) {
+  const changes = intervals.flatMap(({ from, to, last = false }) => [
+    { at: from, start: true, last: false },
+    { at: Math.min(to, end), start: false, last },
+  ]).sort((a, b) => a.at - b.at || Number(a.last) - Number(b.last) || Number(a.start) - Number(b.start));
+  /** @type {number[]} */
+  const minutes = Array(60).fill(0);
+  const minute = (/** @type {number} */ at) => Math.min(59, 60 - Math.ceil((end - at) / 60_000));
+  let [any, together, active, before] = [0, 0, 0, 0];
+  for (const { at, start, last } of changes) {
+    if (active > 0 && at > before) {
+      any += at - before;
+      if (active > 1) together += at - before;
+      const first = minute(before);
+      const after = 60 - Math.floor((end - at) / 60_000);
+      for (let i = first; i < after; i++) minutes[i] = Math.max(minutes[i] ?? 0, active);
+    }
+    if (last) {
+      const i = minute(at);
+      minutes[i] = Math.max(minutes[i] ?? 0, active);
+    }
+    active += start ? 1 : -1;
+    before = at;
+  }
+  return { any, together, minutes };
+}
+
+/**
  * TIMELINE of the rows of AGENTS, or null while there is none. A pane that
  * shows only its title has no lines.
  * @param {Table} table @param {boolean} [open]
@@ -225,10 +258,12 @@ export function axis(cells) {
 export function timelinePane(table, open = true) {
   const title = cardTitle("TIMELINE", `the last hour${table.filtered ? " · filtered" : ""}`);
   if (table.snapshot.agents.length === 0) return null;
-  if (!open) return { title, lines: [], total: [], legend: [] };
+  if (!open) return { title, lines: [], total: [], legend: [], work: null };
   // What a pass read holds for that pass, however old it is by now.
   const end = table.snapshot.captured_at_ms;
   let sessions = 0;
+  /** @type {Stretch[]} */
+  const working = [];
   const all = together();
   /** What the sessions of the group whose lines are read did. */
   let group = together();
@@ -252,6 +287,7 @@ export function timelinePane(table, open = true) {
     const unknown = timeIn(hour, "unknown") > 0;
     if (line.row.depth === 0 && !table.parentsOnly.has(line.row.index)) {
       sessions += 1;
+      for (const stretch of hour) if (stretch.shown === "working") working.push(stretch);
       add([all, group], hour, agent.usage, end);
       if (groupLine !== undefined) Object.assign(groupLine, totalsOf(group));
     }
@@ -277,6 +313,17 @@ export function timelinePane(table, open = true) {
   /** @type {Seg[][]} */
   const legend = STATES.filter((shown) => seen.has(shown)).map((shown) => [seg(markOf(shown), SHOWN[shown].role, "drawn"), seg(` ${SHOWN[shown].label}`, "dim")]);
   if (seen.has(null)) legend.push([seg("blank: no history", "dim")]);
+  const measured = sessions > 1 ? concurrent(working, end) : null;
+  const work = measured && measured.together > 0
+    ? { any: lasted(measured.any), together: lasted(measured.together), minutes: measured.minutes }
+    : null;
+  if (work) {
+    legend.unshift(
+      [seg("1+ working ", "dim"), seg(work.any, "green")],
+      [seg("2+ at once ", "dim"), seg(work.together, "green")],
+      [seg("peak ", "dim"), seg(String(Math.max(...work.minutes)), "green", "bold")],
+    );
+  }
   const { worked, waited, wrote } = totalsOf(all);
   const counted = countedIn(all);
   return {
@@ -290,5 +337,6 @@ export function timelinePane(table, open = true) {
       [wrote, ...(counted === null ? [] : [seg(`\nin ${counted}`, "dim")])],
     ],
     legend,
+    work,
   };
 }
