@@ -98,11 +98,12 @@ For a request with the home's saved sign-in, as for Grok:
   what names the account, hashed at once. It reads nothing when a variable or setting may make
   the app sign in with something else, and says why. On macOS a sign-in in the login keychain is
   an `Item` in `keychain.rs`.
-- **The usage reader**, `<id>_usage.rs` (Grok: `grok_usage.rs`): the one fixed address as an
-  `Origin`, the request through `http.rs`'s `Client`, the answer read into `UsageWindow`s, and the
-  provider's `Words` for each failure.
+- **The usage service**, `<id>_usage.rs` (Grok: `grok_usage.rs`): a `Service` of `token_usage.rs`
+  with the one fixed address as an `Origin`, the request and the answer read into `UsageWindow`s,
+  and the provider's `Words` for each failure. The `Reader` there does the asking for every
+  service, with a token only of the account that the sign-in check saw.
 - **The arms to fill:** in `live_usage.rs`, `Reader` with `Reader::of`, `Reader::ask` (which
-  reads the sign-in and asks), `Reader::words` and the test transport in `Reader::through`; in its
+  finds the sign-in), `Reader::words` and the test transport in `Reader::through`; in its
   modules, `source_name` (`live_usage/attempt.rs`) and the order of routes in `route::next`
   (`live_usage/route.rs`); the kinds of route that ask it in `LiveQuery::asks` (`settings.rs`);
   `saved` and `read_bound` in `sign_in.rs` (the check at each pass that notices another account);
