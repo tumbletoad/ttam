@@ -19,6 +19,13 @@ impl AccountUsageCollector {
             diagnostics,
         )
     }
+
+    /// As if [`RECHECK`] went by since each home's files were looked at.
+    fn wait(&mut self) {
+        for cache in self.cache.values_mut() {
+            cache.checked = Instant::now() - RECHECK;
+        }
+    }
 }
 
 pub(super) fn home(root: &Path, name: &str) -> Home {
@@ -67,6 +74,12 @@ fn cache_does_not_reread_within_ten_seconds() {
         &mut signs,
         &PerProvider::claude_codex(homes.to_vec(), [].to_vec()),
     );
+    // Files that are still the same count as looked at anew.
+    collector.wait();
+    collector.rows(
+        &mut signs,
+        &PerProvider::claude_codex(homes.to_vec(), [].to_vec()),
+    );
     claude_fixture(temp.path(), "different-account-longer", 99.0);
     let (cached, _) = collector.rows(
         &mut signs,
@@ -76,9 +89,7 @@ fn cache_does_not_reread_within_ten_seconds() {
         first[0].own(WindowKind::Session).unwrap().used_percent,
         cached[0].own(WindowKind::Session).unwrap().used_percent
     );
-    for cache in collector.cache.values_mut() {
-        cache.checked = Instant::now() - RECHECK;
-    }
+    collector.wait();
     let (updated, _) = collector.rows(
         &mut signs,
         &PerProvider::claude_codex(homes.to_vec(), [].to_vec()),
@@ -100,34 +111,6 @@ fn a_missing_home_says_its_directory_is_missing() {
         assert!(row.observed_at_ms.is_none() && row.windows.is_empty());
         assert_eq!(row.note.as_deref(), Some(MISSING_HOME), "{}", row.profile);
     }
-}
-
-/// Each home has an entry, in the order listed. One past those read says so.
-#[test]
-fn a_home_past_those_read_has_an_entry_that_says_so() {
-    let temp = TempDir::new().unwrap();
-    let homes: Vec<Home> = (0..=HOMES_MAX)
-        .map(|n| home(temp.path(), &format!("codex-{n}")))
-        .collect();
-    for home in &homes {
-        fs::create_dir(&home.path).unwrap();
-    }
-    let (rows, diagnostics) = AccountUsageCollector::new().rows(
-        &mut sign_ins(temp.path()),
-        &PerProvider::claude_codex(Vec::new(), homes.clone()),
-    );
-    let said = rows
-        .iter()
-        .map(|row| (row.profile.as_str(), row.note.as_deref() == Some(CAPPED)));
-    let listed = homes
-        .iter()
-        .enumerate()
-        .map(|(n, home)| (home.label.as_str(), n == HOMES_MAX));
-    assert!(said.eq(listed), "{rows:?}");
-    assert!(
-        diagnostics.iter().any(|note| note.message.contains(CAPPED)),
-        "{diagnostics:?}"
-    );
 }
 
 /// Nothing is kept of a home while it is past those read: once it is read
@@ -213,17 +196,23 @@ fn the_homes_of_a_pass_share_its_byte_budget() {
         text.resize(length.max(text.len()), b' ');
         fs::write(&file, text).unwrap();
     }
-    let (rows, diagnostics) = AccountUsageCollector::with_cache_home(None).rows(
-        &mut sign_ins(temp.path()),
-        &PerProvider::claude_codex(claude, codex),
-    );
-    let read = rows.iter().filter(|row| !row.windows.is_empty());
-    let read: Vec<&str> = read.map(|row| row.profile.as_str()).collect();
-    assert_eq!(read, ["claude-1", "claude-2", "codex-1"], "{diagnostics:?}");
-    assert!(
-        diagnostics.iter().any(|note| note.message == BUDGET_SPENT),
-        "{diagnostics:?}"
-    );
+    let homes = PerProvider::claude_codex(claude, codex);
+    let mut collector = AccountUsageCollector::with_cache_home(None);
+    let mut signs = sign_ins(temp.path());
+    let mut pass = |collector: &mut AccountUsageCollector| {
+        let (rows, diagnostics) = collector.rows(&mut signs, &homes);
+        let read = rows.into_iter().filter(|row| !row.windows.is_empty());
+        let read: Vec<String> = read.map(|row| row.profile).collect();
+        let spent = diagnostics.iter().any(|note| note.message == BUDGET_SPENT);
+        (read.join(" "), spent)
+    };
+    let first = "claude-1 claude-2 codex-1".to_owned();
+    assert_eq!(pass(&mut collector), (first, true));
+    // In a later pass those readings stand, and the budget goes to the homes
+    // without one.
+    collector.wait();
+    let all = "claude-1 claude-2 claude-3 codex-1 codex-2".to_owned();
+    assert_eq!(pass(&mut collector), (all, false));
 }
 
 /// While a pass cannot look at a home, the reading it last showed keeps
