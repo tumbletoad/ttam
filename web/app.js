@@ -4,7 +4,8 @@
 // screen reader then announces the status once per change. Choosing a row
 // stays in this page's memory. A person can also end the chosen row's
 // session: end.js decides, this file shows and sends.
-import { createDom, listId } from "./dom.js";
+import { createDom } from "./dom.js";
+import { listId } from "./draw-lists.js";
 import * as end from "./end.js";
 import { startPage } from "./page.js";
 import { NOTHING, afterKey, afterPick, goOn, nextCalling, settle, stepped, tabStop } from "./selection.js";
