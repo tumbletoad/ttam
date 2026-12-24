@@ -230,6 +230,13 @@ the sessions, without their subagents, and with a filter only those that match. 
 room for it a group's heading line adds up the sessions of its home the same way. Two homes of one
 account have a line each. On the browser page `t` opens the same as a pane.
 
+Two sessions working for the same half hour add up to an hour of work. To see the time on
+the clock, look for the green bars when work overlaps. **1+ working** counts time with at
+least one session working, **2+ at once** counts time with at least two, and **peak** is
+the most working at once. The bars show the peak in each part of the hour, from left to
+right. In the browser, point at a bar for that minute's peak. A narrow terminal shows
+fewer totals and a small borderless table leaves out the bars.
+
 In the terminal, select a session and press Enter, then End for **LAST HOUR**.
 Use Left and Right to compare sessions. If the section is taller than the window,
 scroll up to see the rest. On the browser page it is part of a chosen session's DETAILS.

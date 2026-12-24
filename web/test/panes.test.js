@@ -61,6 +61,15 @@ for (const at of CELLS.cases) {
 
   test(`TIMELINE says what the terminal's says: ${at.name}`, () => {
     const said = timelinePane(paneOf(at).pane.table);
+    const work = at.timeline.full.working;
+    assert.deepEqual(said?.work ?? null, work ?? null);
+    if (work) {
+      assert.deepEqual(said?.legend.slice(0, 3).map((parts) => parts.map(([text]) => text).join("")), [
+        `1+ working ${work.any}`,
+        `2+ at once ${work.together}`,
+        `peak ${Math.max(...work.minutes)}`,
+      ]);
+    }
     for (const form of /** @type {const} */ (["long", "full", "short"])) {
       const cells = STRIPS[form];
       const rows = (said?.lines ?? []).map(({ strip, worked, waited, wrote }) => [strip && plain(strip[form]), ...plain([worked, waited, wrote])]);
