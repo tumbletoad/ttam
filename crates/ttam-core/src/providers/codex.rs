@@ -8,9 +8,11 @@
 mod databases;
 mod rollout;
 
+use super::MAX_DIAGNOSTICS;
+use crate::diagnostics::Diagnostics;
 use crate::model::{
-    Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, Prompt, Provider, ProviderResult,
-    RowKind, SessionOwner, Usage, Verdict, VerdictStatus,
+    Activity, Agent, Conversation, Home, ProcessInfo, Prompt, Provider, ProviderResult, RowKind,
+    SessionOwner, Usage, Verdict, VerdictStatus,
 };
 pub(crate) use databases::TURN_STATUS;
 use databases::{
@@ -25,7 +27,6 @@ use std::time::{Duration, Instant};
 
 const MAX_SESSIONS: usize = 256;
 const MAX_HOME_ENTRIES: usize = 4096;
-const MAX_DIAGNOSTICS: usize = 24;
 
 #[cfg(not(test))]
 const COLLECTION_BUDGET: Duration = Duration::from_millis(200);
@@ -59,7 +60,7 @@ impl CodexCollector {
         processes: &[ProcessInfo],
         owners: &[SessionOwner],
     ) -> ProviderResult {
-        let mut diagnostics = Diagnostics::new(home);
+        let mut diagnostics = diagnostics(home);
         let mut verdicts = Vec::new();
         let owner_verdict = |owner: &SessionOwner, status, reason: &str| {
             let verdict = Verdict::new(Provider::Codex, "session owner", status, reason)
@@ -221,6 +222,7 @@ impl CodexCollector {
                 activity_source: "exact live owner; turn state unavailable".into(),
                 failure: None,
                 error_id: None,
+                waiting_for: None,
                 activity_since_ms: None,
                 timeline: Vec::new(),
                 evidence: owner.evidence.clone(),
@@ -729,37 +731,8 @@ fn has_cycle(start: &str, parents: &HashMap<String, String>) -> bool {
     true
 }
 
-#[derive(Clone)]
-struct Diagnostics {
-    source: String,
-    seen: HashSet<&'static str>,
-    items: Vec<Diagnostic>,
-}
-
-impl Diagnostics {
-    fn new(home: &Home) -> Self {
-        Self {
-            source: format!("codex:{}", home.label),
-            seen: HashSet::new(),
-            items: Vec::new(),
-        }
-    }
-    fn warn(&mut self, key: &'static str, message: &str) {
-        if self.items.len() < MAX_DIAGNOSTICS && self.seen.insert(key) {
-            self.items.push(Diagnostic::warning(&self.source, message));
-        }
-    }
-    fn info(&mut self, key: &'static str, message: &str) {
-        if self.items.len() < MAX_DIAGNOSTICS && self.seen.insert(key) {
-            self.items.push(Diagnostic::info(&self.source, message));
-        }
-    }
-}
-
-fn parse_timestamp(value: &str) -> Option<u64> {
-    time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
-        .ok()
-        .and_then(|t| u64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok())
+fn diagnostics(home: &Home) -> Diagnostics {
+    Diagnostics::new(format!("codex:{}", home.label), MAX_DIAGNOSTICS)
 }
 
 fn bounded(mut value: String, max: usize) -> String {

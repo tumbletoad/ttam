@@ -1,6 +1,7 @@
 use super::databases::{STEP_DONE, STEP_RUN_COMMAND, STEP_RUNNING, STEP_USER_INPUT};
-use super::transcript::{MAX_ABSENT, MAX_APPEND, timestamp};
+use super::transcript::{MAX_ABSENT, MAX_APPEND};
 use super::*;
+use crate::model::unix_ms;
 use crate::providers::database;
 use rusqlite::{Connection, params};
 use std::fs;
@@ -639,7 +640,7 @@ fn a_transcript_left_unread_this_pass_leaves_its_fields_unknown() {
             .iter()
             .all(|a| a.usage.context_tokens == Some(1_000))
     );
-    let newer = timestamp("2026-11-22T05:42:10Z");
+    let newer = unix_ms("2026-11-22T05:42:10Z");
     for id in &ids {
         f.transcript(id, &filler("2026-11-22T05:42:10Z"));
     }
@@ -756,7 +757,7 @@ fn output_since_start_survives_a_pass_without_the_row() {
     // The record dates it.
     let written = &back.output_written[&back.agents[0].id];
     for (at, tokens) in [("06:45:59", 54), ("06:46:00", 0)] {
-        let at_ms = timestamp(&format!("2026-11-22T{at}Z")).unwrap();
+        let at_ms = unix_ms(&format!("2026-11-22T{at}Z")).unwrap();
         assert_eq!(written.hour(at_ms), (tokens, None));
     }
     // One without a time was written at any time since the last reading.
@@ -766,7 +767,7 @@ fn output_since_start_survives_a_pass_without_the_row() {
     let later = collector.collect(&f.home, processes, &Missed::default(), &owners);
     assert_eq!(later.agents[0].usage.output_since_start, Some(61));
     let written = &later.output_written[&later.agents[0].id];
-    let at_ms = timestamp("2026-11-22T05:46:00Z").unwrap();
+    let at_ms = unix_ms("2026-11-22T05:46:00Z").unwrap();
     assert_eq!(written.hour(at_ms), (0, Some(0)));
     // Half a record is no reading, which waits for the rest.
     let path = brain(&f.home.path, ROOT).join("logs/transcript.jsonl");
@@ -776,7 +777,7 @@ fn output_since_start_survives_a_pass_without_the_row() {
         std::io::Write::write_all(&mut file, part.as_bytes()).unwrap();
         let pass = collector.collect(&f.home, processes, &Missed::default(), &owners);
         let written = pass.output_written.get(&pass.agents[0].id);
-        let at_ms = timestamp("2026-11-22T05:47:00Z").unwrap();
+        let at_ms = unix_ms("2026-11-22T05:47:00Z").unwrap();
         assert_eq!(written.map(|written| written.hour(at_ms).0), tokens);
     }
 }
@@ -918,7 +919,7 @@ fn up_counts_from_the_session_s_own_start_not_from_a_process_that_serves_more() 
         .collect();
     f.transcript(CHILD, &[prompt("2026-11-22T05:40:00Z")]);
     f.transcript(CHILD, &calls);
-    let at = |text: &str| timestamp(text).unwrap();
+    let at = |text: &str| unix_ms(text).unwrap();
     let up = |process: &ProcessInfo| {
         let owners = [
             owner(ROOT, process),

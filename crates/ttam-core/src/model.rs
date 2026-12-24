@@ -152,6 +152,29 @@ impl TurnFailure {
     }
 }
 
+/// What a [`Activity::Waiting`] row asks of you.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitingFor {
+    /// Your consent to a tool call or to what it may reach.
+    Approval,
+    /// Your answer or other input.
+    Question,
+    /// That you close a dialog, which can be one that you opened.
+    Dialog,
+}
+
+impl WaitingFor {
+    /// What you do, which is shorter than what it is.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Approval => "approve",
+            Self::Question => "answer",
+            Self::Dialog => "dialog",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
@@ -304,6 +327,9 @@ pub struct Agent {
     pub activity_source: String,
     /// Known exactly while `activity` is [`Activity::Failed`].
     pub failure: Option<TurnFailure>,
+    /// None in a row that does not wait, and where the provider's record of
+    /// the wait does not say it.
+    pub waiting_for: Option<WaitingFor>,
     /// When the row's present state began: the provider's own record of it,
     /// else the pass that saw it begin, else unknown.
     #[serde(with = "crate::wire::safe_opt")]
@@ -1480,6 +1506,13 @@ pub fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+/// An RFC 3339 time, as the providers write it, in Unix milliseconds.
+pub(crate) fn unix_ms(text: &str) -> Option<u64> {
+    let at =
+        time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339).ok()?;
+    u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
 }
 
 /// One moment on both clocks. The wall clock dates records; the steady
