@@ -11,7 +11,6 @@ use super::{project_basename, short_id};
 use crate::diagnostics::Diagnostics;
 use crate::model::{
     Activity, Agent, Conversation, Home, ProcessInfo, Prompt, Provider, SessionOwner, Usage,
-    Verdict,
 };
 use crate::output::Written;
 use std::collections::HashMap;
@@ -369,30 +368,4 @@ fn current_reading(mut usage: Usage, started: u64) -> (Usage, Option<String>) {
         source.push_str("; timestamp verified against latest persisted turn start");
     }
     (usage, unknown.map(str::to_owned))
-}
-
-/// Explain details for a shown row: sources and reasons, never content.
-pub(super) fn context_details(mut verdict: Verdict, agent: &Agent) -> Verdict {
-    let usage = &agent.usage;
-    verdict = verdict.detail(crate::explain::surface_detail(agent));
-    verdict = verdict.detail(match usage.context_tokens {
-        Some(tokens) => format!(
-            "context {tokens} tokens ({})",
-            usage.context_source.as_deref().unwrap_or("source unknown")
-        ),
-        None => "context unknown".into(),
-    });
-    verdict = verdict.detail(
-        match (usage.context_capacity, &usage.context_capacity_source) {
-            (Some(capacity), Some(source)) => format!("capacity {capacity} ({source})"),
-            _ => "capacity unknown".into(),
-        },
-    );
-    if let Some(out) = usage.output_since_start {
-        verdict = verdict.detail(format!("output since start {out} tokens"));
-    }
-    for note in agent.notes.iter().take(6) {
-        verdict = verdict.detail(format!("note: {note}"));
-    }
-    verdict
 }
