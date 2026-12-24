@@ -174,17 +174,19 @@ test("a filter leaves its matches to choose, and TIMELINE and PAUSES say that th
   const shown = (/** @type {string} */ filter, change = {}) => present({ state: "live", line: held(change), setup: setup(), now_ms: START_MS }, UTC, NOTHING, false, { filter });
   const titles = (/** @type {ReturnType<typeof present>} */ { timeline, pauses }) => [timeline, pauses].map((pane) => pane?.title.map(([text]) => text).join(""));
   const all = shown(" ");
-  assert.deepEqual([all.ids.length, all.waiting.length, all.found], [17, 3, ""]);
+  assert.deepEqual([all.ids.length, all.calling.length, all.found], [17, 3, ""]);
   assert.deepEqual(titles(all), ["TIMELINE · the last hour", "PAUSES · the last hour"]);
   const waits = shown("claude waiting");
-  assert.deepEqual([waits.ids, waits.waiting, waits.found], [all.waiting, all.waiting, "3 of 17 + 1 parent"]);
+  assert.deepEqual([waits.ids, waits.calling, waits.found], [all.calling, all.calling, "3 of 17 + 1 parent"]);
+  const failed = shown("failed");
+  assert.deepEqual([failed.ids.length, failed.calling], [1, failed.ids], "none of them waits");
   assert.deepEqual(titles(waits), ["TIMELINE · the last hour · filtered", "PAUSES · the last hour · filtered"]);
   // The word that SURFACE shows for the record's own.
   assert.deepEqual(shown("explore cli").ids, ["claude-ttam-ui-explore"]);
   // The parents of a match show where it belongs. They are not matches, also
   // where one waits.
   const child = shown("scout");
-  assert.deepEqual([child.ids, child.waiting, child.found], [["claude-ttam-ui-scout"], [], "1 of 17 + 2 parents"]);
+  assert.deepEqual([child.ids, child.calling, child.found], [["claude-ttam-ui-scout"], [], "1 of 17 + 2 parents"]);
   assert.equal(child.pane?.rows.filter((row) => row.kind === "agent").length, 3);
   assert.equal(shown("scout", { home_id: "another" }).found, "1 of 17", "a parent in another home");
   // The rest of the page is about every session.

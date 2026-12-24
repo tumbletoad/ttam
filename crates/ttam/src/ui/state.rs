@@ -171,8 +171,8 @@ pub(super) struct UiState {
     /// Process warnings and outcomes take precedence over other notices.
     pub(super) message: Option<(String, u64, Role)>,
     /// Until when the dashboard's footer answers `w` with that no session
-    /// waits. It goes sooner once one does or another hint takes its place.
-    pub(super) none_waits: Option<u64>,
+    /// calls. It goes sooner once one does or another hint takes its place.
+    pub(super) none_calls: Option<u64>,
     pub(super) usage_hint: Option<(String, u64)>,
     /// The settings page (`s`).
     pub(super) settings: SettingsPage,
@@ -185,10 +185,10 @@ pub(super) struct UiState {
     pub(super) kill_running: bool,
     /// Synthetic data: confirming a kill does nothing.
     pub(super) demo: bool,
-    /// Ring the terminal's bell when a session starts to wait.
+    /// Ring the terminal's bell when a session starts to wait or fails.
     pub(super) bell: bool,
     /// That of the last snapshot.
-    waits_begun: u64,
+    calls: u64,
     /// This monitor's PID and ancestors. They are never kill targets.
     /// Unset until read, or when the process tree could not be read.
     pub(super) lineage: Arc<OnceLock<Vec<u32>>>,
@@ -275,10 +275,10 @@ impl UiState {
     }
 
     /// Ring the `terminal`'s bell, if it is on, once when a session began to
-    /// wait for you between the last snapshot and the new one, `now`.
+    /// wait for you or failed between the last snapshot and the new one, `now`.
     pub(super) fn ring(&mut self, now: &Snapshot, terminal: &mut impl Write) -> io::Result<()> {
-        let before = std::mem::replace(&mut self.waits_begun, now.waits_begun);
-        if self.bell && now.waits_begun > before {
+        let before = std::mem::replace(&mut self.calls, now.calls);
+        if self.bell && now.calls > before {
             terminal.write_all(b"\x07")?;
             terminal.flush()?;
         }
@@ -505,18 +505,19 @@ impl UiState {
         self.select(pick.map(|(_, id)| id.into()));
     }
 
-    /// Select the next session down the table that waits for you, and after
-    /// the last one the first.
-    fn next_waiting(&mut self, snapshot: &Snapshot, at_ms: u64) {
+    /// Select the next session down the table that waits for you, or that
+    /// failed where none waits, and after the last one the first.
+    fn next_calling(&mut self, snapshot: &Snapshot, at_ms: u64) {
         let view = View::build(snapshot, &self.filter, at_ms);
         let selected = view
             .selectable()
             .find(|(_, id)| self.selected_id.as_deref() == Some(id))
             .map(|(row, _)| row);
-        let next = view
-            .waiting()
-            .find(|&(row, _)| Some(row) > selected)
-            .or_else(|| view.waiting().next());
+        let next = view.calling().and_then(|shown| {
+            view.shown_as(shown)
+                .find(|&(row, _)| Some(row) > selected)
+                .or_else(|| view.shown_as(shown).next())
+        });
         if let Some((_, id)) = next {
             self.select(Some(id.into()));
         } else {
@@ -524,7 +525,7 @@ impl UiState {
             self.pane_hint = None;
             // An earlier key may still wait for the next frame to give its note.
             self.fit_check = None;
-            self.none_waits = Some(at_ms + 5_000);
+            self.none_calls = Some(at_ms + 5_000);
         }
     }
 
@@ -851,7 +852,7 @@ impl UiState {
             KeyCode::PageDown => self.step(snapshot, self.page(), keys),
             KeyCode::Home => self.jump(snapshot, false, at_ms),
             KeyCode::End => self.jump(snapshot, true, at_ms),
-            KeyCode::Char('w') => self.next_waiting(snapshot, at_ms),
+            KeyCode::Char('w') => self.next_calling(snapshot, at_ms),
             KeyCode::Char('W') => self.open_panel(Panel::Pauses),
             KeyCode::Char('/') => self.searching = true,
             // The filter goes first, then the selection, and DETAILS with it.

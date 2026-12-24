@@ -65,7 +65,7 @@ struct Seen {
     timeline: Vec<Stretch>,
     output: Output,
     parent: Option<String>,
-    wait: Option<Wait>,
+    call: Option<Call>,
     provider: Provider,
     model: Option<String>,
     effort: Option<String>,
@@ -78,28 +78,36 @@ struct Seen {
     thread: Option<Thread>,
 }
 
-/// A row's wait for you. It goes on while the row is suspended or no pass can
-/// tell its state.
+/// What a row last called you for: a question, or the error that ended its
+/// turn. It stands while the row is suspended or no pass can tell its state.
 #[derive(Clone, Copy)]
-struct Wait {
+struct Call {
     /// When the provider says that it began.
     since_ms: Option<u64>,
 }
 
-impl Wait {
-    /// Compare only provider dates, before the pass supplies a missing one.
+impl Call {
+    /// The call of a row that is now as `seen`, and whether it is another
+    /// than the `old` one. Compare only provider dates, before the pass
+    /// supplies a missing one: a dialog that you open and close in a session
+    /// that failed leaves the date of its error as it was.
     fn after(old: Option<Self>, seen: &Seen) -> (Option<Self>, bool) {
         match seen.activity {
             Activity::Waiting => {}
+            // An error of a subagent goes to the agent that started it.
+            Activity::Failed if seen.parent.is_none() => {}
             Activity::Suspended | Activity::Unknown => return (old, false),
             _ => return (None, false),
         }
         let since_ms = seen.since_ms;
         let Some(old) = old else {
-            return (Some(Self { since_ms }), true);
+            // A session that is resumed shows the error it had before.
+            let resumed =
+                matches!((since_ms, seen.started_ms), (Some(at), Some(start)) if at < start);
+            return (Some(Self { since_ms }), !resumed);
         };
         let another = matches!((old.since_ms, since_ms), (Some(old), Some(new)) if new > old);
-        let since_ms = since_ms.or(old.since_ms);
+        let since_ms = since_ms.max(old.since_ms);
         (Some(Self { since_ms }), another)
     }
 }
@@ -116,7 +124,7 @@ const ENDED_MAX: usize = 100;
 enum Between {
     Observed,
     Gap,
-    Questions { read_ms: u64, next_ms: u64 },
+    Calls { read_ms: u64, next_ms: u64 },
 }
 
 /// What a row did up to the pass at `at_ms`, which read it as `seen`, after
@@ -129,9 +137,9 @@ fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, between: Between) -> Ve
     // The clock can have gone back.
     timeline.retain(|stretch| stretch.since_ms <= at_ms);
     let started_ms = seen.started_ms.filter(|&at| at <= at_ms).unwrap_or(0);
-    if let Between::Questions { read_ms, next_ms } = between {
-        // If the first question appeared at the scan itself, keep that
-        // observed millisecond. Adjacent questions leave no unknown time.
+    if let Between::Calls { read_ms, next_ms } = between {
+        // If the first call appeared at the scan itself, keep that
+        // observed millisecond. Adjacent calls leave no unknown time.
         let next_ms = next_ms.max(started_ms);
         let point = timeline.last().is_some_and(|s| s.since_ms == read_ms);
         let end_ms = read_ms + u64::from(point);
@@ -139,7 +147,7 @@ fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, between: Between) -> Ve
             begin(&mut timeline, Activity::Unknown, end_ms);
         }
         timeline.push(Stretch {
-            activity: Activity::Waiting,
+            activity: seen.activity,
             since_ms: next_ms,
         });
     } else {
@@ -381,8 +389,8 @@ pub(crate) struct History {
     /// wrote has gone on to one above it.
     ended: Vec<(String, Seen)>,
     events: VecDeque<Event>,
-    /// See [`Snapshot::waits_begun`].
-    waits_begun: u64,
+    /// See [`Snapshot::calls`].
+    calls: u64,
 }
 
 impl History {
@@ -452,7 +460,7 @@ impl History {
         self.read_output(written, snapshot.captured_at_ms);
         self.date(&mut snapshot.agents);
         snapshot.events = self.events();
-        snapshot.waits_begun = self.waits_begun;
+        snapshot.calls = self.calls;
         let ended = self.ended.iter().rev();
         snapshot.ended_sessions = ended
             .map(|(id, seen)| seen.told(id, self.hour_from_ms))
@@ -491,7 +499,7 @@ impl History {
                     timeline: Vec::new(),
                     output: Output::default(),
                     parent: a.parent_id.clone(),
-                    wait: None,
+                    call: None,
                     provider: a.provider,
                     model: a.model.clone(),
                     effort: a.effort.clone(),
@@ -566,18 +574,18 @@ impl History {
             let old = previous.as_ref().and_then(|rows| rows.get(id));
             let parked = seen.thread.as_ref().and_then(|t| resumed.get(t));
             let left = parked.or_else(|| back.get(id));
-            let wait = old.or(parked).and_then(|row| row.wait);
-            let (wait, another) = Wait::after(wait, seen);
-            seen.wait = wait;
-            self.waits_begun += u64::from(another && previous.is_some());
+            let call = old.or(parked).and_then(|row| row.call);
+            let (call, another) = Call::after(call, seen);
+            seen.call = call;
+            self.calls += u64::from(another && previous.is_some());
 
-            // Between two dated questions we know when the second began,
-            // but not when the first ended. Keep what the last pass saw.
+            // Between two dated questions or errors we know when the second
+            // began, but not when the first ended. Keep what the last pass saw.
             let between = match (old, seen.since_ms) {
                 (Some(last), Some(at))
-                    if another && last.activity == Activity::Waiting && at > last.read_ms =>
+                    if another && last.activity == seen.activity && at > last.read_ms =>
                 {
-                    Between::Questions {
+                    Between::Calls {
                         read_ms: last.read_ms,
                         next_ms: at,
                     }
@@ -600,7 +608,7 @@ impl History {
                 let kind = match old {
                     None if parked.is_some() => continue,
                     None => EventKind::Started,
-                    Some(_) if matches!(between, Between::Questions { .. }) => EventKind::State,
+                    Some(_) if matches!(between, Between::Calls { .. }) => EventKind::State,
                     Some(old) if old.activity != seen.activity && seen.activity.is_event() => {
                         EventKind::State
                     }

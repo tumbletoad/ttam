@@ -50,15 +50,15 @@ export function afterKey(selection, ids, key) {
 }
 
 /**
- * The selection after `w`: the next row down the table that waits for you is
- * chosen, and after the last one the first. Null where none waits.
+ * The selection after `w`: the next row down the table that calls you is
+ * chosen, and after the last one the first. Null where none does.
  * @param {Selection} selection
  * @param {readonly string[]} ids
- * @param {readonly string[]} waiting Those of `ids` that wait, in their order.
+ * @param {readonly string[]} calling Those of `ids` that do, in their order.
  */
-export function nextWaiting(selection, ids, waiting) {
+export function nextCalling(selection, ids, calling) {
   const at = selection.focus === null ? -1 : ids.indexOf(selection.focus);
-  const id = waiting.find((id) => ids.indexOf(id) > at) ?? waiting[0];
+  const id = calling.find((id) => ids.indexOf(id) > at) ?? calling[0];
   return id === undefined ? null : { focus: id, chosen: id };
 }
 

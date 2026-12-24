@@ -94,10 +94,10 @@ fn demo() -> Snapshot {
 }
 
 /// The demo with no session that waits, so its footer does not name `w`.
-fn demo_without_waits() -> Snapshot {
+fn demo_without_calls() -> Snapshot {
     let mut s = demo();
     for agent in &mut s.agents {
-        if agent.activity == Activity::Waiting {
+        if matches!(agent.activity, Activity::Waiting | Activity::Failed) {
             agent.activity = Activity::Idle;
         }
     }

@@ -134,7 +134,7 @@ pub(super) fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
         Pair("PgUp PgDn", "move one page".into()),
         Pair("Home End", "first or last session".into()),
-        Pair("w", "next session shown waiting, and after the last one the first".into()),
+        Pair("w", "next session shown waiting, or failed where none waits, and after the last one the first".into()),
         Pair("W", "pauses in the last hour and time waiting together. Pick a pause with ↑↓, then Enter to select its session".into()),
         Pair("/", "match words across name, project, branch, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),

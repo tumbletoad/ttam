@@ -105,29 +105,31 @@ fn timeline_of(passes: &[(u64, bool, Activity, Option<u64>)]) -> Vec<(Activity, 
 }
 
 #[test]
-fn two_questions_on_successive_passes_are_two_waits() {
-    use Activity::{Idle, Unknown, Waiting, Working};
-    let snapshot = after_passes(&[
-        (100, false, Idle, Some(10)),
-        (200, false, Waiting, Some(150)),
-        (300, false, Waiting, None),
-        (400, false, Waiting, Some(350)),
-        (500, false, Waiting, Some(350)),
-        (600, false, Working, Some(520)),
-    ]);
-    assert_eq!(
-        stretches(&snapshot),
-        [
-            (Idle, 10),
-            (Waiting, 150),
-            (Unknown, 300),
-            (Waiting, 350),
-            (Working, 520),
-        ]
-    );
-    let events: Vec<_> = snapshot.events.iter().map(|e| (e.kind, e.at_ms)).collect();
-    assert_eq!(events, [(EventKind::State, 400), (EventKind::State, 200)]);
-    assert_eq!(snapshot.waits_begun, 2);
+fn two_questions_or_errors_on_successive_passes_are_two() {
+    use Activity::{Failed, Idle, Unknown, Waiting, Working};
+    for calls in [Waiting, Failed] {
+        let snapshot = after_passes(&[
+            (100, false, Idle, Some(10)),
+            (200, false, calls, Some(150)),
+            (300, false, calls, None),
+            (400, false, calls, Some(350)),
+            (500, false, calls, Some(350)),
+            (600, false, Working, Some(520)),
+        ]);
+        assert_eq!(
+            stretches(&snapshot),
+            [
+                (Idle, 10),
+                (calls, 150),
+                (Unknown, 300),
+                (calls, 350),
+                (Working, 520),
+            ]
+        );
+        let events: Vec<_> = snapshot.events.iter().map(|e| (e.kind, e.at_ms)).collect();
+        assert_eq!(events, [(EventKind::State, 400), (EventKind::State, 200)]);
+        assert_eq!(snapshot.calls, 2);
+    }
 }
 
 #[test]
@@ -169,7 +171,7 @@ fn a_question_seen_for_one_instant_stays_in_the_history() {
             }
             expected.extend([(Waiting, next), (Working, 350)]);
             assert_eq!(stretches(&snapshot), expected);
-            assert_eq!(snapshot.waits_begun, 2);
+            assert_eq!(snapshot.calls, 2);
             assert_eq!(snapshot.events.len(), 2);
         }
     }
@@ -1058,11 +1060,11 @@ fn t3_row(id: &str, session: &str, pid: u32, kind: RowKind) -> Agent {
     }
 }
 
-/// A row begins to wait when it did not wait before or has a question that
+/// A row calls you when it did not before or has a question or an error that
 /// the provider dates later, and only once a pass has seen what there is.
 #[test]
-fn a_wait_begins_once_for_each_question() {
-    use Activity::{Idle, Suspended, Unknown, Waiting, Working};
+fn a_row_calls_once_for_each_question_and_error() {
+    use Activity::{Failed, Idle, Suspended, Unknown, Waiting, Working};
     let sessions = crate::demo::snapshot().agents;
     let mut history = History::default();
     let mut begun = 0;
@@ -1092,12 +1094,33 @@ fn a_wait_begins_once_for_each_question() {
         (15, vec![(0, Waiting, None), (1, Waiting, None)], 2, "two"),
         (16, vec![(1, Idle, None)], 0, "one ended, one answered"),
         (17, vec![(0, Waiting, None)], 1, "a new one that waits"),
+        (18, vec![(0, Working, None)], 0, "answered again"),
+        (20, vec![(0, Failed, Some(19))], 1, "an error"),
+        (22, vec![(0, Waiting, Some(21))], 1, "a dialog after it"),
+        (23, vec![(0, Failed, Some(19))], 0, "the same error"),
+        (24, vec![(0, Suspended, None)], 0, "stopped with it"),
+        (25, vec![(0, Failed, Some(19))], 0, "the same error again"),
+        (27, vec![(0, Failed, Some(26))], 1, "the next turn's error"),
+        (29, vec![(0, Waiting, Some(28))], 1, "a question"),
+        (31, vec![(0, Failed, Some(30))], 1, "an error after it"),
+        (32, vec![(1, Idle, None)], 0, "ended"),
+        (33, vec![(0, Failed, Some(30))], 1, "a new one that failed"),
+        (34, vec![(2, Failed, Some(33))], 0, "a subagent that failed"),
+        (
+            35,
+            vec![(3, Failed, Some(2))],
+            0,
+            "one resumed with its error",
+        ),
+        (37, vec![(3, Failed, Some(36))], 1, "and its next error"),
     ] {
         let mut snapshot = Snapshot::empty();
         snapshot.captured_at_ms = at_ms;
         for (index, activity, since_ms) in rows {
             let mut agent = sessions[index].clone();
             (agent.activity, agent.activity_since_ms) = (activity, since_ms);
+            agent.parent_id = (index == 2).then(|| "parent".into());
+            agent.started_at_ms = (index == 3).then_some(at_ms);
             snapshot.agents.push(agent);
         }
         history.record(
@@ -1108,7 +1131,7 @@ fn a_wait_begins_once_for_each_question() {
             &Paused::default(),
         );
         begun += expected;
-        assert_eq!(snapshot.waits_begun, begun, "{at_ms}: {why}");
+        assert_eq!(snapshot.calls, begun, "{at_ms}: {why}");
     }
     let mut rows = sessions[..1].to_vec();
     rows[0].activity = Activity::Waiting;
@@ -1116,9 +1139,11 @@ fn a_wait_begins_once_for_each_question() {
         rows: HashSet::from([rows[0].id.clone()]),
         ..Held::default()
     };
-    history.observe(&[], 18, false, &held, &Paused::default());
-    history.observe(&rows, 19, false, &Held::default(), &Paused::default());
-    assert_eq!(history.waits_begun, begun, "one that a pass could not read");
+    history.observe(&rows, 38, false, &Held::default(), &Paused::default());
+    begun += 1;
+    history.observe(&[], 39, false, &held, &Paused::default());
+    history.observe(&rows, 40, false, &Held::default(), &Paused::default());
+    assert_eq!(history.calls, begun, "one that a pass could not read");
 }
 
 /// What T3 Code's state says of the thread `lead-session` while its
