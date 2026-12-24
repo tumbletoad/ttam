@@ -15,7 +15,8 @@ import { blank, bytes, clean, cpuText, f32, plural, seg, surfaceText, wholePerce
 /** @typedef {{ shown: Shown, lasted: number | null }} State `lasted` in ms, where that is known. */
 /** @typedef {{ state: State, agent: Agent | null }} Host `agent` is the first that no other agent of the process started. */
 /** @typedef {{ owner: ProcessKey, cpu: number | null, mem: number, host: Host | null, helper: Helper | null, history: readonly number[] }} Process */
-/** @typedef {{ id: string, label: string, align: "left" | "right" }} Column */
+/** @typedef {{ id: string, label: string, align: "left" | "right", sorts?: boolean }} Column Whether its heading sorts the list. */
+/** A list that its headings sort: `head` sums it up, also while it is closed and has no rows, and `whole` is the last cell where nothing is cut. @typedef {{ title: Seg[], head: Seg[], order: string, columns: readonly Column[], rows: readonly { key: string, cells: Seg[][], whole: Seg[] }[] }} List */
 
 /** Hosts whose agents have been idle for this long are added up in the head. */
 const LONG_IDLE_MS = 3_600_000;
@@ -29,7 +30,7 @@ export function columnsOf(order) {
   /** @param {string} id @param {string} label @returns {Column} */
   const right = (id, label) => ({ id, label, align: "right" });
   const share = right("share", order === "cpu" ? "CPU SHARE" : "MEM SHARE");
-  const [cpu, mem] = [right("cpu", "CPU"), right("mem", "MEM")];
+  const [cpu, mem] = [{ ...right("cpu", "CPU"), sorts: true }, { ...right("mem", "MEM"), sorts: true }];
   return [
     ...(order === "cpu" ? [cpu, share, mem] : [cpu, mem, share]),
     right("recent", "RECENT CPU"),
@@ -41,14 +42,20 @@ export function columnsOf(order) {
   ];
 }
 
+/** What an agent does and for how long. @param {Table} table @param {number} index @param {number} atMs @returns {State} */
+export function stateAt({ snapshot, shown }, index, atMs) {
+  const agent = /** @type {Agent} */ (snapshot.agents[index]);
+  return { shown: /** @type {Shown} */ (shown[index]), lasted: lastedOf(agent, Math.max(atMs, snapshot.captured_at_ms)) };
+}
+
 /**
- * What two agents of one process do together: what the later one in BUSY does,
- * so they are idle only where each is, and since the last went idle.
+ * What two agents of one process or project do together: what the later one in
+ * BUSY does, so they are idle only where each is, and since the last went idle.
  * @param {State} a
  * @param {State} b
  * @returns {State}
  */
-function joined(a, b) {
+export function joined(a, b) {
   const by = BUSY.indexOf(a.shown) - BUSY.indexOf(b.shown);
   if (by !== 0) return by > 0 ? a : b;
   if (a.shown !== "idle") return { shown: a.shown, lasted: a.lasted === null ? b.lasted : Math.max(a.lasted, b.lasted ?? 0) };
@@ -58,11 +65,10 @@ function joined(a, b) {
 /** Every host and then every helper, as the snapshot has them. @param {Table} table @param {number} atMs @returns {Process[]} */
 function processesOf(table, atMs) {
   const { snapshot } = table;
-  const at = Math.max(atMs, snapshot.captured_at_ms);
   /** @type {Map<string, Host>} */
   const hosts = new Map();
   snapshot.agents.forEach((agent, index) => {
-    const state = { shown: /** @type {Shown} */ (table.shown[index]), lasted: lastedOf(agent, at) };
+    const state = stateAt(table, index, atMs);
     const own = table.owned(index).kind === "in_parent" ? null : agent;
     const host = hosts.get(keyOf(agent.owner));
     hosts.set(keyOf(agent.owner), host === undefined ? { state, agent: own } : { state: joined(host.state, state), agent: host.agent ?? own });
@@ -99,12 +105,23 @@ function nameOf(table, { owner, host, helper }, home) {
   return { name: at(own?.always === true ? own.path : folder), whole: own === undefined ? at(folder) : [...at(folder), blank("  "), own.path] };
 }
 
-/** What the agents of a host do, and for how long where that has a time. @param {State | null} state @returns {Seg[]} */
-function stateSegs(state) {
-  if (state === null) return [];
+/** What agents do together, and for how long where that has a time. @param {State} state @returns {Seg[]} */
+export function stateSegs(state) {
   const { glyph, label, role } = SHOWN[state.shown];
-  const age = state.lasted === null || state.shown === "quiet" || state.shown === "suspended" ? "" : shortAge(state.lasted);
-  return [seg(glyph, role, "drawn"), seg(` ${label}${age.padStart(12 - label.length)}`, role)];
+  return markSegs(glyph, label, state.shown === "quiet" || state.shown === "suspended" ? null : state.lasted, role);
+}
+
+/** A state in AGENTS, with its time at the end. @param {string} glyph @param {string} label @param {number | null} ms @param {string} role @returns {Seg[]} */
+export function markSegs(glyph, label, ms, role) {
+  const time = ms === null ? "" : shortAge(ms);
+  return [seg(glyph, role, "drawn"), seg(` ${label}${time.padStart(12 - label.length)}`, role)];
+}
+
+/** SHARE: a bar and the percentage, where both are known. @param {number | null} amount @param {number | null} total @returns {Seg[]} */
+export function shareSegs(amount, total) {
+  if (amount === null || total === null || total <= 0) return [seg("—", "shade")];
+  const part = amount / total;
+  return [...meter(part, 10, "accent"), seg(` ${wholePercent(String(Math.round(part * 100)), part > 0 && part < 1).padStart(4)}`, "text")];
 }
 
 /** What the processes use together, and what the hosts hold whose agents have been idle for long. @param {Table} table @param {readonly Process[]} processes @returns {Seg[]} */
@@ -124,19 +141,19 @@ function sumsOf(table, processes) {
 }
 
 /**
- * RESOURCES of the processes, or null while there is none. `head` sums them
- * up, also while the list is closed and has no rows.
+ * RESOURCES of the processes, or null while there is none.
  * @param {Table} table
  * @param {string | null} home
  * @param {number} atMs
  * @param {Order} [order]
  * @param {boolean} [open]
- * @returns {{ title: Seg[], head: Seg[], order: Order, rows: { key: string, cells: Seg[][], whole: Seg[] }[] } | null} `whole` is what PROCESS says where nothing is cut.
+ * @returns {List | null}
  */
 export function resourcesPane(table, home, atMs, order = "cpu", open = true) {
   const processes = processesOf(table, atMs);
   if (processes.length === 0) return null;
-  const pane = { title: cardTitle("RESOURCES", null), head: sumsOf(table, processes), order, rows: [] };
+  const columns = columnsOf(order);
+  const pane = { title: cardTitle("RESOURCES", null), head: sumsOf(table, processes), order, columns, rows: [] };
   if (!open) return pane;
   // A rate that is not known comes after a zero.
   const [by, then] = order === "cpu" ? /** @type {const} */ (["cpu", "mem"]) : /** @type {const} */ (["mem", "cpu"]);
@@ -144,14 +161,6 @@ export function resourcesPane(table, home, atMs, order = "cpu", open = true) {
   const total = processes.reduce((/** @type {number | null} */ sum, p) => (sum === null || p[by] === null ? null : sum + p[by]), 0);
   const recentOf = (/** @type {Process} */ p) => p.history.slice(-READINGS).map(f32);
   const top = Math.max(25, ...processes.flatMap(recentOf));
-  const columns = columnsOf(order);
-  /** @param {Process} p */
-  const share = (p) => {
-    const amount = p[by];
-    if (amount === null || total === null || total <= 0) return [seg("—", "shade")];
-    const part = amount / total;
-    return [...meter(part, 10, "accent"), seg(` ${wholePercent(String(Math.round(part * 100)), part > 0 && part < 1).padStart(4)}`, "text")];
-  };
   const rows = ranked.map((p) => {
     const provider = (p.helper ?? p.host?.agent)?.provider ?? null;
     const tone = provider === null ? "subtle" : providerRole(provider);
@@ -160,12 +169,12 @@ export function resourcesPane(table, home, atMs, order = "cpu", open = true) {
     /** @type {Record<string, Seg[]>} */
     const cells = {
       cpu: [seg(cpuText(p.cpu), p.cpu === null ? "shade" : cpuRole(p.cpu))],
-      share: share(p),
+      share: shareSegs(p[by], total),
       mem: [seg(bytes(p.mem), "soft")],
       recent: recent.length > 0 ? bars(recent, top, tone) : [seg("—", "shade")],
       peak: [seg(recent.length > 0 ? cpuText(Math.max(...recent)) : "—", "dim")],
       pid: [seg(String(p.owner.pid), "subtle")],
-      agents: stateSegs(p.host?.state ?? null),
+      agents: p.host === null ? [] : stateSegs(p.host.state),
       app: [seg(provider === null ? "—" : providerOf(table.providers, provider).label, tone)],
       name,
     };

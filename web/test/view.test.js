@@ -112,9 +112,12 @@ test("every pane shows, HELPERS and COVERAGE too", () => {
 
 test("a closed list has its sums and no lines to keep up", () => {
   const held = line({ captured_at_ms: START_MS });
-  const resources = (/** @type {boolean} */ open) => present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC, NOTHING, false, { resources: open }).resources;
-  assert.deepEqual(resources(false), { ...resources(true), rows: [] });
-  assert.equal(resources(true)?.rows.length, 15);
+  const lists = (/** @type {boolean} */ open) => {
+    const { projects, resources } = present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC, NOTHING, false, { projects: open, resources: open });
+    return [projects, resources];
+  };
+  assert.deepEqual(lists(false), lists(true).map((list) => ({ ...list, rows: [] })));
+  assert.deepEqual(lists(true).map((list) => list?.rows.length), [11, 15]);
 });
 
 test("a filter leaves its matches to choose, and TIMELINE and PAUSES say that they follow it", () => {
@@ -138,7 +141,7 @@ test("a filter leaves its matches to choose, and TIMELINE and PAUSES say that th
   assert.equal(child.pane?.rows.filter((row) => row.kind === "agent").length, 3);
   assert.equal(shown("scout", { home_id: "another" }).found, "1 of 17", "a parent in another home");
   // The rest of the page is about every session.
-  assert.deepEqual([child.bar, child.events, child.resources], [all.bar, all.events, all.resources]);
+  assert.deepEqual([child.bar, child.events, child.projects, child.resources], [all.bar, all.events, all.projects, all.resources]);
 });
 
 test("what the pass waits for shows in the status, also before a snapshot, and in the bar in place of the clock", () => {

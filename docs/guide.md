@@ -323,6 +323,9 @@ to when TTAM last saw it. `2 +1` in SESSIONS is two sessions and one that ended.
 ended, AGENTS says how long ago TTAM last saw one of them. TTAM keeps at most a hundred ended
 sessions: past that it drops those it saw longest ago.
 
+On the browser page PROJECTS says what all sessions did together, and `P` opens the list. A click on
+WORKED, WROTE or WAITED in its first line sorts it.
+
 ### Layout
 
 The session table always shows. Up to 40 columns or 12 lines it fills the window without a
@@ -915,9 +918,9 @@ serves the synthetic demo, whose page ends nothing.
 ### The page
 
 The page shows every pane, one under the other: PLAN, AGENTS, DETAILS while a session is chosen,
-EVENTS, TIMELINE, which opens to the last hour, PAUSES, which opens to each pause in it, RESOURCES,
-which opens to each host and helper, HELPERS and COVERAGE, and HELP, which opens to the page's keys
-and the live view's states and terms.
+EVENTS, TIMELINE, which opens to the last hour, PAUSES, which opens to each pause in it, PROJECTS,
+which opens to what each project did in it, RESOURCES, which opens to each host and helper, HELPERS
+and COVERAGE, and HELP, which opens to the page's keys and the live view's states and terms.
 `[panes]`, `[layout]` and the live view's keys do not change it. Each line says what the live view
 says; the browser sizes the panes, and a narrow table leaves columns out in the live view's order. A
 cut name, path or label shows in full when you point at it. A worktree goes by its own folder there
