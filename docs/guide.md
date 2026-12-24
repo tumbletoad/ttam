@@ -270,14 +270,17 @@ thread that waits for its delegates has no process or a session was closed befor
 it again, or more than a minute in which TTAM could not read the row. With `--interval 60` that
 includes a collection that takes longer than ten seconds.
 
-Press `W` to see individual pauses in that hour, longest first. Two five-minute waits have separate
-lines even if the agent has gone back to work. `◆` means waiting for you, `✗` that an error had
-ended the turn and the session stood still, and `‖` that the process was suspended. The list
-includes subagents still in AGENTS and the [ended sessions](#projects) that TTAM keeps for the hour.
-`▼` marks an ended session. The AGENTS filter applies here too. For ended sessions it searches the
-name, provider, folder, repository and the label `▼ ended`. The filter searches parts of words, so
-`ended` also finds `suspended`. Use the `▼` mark to match ended sessions. Parents shown only for
-context stay out.
+Press `W` to see individual pauses in that hour, longest first. Two five-minute waits
+have separate lines even if the agent has gone back to work. `◆` means waiting for you.
+Where space allows, the same words as in STATE say what the agent asked of you
+at the last scan of that wait. `waiting` alone means the reason was unknown.
+`✗` means an error ended the turn and the session stood still. `‖` means the process
+was suspended. The list includes subagents still in AGENTS and the
+[ended sessions](#projects) that TTAM keeps for the hour. `▼` marks an ended session.
+The AGENTS filter searches each live session as it is now. For ended sessions it
+searches the name, provider, folder, repository and the label `▼ ended`. The filter
+searches parts of words, so `ended` also finds `suspended`. Use the `▼` mark to match
+ended sessions. Parents shown only for context stay out.
 
 Use ↑ and ↓ to pick a pause. For a live session, AGENTS highlights it when the table fits
 above the list. Press Enter to select it, even if it has gone back to work. Esc keeps your

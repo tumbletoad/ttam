@@ -838,8 +838,8 @@ test("TIMELINE announces changed durations even with the same sum and the same m
     for (const agent of snapshot.agents) {
       const first = agent.row_id === "claude-notes";
       agent.timeline = first || agent.row_id === "claude-ttam-ui" ? [
-        { activity: "working", since_ms: START_MS - (first ? 60_000 : 40_000 + offset) },
-        { activity: "idle", since_ms: START_MS - (first ? 25_000 : 15_000 + offset) },
+        { activity: "working", since_ms: START_MS - (first ? 60_000 : 40_000 + offset), waiting_for: null },
+        { activity: "idle", since_ms: START_MS - (first ? 25_000 : 15_000 + offset), waiting_for: null },
       ] : [];
     }
   });
@@ -857,8 +857,8 @@ test("TIMELINE moves the work peak with the hour even when the totals stay the s
     for (const agent of snapshot.agents) {
       const pair = agent.row_id === "claude-notes" || agent.row_id === "claude-ttam-ui";
       agent.timeline = pair ? [
-        { activity: "working", since_ms: START_MS - (ago + 1) * 60_000 },
-        { activity: "idle", since_ms: START_MS - ago * 60_000 },
+        { activity: "working", since_ms: START_MS - (ago + 1) * 60_000, waiting_for: null },
+        { activity: "idle", since_ms: START_MS - ago * 60_000, waiting_for: null },
       ] : [];
     }
   });
@@ -889,7 +889,7 @@ test("PAUSES keeps ended sessions readable and gives the first live one the tab 
   const { at, show } = page((snapshot) => {
     const past = snapshot.ended_sessions[0];
     past.name = "Review notes";
-    past.timeline = [{ activity: "waiting", since_ms: START_MS - 60 * 60_000 }];
+    past.timeline = [{ activity: "waiting", since_ms: START_MS - 60 * 60_000, waiting_for: null }];
     if (closed) snapshot.agents = [];
     else snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => agent.activity !== "suspended");
   });
@@ -934,7 +934,7 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   assert.equal(rows.length, 6);
   assert.deepEqual(
     rows[2]?.children.map((cell) => cell.textContent),
-    ["28m", "◆ waiting", "open", "dev-72", "waiting", "Claude", "6001", "~/Dev"],
+    ["28m", "◆ answer", "open", "dev-72", "waiting", "Claude", "6001", "~/Dev"],
   );
   assert.deepEqual([rows[2]?.children[3]?.attributes["scope"], rows[2]?.children[3]?.title], ["row", "dev-72"]);
   // A name is a button that leads to its session. Tab stops at the first one.
@@ -943,7 +943,7 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   const agent = byRowId(at.agents).get(buttons[2]?.dataset["row"]);
   assert.ok(cellIn(agent, "agent")?.textContent.includes("dev-72"));
   // The word is read where a phone shows only the mark.
-  assert.deepEqual(rows[2]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" waiting", undefined]]);
+  assert.deepEqual(rows[2]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" answer", undefined]]);
   show(START_MS, 2);
   assert.deepEqual(at.pauses.children, [head, ...rows]);
   assert.equal(at.pausesHead.children.at(-1), chart);

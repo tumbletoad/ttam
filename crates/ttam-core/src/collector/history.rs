@@ -57,6 +57,7 @@ impl Held {
 struct Seen {
     name: String,
     activity: Activity,
+    waiting_for: Option<WaitingFor>,
     /// When `activity` began, where the provider or a pass dated it.
     since_ms: Option<u64>,
     /// The last pass that read the row.
@@ -146,10 +147,7 @@ fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, between: Between) -> Ve
         if end_ms < next_ms {
             begin(&mut timeline, Activity::Unknown, end_ms);
         }
-        timeline.push(Stretch {
-            activity: seen.activity,
-            since_ms: next_ms,
-        });
+        timeline.push(Stretch::new(seen.activity, next_ms));
     } else {
         let read_ms = old.map(|old| old.read_ms.min(at_ms));
         if let Some(read_ms) = read_ms.filter(|_| matches!(between, Between::Gap)) {
@@ -167,6 +165,12 @@ fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, between: Between) -> Ve
             .map(|at| at.max(started_ms))
             .filter(|&at| first || read_ms.is_none_or(|read_ms| at > read_ms));
         begin(&mut timeline, seen.activity, since_ms.unwrap_or(at_ms));
+    }
+    // A more precise description is not evidence that a new wait began.
+    if seen.activity == Activity::Waiting
+        && let Some(wait) = timeline.last_mut()
+    {
+        wait.waiting_for = seen.waiting_for;
     }
     let start = at_ms.saturating_sub(TIMELINE_MS);
     let over = timeline
@@ -188,7 +192,7 @@ fn begin(timeline: &mut Vec<Stretch>, activity: Activity, since_ms: u64) {
         timeline.pop();
     }
     if timeline.last().is_none_or(|last| last.activity != activity) {
-        timeline.push(Stretch { activity, since_ms });
+        timeline.push(Stretch::new(activity, since_ms));
     }
 }
 
@@ -503,6 +507,7 @@ impl History {
                 let seen = Seen {
                     name: a.name.clone(),
                     activity: a.activity,
+                    waiting_for: a.waiting_for,
                     since_ms: a.activity_since_ms.filter(|&at| at <= at_ms),
                     read_ms: at_ms,
                     missed: false,

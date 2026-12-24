@@ -305,8 +305,13 @@ turn before. Without a record it is the `captured_at_ms` of the collection in wh
 row's home. Without a recorded date an `activity` that ends and begins again between two collections
 goes on without a break. `activity_since_ms` is null for `unknown`.
 
-**`timeline`** holds stretches of `activity` and `since_ms`. Each lasts until the next one begins,
-and the last one is the row's present `activity`. The first begins where TTAM first saw the row, or
+**`timeline`** holds stretches of `activity` with a start (`since_ms`) and `waiting_for`.
+For a wait, `waiting_for` is the row's value on the last collection that saw that wait, even
+after the session resumes or ends. A change of reason alone does not start a new wait. For
+other states and waits with no recorded reason the value is null.
+
+Each stretch lasts until the next one begins. The last one is the row's present `activity`.
+The first begins where TTAM first saw the row, or
 where the provider dates the activity it then had, though not before `started_at_ms`, so it can be
 older than the hour. More than a minute in which TTAM made no collection or could not read the row's
 home is `unknown`, and so is the time in which a T3 Code thread that waited for its delegates had no
