@@ -295,6 +295,12 @@ pub(super) fn draw_table(
             vec![seg("─".repeat(width), t.s(Role::Rule))],
             Align::Left,
         );
+        if let Some(hour) = &plan.hour
+            && let Some((before, cells)) = plan.span(Col::Hour)
+            && let Some(work) = hour.work_line(before, plan.width(Col::Worked) > 0, t)
+        {
+            put(buf, inner.x, inner.y + 1, before + cells, work, Align::Left);
+        }
     }
     if view.agent_rows == 0 {
         let message = if s.generation == 0 {

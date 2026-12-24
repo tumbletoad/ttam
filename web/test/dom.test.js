@@ -698,6 +698,51 @@ test("each run of a TIMELINE strip has its cells in any font", () => {
   }
 });
 
+test("TIMELINE announces changed durations even with the same sum and the same minute peaks", () => {
+  let offset = 0;
+  const { at, show } = page((snapshot) => {
+    for (const agent of snapshot.agents) {
+      const first = agent.row_id === "claude-notes";
+      agent.timeline = first || agent.row_id === "claude-ttam-ui" ? [
+        { activity: "working", since_ms: START_MS - (first ? 60_000 : 40_000 + offset) },
+        { activity: "idle", since_ms: START_MS - (first ? 25_000 : 15_000 + offset) },
+      ] : [];
+    }
+  });
+  const chart = () => at.timeline.children.find((row) => row.className === "t-total")?.children[1]?.children[0];
+  show(START_MS);
+  assert.match(chart()?.attributes["aria-label"] ?? "", /one session worked for 45s\. Two or more worked at once for 15s\..*peak of 2/);
+  offset = 10_000;
+  show(START_MS, 2);
+  assert.match(chart()?.attributes["aria-label"] ?? "", /one session worked for 35s\. Two or more worked at once for 25s\..*peak of 2/);
+});
+
+test("TIMELINE moves the work peak with the hour even when the totals stay the same", () => {
+  let ago = 1;
+  const { at, show } = page((snapshot) => {
+    for (const agent of snapshot.agents) {
+      const pair = agent.row_id === "claude-notes" || agent.row_id === "claude-ttam-ui";
+      agent.timeline = pair ? [
+        { activity: "working", since_ms: START_MS - (ago + 1) * 60_000 },
+        { activity: "idle", since_ms: START_MS - ago * 60_000 },
+      ] : [];
+    }
+  });
+  const chart = () => at.timeline.children.find((row) => row.className === "t-total")?.children[1]?.children[0];
+  show(START_MS);
+  assert.equal(chart()?.attributes["role"], "img");
+  assert.match(chart()?.attributes["aria-label"] ?? "", /peak of 2 occurred most recently between 1 and 2 minutes ago/);
+  assert.equal(chart()?.children.length, 60);
+  assert.equal(chart()?.children.at(-2)?.title, "1–2 min ago · peak 2 working");
+  ago = 0;
+  show(START_MS, 2);
+  assert.equal(chart()?.children.at(-2)?.className, "r-track");
+  assert.equal(chart()?.children.at(-1)?.className, "r-green");
+  assert.equal(chart()?.children.at(-1)?.style.height, "100%");
+  assert.equal(chart()?.children.at(-1)?.title, "Last minute · peak 2 working");
+  assert.match(chart()?.attributes["aria-label"] ?? "", /peak of 2 occurred most recently in the last minute/);
+});
+
 test("Tab stops at the first line of TIMELINE that leads to a session", () => {
   const { at, show } = page();
   show(START_MS);

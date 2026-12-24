@@ -5,6 +5,7 @@
 use super::{
     GAP, ViewContext,
     columns::{Col, ColumnPlan, StateMode, plan_columns},
+    concurrent::{Concurrent, HOUR_MS, Intervals},
     session::{Section, field},
     text::{Seg, age, grouped_digits, plural, seg, state_age, tokens, width_of},
     theme::{Role, Theme},
@@ -14,7 +15,6 @@ use ratatui::style::Style;
 use std::collections::HashMap;
 use ttam_core::model::{Activity, Agent, EndedSession, Stretch};
 
-const HOUR_MS: u64 = 60 * 60 * 1000;
 /// The shortest strip beside the totals, and the longest without them.
 const SHORT: usize = 12;
 /// The shortest strip beside WROTE, which a window of 100 columns has room for.
@@ -290,6 +290,8 @@ pub(super) struct Timeline {
     /// without their subagents, and what they wrote. Empty where a filter
     /// matches no session.
     pub(super) total: Vec<Seg>,
+    /// Elapsed work in the same sessions, only when some of it overlapped.
+    pub(super) working: Option<Concurrent>,
     /// How much of the hour what they wrote is counted in, if not all.
     pub(super) counted: Option<String>,
     /// What the marks in the strips mean.
@@ -381,6 +383,7 @@ impl Timeline {
         // What a pass read holds for that pass, however old it is by now.
         let end = view.s.captured_at_ms;
         let (mut sessions, mut all) = (0, Together::default());
+        let mut working = Intervals::default();
         let mut groups: HashMap<&str, Together> = HashMap::new();
         let mut seen = Vec::new();
         let mut rows = HashMap::new();
@@ -393,6 +396,12 @@ impl Timeline {
             let unknown = time_in(&hour, Shown::Unknown) > 0;
             if row.depth == 0 && !view.parents_only.contains(&row.index) {
                 sessions += 1;
+                // Only intervals of measured work count, just as in WORKED.
+                for &(shown, from, to) in &hour {
+                    if shown == Shown::Working {
+                        working.add(from, to, false);
+                    }
+                }
                 for together in [&mut all, groups.entry(&agent.home_id).or_default()] {
                     together.add_hour(&hour, agent, end);
                 }
@@ -438,10 +447,46 @@ impl Timeline {
             } else {
                 vec![]
             },
+            working: (sessions > 1 && cells > 0)
+                .then(|| working.measure(end, cells))
+                .filter(|time| time.together > 0),
             counted: all.counted(),
             legend,
             blank,
         }
+    }
+
+    /// Use the rule under the headings. Each bar lines up with its column
+    /// of history, even on a table too narrow for the totals.
+    pub(super) fn work_line(&self, before: usize, totals: bool, t: Theme) -> Option<Vec<Seg>> {
+        let work = self.working.as_ref()?;
+        let dim = |text: &str| seg(text, t.s(Role::Dim));
+        let duration = |ms| seg(elapsed(ms, 6), t.s(Role::Green));
+        let peak = seg(work.peak().to_string(), t.bold(Role::Green));
+        let mut line = vec![dim("work peak "), peak.clone()];
+        // The name can shrink once to give the totals their columns.
+        if totals {
+            for mut label in [
+                vec![
+                    dim("1+ working "),
+                    duration(work.any),
+                    dim(" · 2+ at once "),
+                ],
+                vec![dim("1+ working "), duration(work.any), dim(" · 2+ ")],
+                vec![dim("2+ working ")],
+            ] {
+                label.extend([duration(work.together), dim(" · peak "), peak.clone()]);
+                if width_of(&label) + 2 <= before {
+                    line = label;
+                    break;
+                }
+            }
+        }
+        let gap = before.checked_sub(width_of(&line) + 1)?;
+        line.push(dim(" "));
+        line.push(seg("─".repeat(gap), t.s(Role::Rule)));
+        line.extend(work.bars(1, Role::Green, t));
+        Some(line)
     }
 
     /// What the table's sessions did together, in at most `width` cells: only
@@ -789,6 +834,14 @@ mod tests {
                 let shown = strip.iter().filter(|cell| cell.is_some()).count();
                 assert_eq!(shown, 1, "{ago} ms ago in {cells} cells");
                 assert!(ago > 14 || strip[cells - 1] == Some(Waiting), "{cells}");
+                let mut intervals = Intervals::default();
+                intervals.add(NOW - ago, NOW - ago + 1, false);
+                let peaks = intervals.measure(NOW, cells).peaks;
+                let active: Vec<usize> = strip
+                    .iter()
+                    .map(|cell| usize::from(cell.is_some()))
+                    .collect();
+                assert_eq!(peaks, active, "{ago} ms ago in {cells} cells");
             }
         }
         // Most of the last 138461 ms, by 15.
@@ -796,6 +849,36 @@ mod tests {
         let hour = [(Idle, NOW - HOUR_MS, from), (Waiting, from, NOW)];
         let strip = strip(&hour, NOW, 26);
         assert_eq!((strip[24], strip[25]), (Some(Idle), Some(Waiting)));
+    }
+    #[test]
+    fn parallel_work_lines_up_and_keeps_its_totals_at_wider_sizes() {
+        let s = snapshot_at(NOW);
+        let mut state = UiState::new();
+        for spacing in 0..=2 {
+            state.layout.spacing = spacing;
+            let mut shown = [false; 3];
+            for width in 41..=160 {
+                let lines = drawn(&s, &mut state, width, 16);
+                let chart = &lines[2];
+                let labels = ["peak 5", "2+", "1+"].map(|name| chart.contains(name));
+                assert!(
+                    labels[0] && shown.iter().zip(labels).all(|(&was, is)| !was || is),
+                    "{width} +{spacing}: {chart}"
+                );
+                shown = labels;
+                let bar = |c: char| super::super::SPARK.contains(&c);
+                let axis: Vec<_> = lines[1].chars().collect();
+                let start = chart.chars().position(bar).expect("work bars");
+                let end = start + chart.chars().filter(|&ch| bar(ch)).count();
+                assert_eq!(
+                    axis[start..start + 3],
+                    ['6', '0', 'm'],
+                    "{width} +{spacing}"
+                );
+                assert_eq!(axis[end - 3..end], ['n', 'o', 'w'], "{width} +{spacing}");
+            }
+            assert_eq!(shown, [true; 3]);
+        }
     }
 
     #[test]
@@ -839,6 +922,101 @@ mod tests {
         let page = last_hour(s);
         assert!(page.contains("worked    20m"));
         assert!(page.contains("quiet     30m"));
+    }
+
+    #[test]
+    fn sessions_share_an_hour_but_their_work_adds_up() {
+        use Activity::{Idle, Unknown, Working};
+        let mut s = snapshot_at(NOW);
+        // Times before the scan. Two sessions change places at 50m.
+        // Only the second spell overlaps, with three from 20m to 15m.
+        let periods: &[&[(u64, Activity)]] = &[
+            &[(68, Working), (50, Unknown), (20, Working), (10, Idle)],
+            &[(50, Working), (40, Idle), (24, Working), (15, Idle)],
+            &[(22, Working), (13, Idle)],
+        ];
+        let roots = s.agents.iter_mut().filter(|a| a.parent_id.is_none());
+        for (agent, periods) in roots.zip(periods) {
+            agent.name = "cohort".into();
+            agent.activity = Idle;
+            agent.timeline = periods
+                .iter()
+                .map(|&(minutes, activity)| Stretch {
+                    activity,
+                    since_ms: NOW - minutes * MIN,
+                })
+                .collect();
+        }
+        // Every matching subagent and every parent shown only for context
+        // has a full hour of work which must stay out of these totals.
+        for agent in &mut s.agents {
+            if agent.name == "cohort" {
+                continue;
+            }
+            if agent.parent_id.is_some() {
+                agent.name = "cohort child".into();
+            }
+            agent.activity = Working;
+            agent.timeline = vec![Stretch {
+                activity: Working,
+                since_ms: NOW - 60 * MIN,
+            }];
+        }
+        let mut state = UiState::new();
+        state.filter = "cohort".into();
+        let lines = drawn(&s, &mut state, 280, 40);
+        let head = &lines[0];
+        assert!(head.contains("3 sessions worked 48m"), "{head}");
+        assert!(
+            lines[2].contains("1+ working 34m · 2+ at once 9m · peak 3"),
+            "{}",
+            lines[2]
+        );
+        let view = View::build(&s, &state.filter, NOW);
+        let theme = export::context(Palette::Dark, LiveUsage::default()).theme;
+        let work = Timeline::of(&view, 60, theme).working.unwrap();
+        let minutes = [
+            vec![1; 20],
+            vec![0; 16],
+            vec![1; 2],
+            vec![2; 2],
+            vec![3; 5],
+            vec![2; 2],
+            vec![1; 3],
+            vec![0; 10],
+        ]
+        .concat();
+        assert_eq!(work.peaks, minutes);
+        state.filter = "cohort child".into();
+        assert!(!drawn(&s, &mut state, 280, 40)[2].contains("peak"));
+    }
+
+    #[test]
+    fn two_sessions_working_in_the_same_minute_need_not_overlap() {
+        use Activity::{Idle, Working};
+        let mut s = snapshot_at(NOW);
+        s.agents.retain(|a| a.parent_id.is_none());
+        s.agents.truncate(2);
+        let at = |ago: u64, activity| Stretch {
+            activity,
+            since_ms: NOW - ago,
+        };
+        s.agents[0].activity = Idle;
+        s.agents[1].activity = Working;
+        s.agents[0].timeline = vec![at(28_000, Working), at(8_000, Idle)];
+        s.agents[1].timeline = vec![at(8_000, Working)];
+        let header = |s: &Snapshot| drawn(s, &mut UiState::new(), 200, 15).join("\n");
+        let one = header(&s);
+        assert!(one.contains("worked 28s") && !one.contains("peak"), "{one}");
+        s.agents[1].timeline[0].since_ms -= 1;
+        let both = header(&s);
+        assert!(
+            both.contains("2+ at once <1s · peak 2") && both.contains("▁█"),
+            "{both}"
+        );
+        s.agents[1].liveness = Liveness::Reported;
+        s.agents[1].last_activity_ms = Some(NOW - 32 * MIN);
+        assert!(!header(&s).contains("peak"));
     }
 
     /// The sum has each session once, with the subagents that its own count

@@ -1,7 +1,7 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
  ╭ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k · W pauses ───────────────────────╮ 
  │ STATE           AGENT                      LAST   60m            now   WORKED   WAITED   WROTE │ 
- │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │ 1+ working 1h · 2+ at once 1h · peak 5 ───────────▅██▆▆▆█▅▆▅▆█▅▆▆▆▆▆────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │ 
  │ ○ idle          dev-72                      12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
  │ ‖ suspended     notes                      2h00   ║║║║║║║║║║║║║║║║║║        0        0       0 │ 
