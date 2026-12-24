@@ -953,6 +953,77 @@ fn shared_hosts_alone_still_get_the_mem_and_pid_columns() {
 }
 
 #[test]
+fn agents_keep_the_whole_rate_and_memory_unit_on_each_kind_of_process_line() {
+    // A group head, an individual agent and a second host on its own line.
+    for (pid, cpu, rate) in [
+        (7700, 99.96, "100.0"),
+        (7801, 12500.0, "12500"),
+        (7900, 99.96, "100.0"),
+    ] {
+        let mut s = ttam_core::demo::wide_at(NOW);
+        let resource = s.resources.iter_mut().find(|r| r.owner.pid == pid).unwrap();
+        resource.cpu_percent = Some(cpu);
+        resource.rss_bytes = 128 << 30;
+        let buf = render(&s, &mut UiState::new(), 320, 60);
+        let rows = lines(&buf);
+        let line = rows
+            .iter()
+            .find(|line| line.contains("128.0G"))
+            .unwrap_or_else(|| panic!("no complete memory value for {pid}"));
+        let other = rows.iter().find(|line| line.contains("ttam-ui")).unwrap();
+        assert_eq!(
+            end_col(line, rate),
+            end_col(other, "23.4"),
+            "{line}\n{other}"
+        );
+        let last_bar =
+            |s: &str, value: &str| s[..s.find(value).unwrap()].trim_end().chars().count();
+        assert_eq!(
+            last_bar(line, rate),
+            last_bar(other, "23.4"),
+            "{line}\n{other}"
+        );
+        let labels = header(&buf);
+        assert_eq!(end_col(line, "128.0G"), end_col(&labels, "MEM"), "{line}");
+        assert_eq!(
+            end_col(line, &pid.to_string()),
+            end_col(&labels, "PID"),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_wide_reading_does_not_push_a_column_out_of_agents() {
+    let s = ttam_core::demo::wide_at(NOW);
+    let mut wide = s.clone();
+    let host = wide
+        .resources
+        .iter_mut()
+        .find(|r| r.owner.pid == 7900)
+        .unwrap();
+    host.cpu_percent = Some(99.96);
+    host.rss_bytes = 128 << 30;
+    let before = View::build(&s, "", NOW);
+    let after = View::build(&wide, "", NOW);
+    let c = ctx(Palette::Dark, false);
+    for inner in 80..=220 {
+        let old = plan_columns(&before, &c, inner, 1);
+        let new = plan_columns(&after, &c, inner, 1);
+        assert!(
+            old.cols
+                .iter()
+                .map(|(col, _)| col)
+                .eq(new.cols.iter().map(|(col, _)| col)),
+            "{inner}: {:?} -> {:?}",
+            old.cols,
+            new.cols
+        );
+        assert!(new.end() <= inner);
+    }
+}
+
+#[test]
 fn a_wide_shared_host_pid_sets_the_pid_column_width() {
     // Rows with their own process have short PIDs; the second shared
     // host's PID is wider and must show whole on its host line.
