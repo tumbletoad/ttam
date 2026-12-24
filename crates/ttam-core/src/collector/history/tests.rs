@@ -99,7 +99,7 @@ fn after_turns(
             &mut snapshot,
             &HashMap::new(),
             gap,
-            &Held::default(),
+            Held::default(),
             &Paused::default(),
         );
     }
@@ -169,29 +169,31 @@ fn each_wait_keeps_its_own_request_when_the_session_resumes_and_ends() {
 }
 
 #[test]
-fn two_questions_on_successive_passes_are_two_waits() {
-    use Activity::{Idle, Unknown, Waiting, Working};
-    let snapshot = after_passes(&[
-        (100, false, Idle, Some(10)),
-        (200, false, Waiting, Some(150)),
-        (300, false, Waiting, None),
-        (400, false, Waiting, Some(350)),
-        (500, false, Waiting, Some(350)),
-        (600, false, Working, Some(520)),
-    ]);
-    assert_eq!(
-        stretches(&snapshot),
-        [
-            (Idle, 10),
-            (Waiting, 150),
-            (Unknown, 300),
-            (Waiting, 350),
-            (Working, 520),
-        ]
-    );
-    let events: Vec<_> = snapshot.events.iter().map(|e| (e.kind, e.at_ms)).collect();
-    assert_eq!(events, [(EventKind::State, 400), (EventKind::State, 200)]);
-    assert_eq!(snapshot.waits_begun, 2);
+fn two_questions_or_errors_on_successive_passes_are_two() {
+    use Activity::{Failed, Idle, Unknown, Waiting, Working};
+    for calls in [Waiting, Failed] {
+        let snapshot = after_passes(&[
+            (100, false, Idle, Some(10)),
+            (200, false, calls, Some(150)),
+            (300, false, calls, None),
+            (400, false, calls, Some(350)),
+            (500, false, calls, Some(350)),
+            (600, false, Working, Some(520)),
+        ]);
+        assert_eq!(
+            stretches(&snapshot),
+            [
+                (Idle, 10),
+                (calls, 150),
+                (Unknown, 300),
+                (calls, 350),
+                (Working, 520),
+            ]
+        );
+        let events: Vec<_> = snapshot.events.iter().map(|e| (e.kind, e.at_ms)).collect();
+        assert_eq!(events, [(EventKind::State, 400), (EventKind::State, 200)]);
+        assert_eq!(snapshot.calls, 2);
+    }
 }
 
 #[test]
@@ -288,7 +290,7 @@ fn a_question_seen_for_one_instant_stays_in_the_history() {
             }
             expected.extend([(Waiting, next), (Working, 350)]);
             assert_eq!(stretches(&snapshot), expected);
-            assert_eq!(snapshot.waits_begun, 2);
+            assert_eq!(snapshot.calls, 2);
             assert_eq!(snapshot.events.len(), 2);
         }
     }
@@ -801,7 +803,7 @@ fn a_session_that_ended_keeps_its_hour() {
                 held.rows.insert("c".into());
             }
             let gap = minute == 41;
-            history.record(&mut snapshot, &written, gap, &held, &Paused::default());
+            history.record(&mut snapshot, &written, gap, held, &Paused::default());
             let ago = |ms: u64| (ms - NOW) / 60_000;
             let did = |timeline: Vec<Stretch>| {
                 let did = timeline.iter().map(|s| (s.activity, ago(s.since_ms)));
@@ -981,7 +983,7 @@ fn an_account_tells_which_sessions_wrote_on_it() {
             &mut snapshot,
             &written,
             false,
-            &Held::default(),
+            Held::default(),
             &Paused::default(),
         );
         for (_, signed_in, expected) in cases.iter().filter(|(when, ..)| *when == minute) {
@@ -1038,7 +1040,7 @@ fn an_account_waits_for_the_second_reading_of_a_session_of_its_home() {
             &mut snapshot,
             &written.collect(),
             false,
-            &Held::default(),
+            Held::default(),
             &Paused::default(),
         );
         let (accounts, agents) = (&mut snapshot.account_usage, &snapshot.agents);
@@ -1088,7 +1090,7 @@ fn a_subagent_that_ends_after_its_session_tells_what_it_wrote() {
                 1 => &both,
                 _ => &HashMap::new(),
             };
-            history.record(&mut snapshot, written, false, &held, &Paused::default());
+            history.record(&mut snapshot, written, false, held, &Paused::default());
             let rows = snapshot.agents.into_iter();
             let rows = rows.map(|row| (row.id, row.usage.output_last_hour));
             let past = snapshot.ended_sessions.into_iter();
@@ -1129,7 +1131,7 @@ fn the_latest_hundred_sessions_that_ended_are_told() {
             &mut snapshot,
             &HashMap::new(),
             false,
-            &held,
+            held,
             &Paused::default(),
         );
         let told = snapshot.ended_sessions.into_iter().map(|past| past.row_id);
@@ -1177,12 +1179,22 @@ fn t3_row(id: &str, session: &str, pid: u32, kind: RowKind) -> Agent {
     }
 }
 
-/// A row begins to wait when it did not wait before or has a question that
+/// A row calls you when it did not before or has a question or an error that
 /// the provider dates later, and only once a pass has seen what there is.
 #[test]
-fn a_wait_begins_once_for_each_question() {
-    use Activity::{Idle, Suspended, Unknown, Waiting, Working};
-    let sessions = crate::demo::snapshot().agents;
+fn a_row_calls_once_for_each_question_and_error() {
+    use Activity::{Failed, Idle, Suspended, Unknown, Waiting, Working};
+    let mut sessions = crate::demo::snapshot().agents;
+    // The first session, resumed in another process.
+    sessions[7] = Agent {
+        id: "resumed".into(),
+        ..sessions[0].clone()
+    };
+    // One with its ID in another home.
+    sessions[8] = sessions[0].clone();
+    sessions[8].id = "in another home".into();
+    sessions[8].home_id = "another home".into();
+    sessions[8].conversation.home_id = "another home".into();
     let mut history = History::default();
     let mut begun = 0;
     for (at_ms, rows, expected, why) in [
@@ -1210,24 +1222,88 @@ fn a_wait_begins_once_for_each_question() {
         (14, vec![(0, Working, None)], 0, "answered"),
         (15, vec![(0, Waiting, None), (1, Waiting, None)], 2, "two"),
         (16, vec![(1, Idle, None)], 0, "one ended, one answered"),
-        (17, vec![(0, Waiting, None)], 1, "a new one that waits"),
+        (17, vec![(0, Waiting, None)], 0, "back with it"),
+        (18, vec![(0, Working, None)], 0, "answered again"),
+        (20, vec![(0, Failed, Some(19))], 1, "an error"),
+        (22, vec![(0, Waiting, Some(21))], 1, "a dialog after it"),
+        (23, vec![(0, Failed, Some(19))], 0, "the same error"),
+        (24, vec![(0, Suspended, None)], 0, "stopped with it"),
+        (25, vec![(0, Failed, Some(19))], 0, "the same error again"),
+        (27, vec![(0, Failed, Some(26))], 1, "the next turn's error"),
+        (29, vec![(0, Waiting, Some(28))], 1, "a question"),
+        (31, vec![(0, Failed, Some(30))], 1, "an error after it"),
+        (32, vec![(1, Idle, None)], 0, "ended"),
+        (
+            33,
+            vec![(0, Failed, Some(30))],
+            0,
+            "back with the same error",
+        ),
+        (34, vec![(0, Failed, Some(19))], 0, "an older error again"),
+        (35, vec![(2, Failed, Some(33))], 0, "a subagent that failed"),
+        (36, vec![(2, Waiting, None)], 1, "a subagent that asks"),
+        (37, vec![(5, Failed, Some(36))], 0, "one without its parent"),
+        (38, vec![(5, Waiting, Some(37))], 1, "one that asks"),
+        (39, vec![(6, Failed, Some(38))], 1, "a new one that failed"),
+        (
+            40,
+            vec![(1, Idle, None), (0, Failed, Some(39))],
+            1,
+            "back with another",
+        ),
+        (41, vec![(7, Failed, Some(39))], 0, "resumed with it"),
+        (43, vec![(7, Failed, Some(42))], 1, "its next error there"),
+        (44, vec![(1, Idle, None)], 0, "ended there"),
+        (45, vec![(0, Idle, None)], 0, "resumed, not read to its end"),
+        (
+            46,
+            vec![(0, Failed, Some(42))],
+            0,
+            "resumed with that error",
+        ),
+        (47, vec![(6, Failed, Some(42))], 1, "another session's"),
+        (48, vec![(8, Failed, Some(42))], 1, "another home's"),
+        (
+            90_000,
+            vec![(3, Failed, Some(2))],
+            0,
+            "resumed with its error",
+        ),
+        (90_002, vec![(3, Failed, Some(90_001))], 1, "its next error"),
+        (90_003, vec![(4, Idle, None)], 0, "not read to its end"),
+        (90_004, vec![(4, Failed, Some(2))], 0, "an error read late"),
+        (90_005, vec![(4, Idle, None)], 0, "answered"),
+        (90_006, vec![(4, Waiting, Some(2))], 1, "an old question"),
+        (
+            90_007,
+            vec![(4, Failed, None)],
+            1,
+            "an error without a date",
+        ),
+        (90_008, vec![(4, Failed, None)], 0, "the same one"),
+        (90_009, vec![(1, Idle, None)], 0, "ended with it"),
+        (90_010, vec![(4, Failed, None)], 0, "back with it"),
     ] {
         let mut snapshot = Snapshot::empty();
         snapshot.captured_at_ms = at_ms;
         for (index, activity, since_ms) in rows {
             let mut agent = sessions[index].clone();
             (agent.activity, agent.activity_since_ms) = (activity, since_ms);
+            agent.parent_id = (index == 2).then(|| "parent".into());
+            if index == 5 {
+                snapshot.unobserved_parents.insert(agent.id.clone());
+            }
             snapshot.agents.push(agent);
         }
         history.record(
             &mut snapshot,
             &HashMap::new(),
             false,
-            &Held::default(),
+            Held::default(),
             &Paused::default(),
         );
         begun += expected;
-        assert_eq!(snapshot.waits_begun, begun, "{at_ms}: {why}");
+        assert_eq!(snapshot.calls, begun, "{at_ms}: {why}");
     }
     let mut rows = sessions[..1].to_vec();
     rows[0].activity = Activity::Waiting;
@@ -1235,9 +1311,11 @@ fn a_wait_begins_once_for_each_question() {
         rows: HashSet::from([rows[0].id.clone()]),
         ..Held::default()
     };
-    history.observe(&[], 18, false, &held, &Paused::default());
-    history.observe(&rows, 19, false, &Held::default(), &Paused::default());
-    assert_eq!(history.waits_begun, begun, "one that a pass could not read");
+    history.observe(&rows, 90_011, false, &Held::default(), &Paused::default());
+    begun += 1;
+    history.observe(&[], 90_012, false, &held, &Paused::default());
+    history.observe(&rows, 90_013, false, &Held::default(), &Paused::default());
+    assert_eq!(history.calls, begun, "one that a pass could not read");
 }
 
 /// What T3 Code's state says of the thread `lead-session` while its

@@ -19,6 +19,9 @@ pub(crate) struct Held {
     pub(super) homes: HashSet<String>,
     pub(super) processes: HashSet<ProcessKey>,
     pub(super) rows: HashSet<String>,
+    /// See [`Snapshot::unobserved_parents`]: each is a child, although its row
+    /// names no parent.
+    orphans: HashSet<String>,
     /// The IDs of the homes the pass read.
     read: HashSet<String>,
 }
@@ -71,6 +74,8 @@ struct Seen {
     /// the ID of its turn the date tells it from another.
     error: Option<(String, Option<u64>)>,
     provider: Provider,
+    /// Of its conversation: the same in each process that resumes it.
+    session_id: String,
     model: Option<String>,
     effort: Option<String>,
     project: Option<String>,
@@ -120,7 +125,7 @@ const ENDED_MAX: usize = 100;
 enum Between {
     Observed,
     Gap,
-    Questions { read_ms: u64, next_ms: u64 },
+    Calls { read_ms: u64, next_ms: u64 },
 }
 
 /// What a row did up to the pass at `at_ms`, which read it as `seen`, after
@@ -133,16 +138,16 @@ fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, between: Between) -> Ve
     // The clock can have gone back.
     timeline.retain(|stretch| stretch.since_ms <= at_ms);
     let started_ms = seen.started_ms.filter(|&at| at <= at_ms).unwrap_or(0);
-    if let Between::Questions { read_ms, next_ms } = between {
-        // If the first question appeared at the scan itself, keep that
-        // observed millisecond. Adjacent questions leave no unknown time.
+    if let Between::Calls { read_ms, next_ms } = between {
+        // If the first question or error appeared at the scan itself, keep
+        // that observed millisecond. Adjacent ones leave no unknown time.
         let next_ms = next_ms.max(started_ms);
         let point = timeline.last().is_some_and(|s| s.since_ms == read_ms);
         let end_ms = read_ms + u64::from(point);
         if end_ms < next_ms {
             begin(&mut timeline, Activity::Unknown, end_ms);
         }
-        timeline.push(Stretch::new(Activity::Waiting, next_ms));
+        timeline.push(Stretch::new(seen.activity, next_ms));
     } else {
         let read_ms = old.map(|old| old.read_ms.min(at_ms));
         if let Some(read_ms) = read_ms.filter(|_| matches!(between, Between::Gap)) {
@@ -273,6 +278,14 @@ impl Seen {
         within(most, self.read_ms, at_ms)
     }
 
+    /// Whether the two rows show one error of one session.
+    fn same_error(&self, other: &Self) -> bool {
+        let errors = self.error.as_ref().zip(other.error.as_ref());
+        (self.provider, &self.home_id, &self.session_id)
+            == (other.provider, &other.home_id, &other.session_id)
+            && errors.is_some_and(|((id, _), (other, _))| id == other)
+    }
+
     fn event(&self, id: &str, kind: EventKind, at_ms: u64) -> Event {
         let name = &self.name;
         let message = match kind {
@@ -388,8 +401,8 @@ pub(crate) struct History {
     /// wrote has gone on to one above it.
     ended: Vec<(String, Seen)>,
     events: VecDeque<Event>,
-    /// See [`Snapshot::waits_begun`].
-    waits_begun: u64,
+    /// See [`Snapshot::calls`].
+    calls: u64,
 }
 
 impl History {
@@ -452,14 +465,16 @@ impl History {
         snapshot: &mut Snapshot,
         written: &HashMap<String, Written>,
         gap: bool,
-        held: &Held,
+        mut held: Held,
         paused: &Paused,
     ) {
-        self.observe(&snapshot.agents, snapshot.captured_at_ms, gap, held, paused);
+        held.orphans.clone_from(&snapshot.unobserved_parents);
+        let at_ms = snapshot.captured_at_ms;
+        self.observe(&snapshot.agents, at_ms, gap, &held, paused);
         self.read_output(written, snapshot.captured_at_ms);
         self.date(&mut snapshot.agents);
         snapshot.events = self.events();
-        snapshot.waits_begun = self.waits_begun;
+        snapshot.calls = self.calls;
         let ended = self.ended.iter().rev();
         snapshot.ended_sessions = ended
             .map(|(id, seen)| seen.told(id, self.hour_from_ms))
@@ -476,7 +491,8 @@ impl History {
     /// waits nor resumes, after [`GRACE`] for the handoff from its last
     /// delegate to its next turn while its host runs, and at once when it
     /// does not. A session that ended and has its row again goes on with its
-    /// hour too, as when its process opens another one for a while.
+    /// hour and its question or error too, as when its process opens another
+    /// one for a while.
     pub(crate) fn observe(
         &mut self,
         agents: &[Agent],
@@ -507,6 +523,7 @@ impl History {
                         id.map(|id| (id, at))
                     },
                     provider: a.provider,
+                    session_id: a.conversation.session_id.clone(),
                     model: a.model.clone(),
                     effort: a.effort.clone(),
                     project: a.project.clone(),
@@ -580,15 +597,14 @@ impl History {
             let old = previous.as_ref().and_then(|rows| rows.get(id));
             let parked = seen.thread.as_ref().and_then(|t| resumed.get(t));
             let left = parked.or_else(|| back.get(id));
-            let wait = old.or(parked).and_then(|row| row.wait);
-            let (wait, another) = Wait::after(wait, seen);
+            let before = old.or(left);
+            let (wait, asks) = Wait::after(before.and_then(|row| row.wait), seen);
             seen.wait = wait;
-            self.waits_begun += u64::from(another && previous.is_some());
             // A row can show one error more than once: a dialog, or a part of
             // its transcript still to be read, comes in between.
-            let turned = old.is_none_or(|old| old.activity != seen.activity);
+            let turned = before.is_none_or(|row| row.activity != seen.activity);
             let failed = seen.activity == Activity::Failed;
-            let known = old.or(parked).and_then(|row| row.error.clone());
+            let known = before.and_then(|row| row.error.clone());
             let fails = failed
                 && match (&seen.error, &known) {
                     // What went back to an earlier turn has its older error.
@@ -597,17 +613,31 @@ impl History {
                     }
                     _ => turned,
                 };
+            // What you resume in another process is another row.
+            let mut others = previous.iter().flat_map(HashMap::values);
+            let mut ended = self.ended.iter().map(|(_, row)| row);
+            let told = fails
+                && (others.any(|row| row.same_error(seen))
+                    || ended.any(|row| row.same_error(seen)));
             if !fails || seen.error.is_none() {
                 seen.error = known.or(seen.error.take());
             }
+            // An error of a subagent goes to the agent that started it. What is
+            // resumed shows the error it had before, and a long transcript can
+            // take some passes to be read to an old one.
+            let lately = |at| within(LATELY_MS, at, at_ms);
+            let child = seen.parent.is_some() || held.orphans.contains(id);
+            let news = !child && seen.since_ms.is_none_or(lately);
+            let calls = asks || fails && news && !told;
+            self.calls += u64::from(previous.is_some() && calls);
 
-            // Between two dated questions we know when the second began,
-            // but not when the first ended. Keep what the last pass saw.
+            // Between two dated questions or errors we know when the second
+            // began, but not when the first ended. Keep what the last pass saw.
             let between = match (old, seen.since_ms) {
                 (Some(last), Some(at))
-                    if another && last.activity == Activity::Waiting && at > last.read_ms =>
+                    if (asks || fails) && last.activity == seen.activity && at > last.read_ms =>
                 {
-                    Between::Questions {
+                    Between::Calls {
                         read_ms: last.read_ms,
                         next_ms: at,
                     }
@@ -620,7 +650,7 @@ impl History {
             if compare && seen.since_ms.is_none() {
                 seen.since_ms = seen.observed_since(old);
             }
-            seen.timeline = timeline(old.or(left), seen, at_ms, between);
+            seen.timeline = timeline(before, seen, at_ms, between);
             seen.output = match (old, left) {
                 (Some(old), _) => old.output.clone(),
                 (None, Some(left)) => left.output.resumed(),
@@ -630,7 +660,7 @@ impl History {
                 let kind = match old {
                     None if parked.is_some() => continue,
                     None => EventKind::Started,
-                    Some(_) if fails || matches!(between, Between::Questions { .. }) => {
+                    Some(_) if fails || matches!(between, Between::Calls { .. }) => {
                         EventKind::State
                     }
                     Some(_) if turned && !failed && seen.activity.is_event() => EventKind::State,

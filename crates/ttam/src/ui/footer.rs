@@ -32,14 +32,14 @@ pub(super) fn draw_footer(
     // Before the number of gaps: on the dashboard, the key that lists them.
     let mut gap_mark = seg("◐", t.s(Role::Yellow));
     // Its forms, the longest first.
-    let hint = if state.none_waits.is_some() {
+    let hint = if state.none_calls.is_some() {
         let what = if state.filter.trim().is_empty() {
             "session"
         } else {
             "match"
         };
         // Not every provider records that it waits.
-        let shown = format!("no {what} is shown waiting");
+        let shown = format!("no {what} is shown waiting or failed");
         Some(vec![shown, format!("no {what} waiting"), "◆0".into()])
     } else {
         settings_action
@@ -166,11 +166,11 @@ pub(super) fn draw_footer(
         if view.agent_rows > 0 {
             keys.push(("↑↓".into(), "select".into(), 9));
         }
-        if view.waiting().next().is_some() {
+        if let Some(shown) = view.calling() {
             // Before `E events`, which ranks the same, and shorter than the
             // keys that go before it: where it does not fit, none of them
             // would have.
-            keys.push(("w".into(), "waiting".into(), 6));
+            keys.push(("w".into(), shown.label().into(), 6));
         }
         keys.push(("/".into(), "filter".into(), 8));
         if !state.filter.is_empty() || state.selected_id.is_some() {

@@ -383,7 +383,7 @@ impl Collector {
             .same_accounts(&homes, &mut looks, &mut snapshot.account_usage);
         snapshot.captured_at_ms = captured;
         self.history
-            .record(&mut snapshot, &written, gap, &held, &paused);
+            .record(&mut snapshot, &written, gap, held, &paused);
         self.history.attribute(
             &mut snapshot.account_usage,
             &snapshot.agents,

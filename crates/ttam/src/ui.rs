@@ -93,7 +93,7 @@ pub struct UiOptions {
     pub plain: bool,
     pub layout: LayoutSettings,
     pub theme: String,
-    /// Ring the terminal's bell when a session starts to wait.
+    /// Ring the terminal's bell when a session starts to wait or fails.
     pub bell: bool,
     pub live_usage: LiveUsage,
     pub refresh_usage: Arc<AtomicBool>,
