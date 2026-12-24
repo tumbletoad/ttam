@@ -35,6 +35,8 @@ const VALUE_OPTIONS: &[&str] = &[
     "gemini-dir",
     "gemini_dir",
     "conversation",
+    "resume",
+    "r",
     "effort",
     "input-format",
     "json-schema",
@@ -246,6 +248,8 @@ mod tests {
         for (line, expected) in [
             (&["agy"][..], Mode::Cli),
             (&["agy", "--model", "acp"], Mode::Cli),
+            (&["agy", "--resume", "synthetic-id"], Mode::Cli),
+            (&["agy", "-r", "synthetic-id"], Mode::Cli),
             (&["agy", "-p=", "--output-format", "stream-json"], Mode::Cli),
             (&["agy", "--dangerously-skip-permissions"], Mode::Cli),
             (&["agy", "acp"], Mode::AcpServer { per_session: false }),
