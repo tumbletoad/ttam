@@ -821,15 +821,21 @@ pub(crate) mod fixture {
         fs::write(dir.join("summary.json"), summary.to_string()).unwrap();
     }
 
+    /// A session's kind as Grok CLI 1.0.116 writes it: `subagent`, `headless`
+    /// for one of `grok -p`, and none for one of the TUI.
+    pub(crate) fn session_kind(dir: &Path, kind: &str) {
+        let path = dir.join("summary.json");
+        let mut summary: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        summary["session_kind"] = json!(kind);
+        fs::write(path, summary.to_string()).unwrap();
+    }
+
     /// What Grok CLI 1.0.116 writes of a subagent: its session's kind, and in
     /// the folder of the session that started it what it was started for.
     pub(crate) fn subagent(root: &Path, dir: &Path, kind: &str, task: &str) {
         let id = dir.file_name().unwrap().to_str().unwrap();
-        let path = dir.join("summary.json");
-        let mut summary: serde_json::Value =
-            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        summary["session_kind"] = json!("subagent");
-        fs::write(path, summary.to_string()).unwrap();
+        session_kind(dir, "subagent");
         let meta = root.join("subagents").join(id);
         fs::create_dir_all(&meta).unwrap();
         let meta = meta.join("meta.json");
@@ -850,7 +856,7 @@ pub(crate) mod fixture {
 #[cfg(test)]
 mod tests {
     use super::super::held::REDISCOVER_AFTER;
-    use super::fixture::{TS, events, signals, start, subagent, summary, turn};
+    use super::fixture::{TS, events, session_kind, signals, start, subagent, summary, turn};
     use super::*;
     use crate::platform::{FileOwners, Holders};
     use serde_json::json;
@@ -1283,6 +1289,7 @@ mod tests {
         let child = f.session(CHILD, Some("A title"), Some("permission_prompt"));
         let lost = f.session(LOST, Some("Lost"), None);
         subagent(&root, &child, "explore", "Read the synthetic files");
+        session_kind(&root, "headless");
         // Of a session that another process runs.
         subagent(&elsewhere, &lost, "explore", "Not looked at");
         let (cli, other) = (
@@ -1307,8 +1314,10 @@ mod tests {
                 .find(|a| a.conversation.session_id == id);
             row.expect(id)
         };
-        assert_eq!(row(SESSION).parent_id, None);
-        assert_eq!(row(OTHER).parent_id, None);
+        for root in [SESSION, OTHER].map(row) {
+            assert_eq!(root.parent_id, None);
+            assert!(root.notes.is_empty(), "{:?}", root.notes);
+        }
         let child = row(CHILD);
         assert_eq!(child.parent_id.as_ref(), Some(&row(OTHER).id));
         assert_eq!(child.agent_type.as_deref(), Some("explore"));
