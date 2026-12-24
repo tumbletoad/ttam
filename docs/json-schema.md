@@ -400,13 +400,14 @@ of every row begins at the later pass at once.
 
 ### EndedSession
 
-A root row that ended, and that a collection last read within the hour: a session, or a subagent
-whose parent was gone before it. Any other row that ended has left what it wrote to a row above it.
-Add these to the root rows for what TTAM can tell of the sessions' last hour. In neither are:
+A root row that ended, and that a collection last read within the hour. A root row is a session, or
+a subagent whose parent is gone. Any other row that ends leaves what it wrote to a row above it.
+Add these to the root rows of `agents` for what TTAM can tell of the last hour. A root row is in
+neither list:
 
-- a T3 Code thread while it waits for its delegates without a process of its own;
-- a session while TTAM cannot tell whether it is still open, as when its home cannot be read;
-- the sessions that ended before the latest 100.
+- while TTAM cannot tell whether it is still open, as when its home cannot be read;
+- while it is a T3 Code thread that waits for its delegates without a process of its own;
+- when it ended before the latest 100.
 
 | Field | Type | Notes |
 |---|---|---|

@@ -1265,9 +1265,9 @@ async function changed(tab, dir) {
     {
       id: "projects",
       key: "P",
-      sums: "10 projects · worked ",
+      sums: "11 projects · worked ",
       sort: "wrote",
-      rows: 10,
+      rows: 11,
       sizes: [
         [1440, 900, "worked wrote share waited agents sessions folder", 21],
         [820, 1180, "worked wrote share waited agents sessions folder", 17],
