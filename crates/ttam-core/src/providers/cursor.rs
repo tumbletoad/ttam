@@ -1492,6 +1492,23 @@ mod tests {
         result.agents.into_iter().next().unwrap()
     }
 
+    /// The first process found holding it exited before the rows were made.
+    #[test]
+    fn a_chat_is_shown_through_its_first_holder_that_still_lives() {
+        let f = Fixture::new();
+        a_chat(&f, CHAT);
+        let (gone, lives) = (cli(&f.home), second(&f.home));
+        let held = [Held {
+            id: CHAT.into(),
+            dir: f.dir(BUCKET, CHAT),
+            holders: vec![gone.key, lives.key],
+            evidence: crate::platform::CURSOR_OWNER,
+        }];
+        let result = CursorCollector::new().collect(&f.home, std::slice::from_ref(&lives), &held);
+        let owners: Vec<ProcessKey> = result.agents.iter().map(|a| a.owner).collect();
+        assert_eq!(owners, [lives.key]);
+    }
+
     /// A second CLI of the fixture's home.
     fn second(home: &Home) -> ProcessInfo {
         ProcessInfo {

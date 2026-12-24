@@ -412,7 +412,10 @@ pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T
     crate::watch::progress();
     let file = fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
-    file.take(MAX_META).read_to_end(&mut bytes).ok()?;
+    file.take(MAX_META + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_META {
+        return None;
+    }
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -716,5 +719,16 @@ mod tests {
             has_sign(Err(Error::from(ErrorKind::PermissionDenied))),
             None
         );
+    }
+
+    #[test]
+    fn a_file_over_the_limit_is_not_read_as_what_stands_within_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("signals.json");
+        let whole = "{}".to_owned() + &" ".repeat(MAX_META as usize - 2);
+        fs::write(&path, &whole).unwrap();
+        assert!(read_json::<serde_json::Value>(&path).is_some());
+        fs::write(&path, whole + " ").unwrap();
+        assert!(read_json::<serde_json::Value>(&path).is_none());
     }
 }
