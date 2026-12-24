@@ -667,12 +667,16 @@ fn the_latest_peak_includes_new_questions_without_giving_them_elapsed_time() {
 }
 
 #[test]
-fn the_pause_chart_keeps_its_time_scale_as_a_wait_passes_a_minute() {
+fn the_pause_chart_keeps_its_scale_as_times_and_the_peak_change_width() {
     // At 59m59s both times take six cells. At 1h they take two.
-    let mut s = demo();
+    // A one-digit peak must leave room for the second digit too.
+    let sample = demo();
     let mut state = UiState::new();
-    key(&mut state, &s, KeyCode::Char('W'));
-    for elapsed in [3_599_999, 3_600_000] {
+    key(&mut state, &sample, KeyCode::Char('W'));
+    let all = sample.agents.len();
+    for (waiting, elapsed) in [(9, 3_599_999), (all, 3_599_999), (all, 3_600_000)] {
+        let mut s = sample.clone();
+        s.agents.truncate(waiting);
         for agent in &mut s.agents {
             agent.activity = Activity::Waiting;
             agent.timeline = vec![ttam_core::model::Stretch::new(
@@ -680,7 +684,7 @@ fn the_pause_chart_keeps_its_time_scale_as_a_wait_passes_a_minute() {
                 NOW - elapsed,
             )];
         }
-        let count = format!("peak {}", s.agents.len());
+        let count = format!("peak {waiting}");
         for (width, bars) in [
             (40, 0),
             (73, 0),
