@@ -198,11 +198,6 @@ pub(super) fn local_offset_seconds(at_ms: u64) -> i32 {
     {
         windows::utc_offset_seconds(at_ms).unwrap_or(0)
     }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = at_ms;
-        0
-    }
 }
 
 #[cfg(windows)]

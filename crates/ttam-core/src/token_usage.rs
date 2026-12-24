@@ -440,7 +440,7 @@ macro_rules! keyring {
         "the Credential Manager"
     };
 }
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
 macro_rules! keyring {
     () => {
         "the system keyring"
@@ -1183,7 +1183,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_period_is_told_to_the_nearest_minute() {
-        let minutes = |ms| period(Some(1_000), Some(1_000 + ms)).0;
+        let minutes = |ms: u64| period(Some(1_000), Some(1_000 + ms)).0;
         assert_eq!([89_999, 90_000].map(minutes), [Some(1), Some(2)]);
     }
 

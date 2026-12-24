@@ -28,7 +28,7 @@ macro_rules! keeps {
         "keeps"
     };
 }
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
 macro_rules! keeps {
     () => {
         "may keep"

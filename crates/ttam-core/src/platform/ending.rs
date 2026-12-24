@@ -144,10 +144,6 @@ pub fn ending_supported() -> bool {
     {
         macos::ending_supported()
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    {
-        false
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -157,18 +153,6 @@ pub use macos::Armed;
 
 #[cfg(windows)]
 pub use windows::Armed;
-
-/// A process checked to be the one a [`ProcessKey`] names, ready to be
-/// ended: none can be on this system.
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-pub enum Armed {}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-impl Armed {
-    pub fn end(self, _: Stop, _: std::time::Duration) -> TerminateReport {
-        match self {}
-    }
-}
 
 /// Every check before ending one process, identified by PID and native
 /// creation token, which is read again here; [`Armed::end`] then acts.
@@ -200,13 +184,6 @@ pub fn arm(key: ProcessKey) -> Result<Armed, TerminateReport> {
         #[cfg(windows)]
         {
             windows::arm(key)
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-        {
-            Err(TerminateReport {
-                outcome: Termination::Unsupported,
-                method: "none",
-            })
         }
     })
 }
@@ -278,12 +255,6 @@ fn process_now(key: ProcessKey) -> std::io::Result<Option<ProcessInfo>> {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn process_now(_: ProcessKey) -> std::io::Result<Option<ProcessInfo>> {
-    Ok(None)
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn read_again(key: ProcessKey, executable: PathBuf, args: &[std::ffi::OsString]) -> ProcessInfo {
     ProcessInfo {
         key,
