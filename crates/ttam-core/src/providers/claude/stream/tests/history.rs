@@ -149,7 +149,7 @@ fn a_record_partly_read_before_a_skip_is_examined_before_marks_lift() {
         );
         let newer = format!(
             "{}\n",
-            json!({"type":"assistant","timestamp":3000,"_pad":"x".repeat(2048),
+            json!({"type":"assistant","sessionId":SESSION,"agentId":"child","timestamp":3000,"_pad":"x".repeat(2048),
                     "message":{"id":"bbbb","model":"second-model","content":[],
                     "usage":{"input_tokens":200,"output_tokens":1}}})
         );
@@ -357,7 +357,7 @@ fn bootstrap_search_reads_the_call_cut_by_the_recent_sample() {
                 stream.update(&path, &mut Budget::default(), out);
                 assert_eq!(stream.data().usage.context_tokens, Some(1111));
             }
-            let newest = json!({"type":"assistant","timestamp":2000,"_pad":"x".repeat(size),
+            let newest = json!({"type":"assistant","sessionId":SESSION,"agentId":"child","timestamp":2000,"_pad":"x".repeat(size),
                 "message":{"id":"newest","model":"claude-opus-5-5","content":[],
                 "usage":{"input_tokens":58_890,"cache_read_input_tokens":1000,"cache_creation_input_tokens":100,"output_tokens":10}}});
             append(&path, &filler(1500, 40 * 1024));

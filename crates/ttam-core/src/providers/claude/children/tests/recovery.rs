@@ -107,7 +107,7 @@ fn consecutive_deferrals_never_show_the_old_context_or_model() {
     let old_call = format!(
         "{}
 ",
-        json!({"type":"assistant","timestamp":1800,"message":{"id":"old","model":"claude-opus-5-5",
+        json!({"type":"assistant","sessionId":SESSION,"agentId":"child","timestamp":1800,"message":{"id":"old","model":"claude-opus-5-5",
                 "content":[],"usage":{"input_tokens":1,"output_tokens":1}}})
     );
     let mut collector = observed_then_evicted(&path, &old_call);

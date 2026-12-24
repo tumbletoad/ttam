@@ -489,15 +489,10 @@ fn a_small_first_read_can_defer_the_date_without_counting_a_copy() {
         let f = Fixture::new();
         f.native("small", None, 2000, false);
         let path = f.session.join("subagents/agent-small.jsonl");
-        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
-        write!(
-            file,
-            "{}{}{suffix}",
-            filler(3000, 70_000),
-            filler(6000, 4000)
-        )
-        .unwrap();
-        drop(file);
+        append(
+            &path,
+            &(filler(3000, 70_000) + &filler(6000, 4000) + suffix),
+        );
         let mut stream = Stream::new(StreamKind::Transcript);
         let mut out = ProviderResult::default();
         let mut startup = roomy_startup();
@@ -890,8 +885,9 @@ fn over_limit_or_deferred_child_identity_never_comes_from_recent_tail() {
     let mut startup = roomy_startup();
     stream.update_scoped(&path, &mut Budget::default(), &mut startup, &mut out);
     assert_eq!(startup.headers.remaining, 0);
+    // Nor is the call at the end known to be this child's.
     assert_eq!(stream.state.first_at, None);
-    assert_eq!(stream.data().usage.input_tokens, Some(75));
+    assert_eq!(stream.data().usage.input_tokens, None);
     let mut next_startup = StartupBudget::default();
     stream.update_scoped(&path, &mut Budget::default(), &mut next_startup, &mut out);
     assert_eq!(
@@ -916,7 +912,7 @@ fn over_limit_or_deferred_child_identity_never_comes_from_recent_tail() {
     deferred.update_scoped(&path, &mut Budget::default(), &mut expired, &mut out);
     assert_eq!(expired.bytes_read(), 0);
     assert_eq!(deferred.state.first_at, None);
-    assert_eq!(deferred.data().usage.input_tokens, Some(75));
+    assert_eq!(deferred.data().usage.input_tokens, None);
 }
 
 #[test]

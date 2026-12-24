@@ -2,16 +2,10 @@ mod discovery;
 mod recovery;
 mod scheduling;
 
-use super::super::{
-    Candidate,
-    fixtures::*,
-    parent_key,
-    read::{RECENT_BYTES, STARTUP_BYTES},
-    stream::MAX_LINE,
-};
+use super::super::{Candidate, fixtures::*, parent_key, read::RECENT_BYTES, stream::MAX_LINE};
 use super::*;
 use crate::model::{
-    Activity, Conversation, Prompt, Provider, ProviderResult, RowKind, VerdictStatus, now_ms,
+    Activity, Agent, Conversation, Prompt, Provider, ProviderResult, RowKind, VerdictStatus, now_ms,
 };
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -264,10 +258,8 @@ impl Resumed {
     }
 
     fn rows_of(&self, collector: &mut ClaudeCollector) -> Vec<String> {
-        let processes = std::slice::from_ref(&self.0.process);
-        let result = collector.collect_with(&self.0.home, processes, &[], RESUMED_NOW);
         let mut rows = Vec::new();
-        for a in result.agents.iter().filter(|a| a.child_id.is_some()) {
+        for a in self.agents_of(collector) {
             // The row says so where its run did not begin in this process.
             let (id, since) = (a.child_id.as_ref().unwrap(), a.started_at_ms.unwrap());
             let sent_on = a.evidence.contains("a record of it since");
@@ -278,6 +270,13 @@ impl Resumed {
         rows.sort();
         rows
     }
+
+    fn agents_of(&self, collector: &mut ClaudeCollector) -> Vec<Agent> {
+        let processes = std::slice::from_ref(&self.0.process);
+        let mut result = collector.collect_with(&self.0.home, processes, &[], RESUMED_NOW);
+        result.agents.retain(|a| a.child_id.is_some());
+        result.agents
+    }
 }
 
 const RESUMED_NOW: u64 = 10_000_000;
@@ -286,6 +285,13 @@ const LATELY: u64 = RESUMED_NOW - 60_000;
 
 fn message(session: &str, child: &str, at: u64, len: usize) -> Value {
     json!({"type":"user","sessionId":session,"agentId":child,"message":{"content":"s".repeat(len)},"timestamp":at})
+}
+
+fn call(session: &str, child: &str, at: u64, tool: &str, len: usize) -> Value {
+    json!({"type":"assistant","sessionId":session,"agentId":child,"timestamp":at,"message":{
+        "id":format!("{tool} {at}"),"model":format!("model of {tool}"),
+        "usage":{"input_tokens":7,"output_tokens":30},
+        "content":[{"type":"text","text":"s".repeat(len)},{"type":"tool_use","name":tool}]}})
 }
 
 #[test]
@@ -306,23 +312,36 @@ fn a_subagent_that_a_resumed_session_sends_on_shows_again() {
 }
 
 #[test]
-fn only_its_own_records_show_that_a_subagent_was_sent_on_and_when() {
-    let s = Resumed::new("sent");
-    let mut kept = ClaudeCollector::new();
-    let others = || {
-        s.write("sent", message(SESSION, "other", LATELY, 4));
-        s.write("sent", message("other", "sent", LATELY, 4));
-        s.write("sent", json!({"timestamp":LATELY}));
-    };
-    others();
-    assert!(s.rows_of(&mut kept).is_empty() && s.rows().is_empty());
-    s.write("sent", message(SESSION, "sent", 3500, 9));
-    others();
-    let sent = ["sent 3000 3500 Unknown"];
-    assert_eq!(s.rows_of(&mut kept), sent);
-    others();
-    assert_eq!(s.rows_of(&mut kept), sent);
-    assert_eq!(s.rows(), sent);
+fn only_its_own_records_say_anything_about_a_subagent() {
+    for len in [9, RECENT_BYTES] {
+        let s = Resumed::new("sent");
+        let others = || {
+            s.write("sent", call(SESSION, "other", LATELY, "Edit", len));
+            s.write("sent", call("other", "sent", LATELY, "Edit", len));
+            s.write("sent", json!({"timestamp":LATELY}));
+        };
+        others();
+        let mut kept = ClaudeCollector::new();
+        assert!(s.rows_of(&mut kept).is_empty() && s.rows().is_empty());
+        s.write("sent", call(SESSION, "sent", 3500, "Read", 9));
+        others();
+        // A tool and the sum are of what was read, and not of what was only
+        // searched for the newest record, model and context.
+        let read = (Some("Read".to_owned()), Some(30));
+        for (mut collector, read) in [
+            (kept, read.clone()),
+            (
+                ClaudeCollector::new(),
+                if len == 9 { read } else { (None, None) },
+            ),
+        ] {
+            assert_eq!(s.rows_of(&mut collector), ["sent 3000 3500 Unknown"]);
+            let agent = s.agents_of(&mut collector).remove(0);
+            assert_eq!((agent.last_tool, agent.usage.output_tokens), read, "{len}");
+            assert_eq!(agent.model.as_deref(), Some("model of Read"));
+            assert_eq!(agent.usage.context_tokens, Some(37));
+        }
+    }
 }
 
 #[test]
@@ -334,8 +353,6 @@ fn a_large_record_shows_that_a_subagent_was_sent_on() {
         assert!(s.rows_of(&mut kept).is_empty());
         for at in [3500, LATELY] {
             s.write("sent", message(SESSION, "sent", at, len));
-            // An older record behind it does not hide it.
-            s.write("sent", message(SESSION, "sent", 2500, 9));
             let activity = if at == LATELY { "Working" } else { "Unknown" };
             let sent = [format!("sent 3000 {at} {activity}")];
             assert_eq!(s.rows_of(&mut kept), sent, "{len}");
@@ -349,6 +366,44 @@ fn a_large_record_shows_that_a_subagent_was_sent_on() {
 }
 
 #[test]
+fn older_records_written_again_do_not_hide_that_a_subagent_was_sent_on() {
+    for len in [RECENT_BYTES / 8, 2 * RECENT_BYTES] {
+        for looked in [false, true] {
+            let s = Resumed::new("sent");
+            let mut kept = ClaudeCollector::new();
+            s.write("sent", message(SESSION, "sent", 3500, 9));
+            assert_eq!(s.rows_of(&mut kept), ["sent 3000 3500 Unknown"]);
+            s.write("sent", message(SESSION, "sent", LATELY, 9));
+            let working = [format!("sent 3000 {LATELY} Working")];
+            if looked {
+                assert_eq!(s.rows_of(&mut kept), working);
+            }
+            for at in 2200..2212 {
+                s.write("sent", call(SESSION, "sent", at, "Read", len));
+            }
+            assert_eq!(s.rows_of(&mut kept), working, "{len} {looked}");
+            assert_eq!(s.rows(), working, "{len}");
+        }
+    }
+}
+
+#[test]
+fn a_record_counts_once_all_of_it_is_written() {
+    for len in [9, 2 * RECENT_BYTES] {
+        let s = Resumed::new("sent");
+        let transcript = s.0.session.join("subagents/agent-sent.jsonl");
+        let line = format!("{}\n", message(SESSION, "sent", 3500, len));
+        let mut kept = ClaudeCollector::new();
+        for part in [&line[..5], &line[5..line.len() - 5]] {
+            append(&transcript, part);
+            assert!(s.rows_of(&mut kept).is_empty() && s.rows().is_empty());
+        }
+        append(&transcript, &line[line.len() - 5..]);
+        assert_eq!(s.rows_of(&mut kept), ["sent 3000 3500 Unknown"], "{len}");
+    }
+}
+
+#[test]
 fn many_subagents_sent_on_with_large_records_all_show() {
     let s = Resumed::new("c0");
     let ids: Vec<String> = (0..22).map(|n| format!("c{n}")).collect();
@@ -356,55 +411,44 @@ fn many_subagents_sent_on_with_large_records_all_show() {
         s.0.native(id, None, 2000, false);
     }
     let mut kept = ClaudeCollector::new();
-    for (at, len) in [(3500, 900_000), (LATELY, 900_000)] {
+    for at in [3500, LATELY] {
         for id in &ids {
-            s.write(id, message(SESSION, id, at, len));
+            s.write(id, message(SESSION, id, at, 900_000));
         }
         // One pass reads no more than its allowance.
-        let first = s.rows_of(&mut kept);
-        let shown = |rows: &[String]| {
-            let at = format!(" 3000 {at} ");
-            rows.iter().filter(|row| row.contains(&at)).count()
-        };
-        assert!(shown(&first) < ids.len());
-        assert_eq!(shown(&s.rows_of(&mut kept)), ids.len());
+        let shown = (0..4).map(|_| {
+            let rows = s.rows_of(&mut kept);
+            rows.iter()
+                .filter(|row| row.contains(&format!(" 3000 {at} ")))
+                .count()
+        });
+        let shown: Vec<usize> = shown.collect();
+        assert!(shown[0] < 22 && shown[3] == 22, "{shown:?}");
     }
 }
 
 #[test]
-fn a_transcript_is_read_on_where_the_last_pass_ended() {
+fn a_record_counts_for_the_process_and_the_transcript_it_was_written_in() {
     let mut s = Resumed::new("sent");
     let mut kept = ClaudeCollector::new();
-    s.write("sent", message(SESSION, "other", 3500, 900_000));
-    let read = |s: &Resumed, kept: &mut ClaudeCollector| {
-        let shown = s.rows_of(kept);
-        (shown, STARTUP_BYTES - kept.startup.headers.remaining)
-    };
-    let (shown, first) = read(&s, &mut kept);
-    assert!(shown.is_empty() && first > 900_000, "{first}");
-    assert_eq!(read(&s, &mut kept), (vec![], 0));
     s.write("sent", message(SESSION, "sent", 3600, 9));
-    let (shown, more) = read(&s, &mut kept);
-    assert_eq!(shown, ["sent 3000 3600 Unknown"]);
-    assert!(more < 1000, "{more}");
-    // A record of this process does not count for the next one.
+    assert_eq!(s.rows_of(&mut kept), ["sent 3000 3600 Unknown"]);
     s.0.process.key.started += 1;
     s.0.process.started_at_ms = 4000;
     assert!(s.rows_of(&mut kept).is_empty());
     s.0.process.started_at_ms = 3000;
     assert_eq!(s.rows_of(&mut kept).len(), 1);
-    // Nor does one of a transcript that another took the place of.
     s.0.native("sent", None, 2000, false);
     assert!(s.rows_of(&mut kept).is_empty());
 }
 
 #[test]
-fn a_subagent_of_this_process_stays_whatever_its_newest_records_date() {
+fn a_subagent_of_this_process_shows_its_newest_record_wherever_that_stands() {
     let s = Resumed::new("old");
     s.0.native("new", None, 4500, false);
     s.write("new", message(SESSION, "new", 4700, 2 * RECENT_BYTES));
     s.write("new", message(SESSION, "new", 2000, 9));
-    assert_eq!(s.rows().len(), 1);
+    assert_eq!(s.rows(), ["new 4500 4700 Unknown"]);
 }
 
 #[test]

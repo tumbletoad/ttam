@@ -344,7 +344,7 @@ impl ClaudeCollector {
         let NativeChild { path, id, meta } = child;
         let id = id.as_str();
         let generation = self.generation;
-        let mut data = self.scan(&transcript, StreamKind::Transcript, generation, budget, out);
+        let data = self.scan(&transcript, StreamKind::Transcript, generation, budget, out);
         // The first identity-bearing transcript record is the run-start
         // evidence. The metadata mtime only affects read order.
         let Some(started) = data.first_at.filter(|_| {
@@ -369,12 +369,7 @@ impl ClaudeCollector {
         // on, which then writes to its old transcript again.
         let live_since = root.process.started_by_ms();
         let earlier = started < live_since;
-        let sent_on = if earlier {
-            self.ran_since(&transcript, &root.session, id, live_since)
-        } else {
-            None
-        };
-        if earlier && sent_on.is_none() {
+        if earlier && data.last_at.is_none_or(|at| at < live_since) {
             warn(
                 out,
                 "unfinished native candidate predates live parent incarnation; resumed-run liveness is unknown",
@@ -388,9 +383,6 @@ impl ClaudeCollector {
                 },
             ));
             return None;
-        }
-        if earlier {
-            data.last_at = sent_on;
         }
         let parent = meta.parent_agent_id.or(data.parent_agent_id.clone());
         let mut agent = child_agent(
