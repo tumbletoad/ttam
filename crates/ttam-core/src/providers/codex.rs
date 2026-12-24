@@ -639,7 +639,7 @@ fn context_details(mut verdict: Verdict, agent: &Agent) -> Verdict {
 fn clean_metadata(value: String, max: usize) -> Option<String> {
     let clean: String = value.chars().filter(|c| !c.is_control()).collect();
     let clean = bounded(clean.trim().to_owned(), max);
-    (!clean.is_empty()).then_some(clean)
+    (!crate::model::line_text(&clean).trim().is_empty()).then_some(clean)
 }
 
 fn project_basename(project: &str) -> Option<String> {

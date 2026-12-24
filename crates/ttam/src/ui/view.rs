@@ -5,7 +5,7 @@ use super::{
     QUIET_AFTER_MS,
     plain::lasted,
     table::model_text,
-    text::{plural, surface_text, tool_label},
+    text::{clean, plural, surface_text, tool_label},
     theme::Role,
     tree::{self, AgentRow},
 };
@@ -189,7 +189,7 @@ pub(super) struct View<'a> {
 
 impl<'a> View<'a> {
     pub(super) fn build(s: &'a Snapshot, filter: &str, at_ms: u64) -> Self {
-        let query = filter.trim().to_lowercase();
+        let query = as_shown(filter);
         let shown: Vec<Shown> = s.agents.iter().map(|a| Shown::of(a, at_ms)).collect();
         let parents = tree::parents(&s.agents);
         let recorded = |i: usize| recorded_at(&s.agents[i]);
@@ -477,7 +477,7 @@ pub(super) fn matching_agent<'a>(
     at_ms: u64,
 ) -> Option<&'a Agent> {
     let agent = snapshot.agents.iter().find(|a| a.id == id)?;
-    let query = filter.trim().to_lowercase();
+    let query = as_shown(filter);
     (query.is_empty() || matches_filter(agent, Shown::of(agent, at_ms), &query)).then_some(agent)
 }
 
@@ -521,7 +521,12 @@ pub(super) fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
     matches_words(query, &labels)
 }
 
+/// Text as a filter compares it: what a line shows of it, in lower case.
+fn as_shown(text: &str) -> String {
+    clean(text).trim().to_lowercase()
+}
+
 fn matches_words(query: &str, labels: &[&str]) -> bool {
-    let labels = labels.join(" ").to_lowercase();
+    let labels = as_shown(&labels.join(" "));
     query.split_whitespace().all(|term| labels.contains(term))
 }

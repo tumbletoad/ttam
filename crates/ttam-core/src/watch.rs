@@ -969,7 +969,7 @@ mod tests {
     #[test]
     fn a_subject_is_shown_on_one_line_and_bounded() {
         let mut marks = Marks::default();
-        let odd = Path::new("/srv/share/a\nline\u{7f}\u{2028}.codex");
+        let odd = Path::new("/srv/share/a\nline\u{202e}\u{7f}\u{2028}.codex");
         marks.enter(Some(Subject::Folder(odd)));
         let stall = marks.stall(Duration::ZERO, Instant::now()).unwrap();
         assert!(

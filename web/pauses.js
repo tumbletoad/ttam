@@ -1,6 +1,6 @@
 // PAUSES as the terminal writes it (crates/ttam/src/ui/pauses.rs): each
 // wait, error or suspension in the last hour, including sessions that ended.
-import { PAUSE, SHOWN, projectOf, providerOf, providerRole, requestLabel, shortAge, shownOf, stateOf } from "./agents.js";
+import { PAUSE, SHOWN, matchesWords, projectOf, providerOf, providerRole, requestLabel, shortAge, shownOf, stateOf } from "./agents.js";
 import { cardTitle } from "./cards.js";
 import { clean, plural, seg, shortPath, trim } from "./cells.js";
 import { concurrent, lasted, stretchesOf } from "./timeline.js";
@@ -47,8 +47,7 @@ function pausesOf(table, end, demo) {
   table.snapshot.ended_sessions.forEach((session, index) => {
     if (table.filtered) {
       const provider = providerOf(table.providers, session.provider).label;
-      const labels = [session.name, provider, session.project, session.worktree_of, "▼ ended"].join(" ").toLowerCase();
-      if (!table.words.every((word) => labels.includes(word))) return;
+      if (!matchesWords(table.words, [session.name, provider, session.project, session.worktree_of, "▼ ended"])) return;
     }
     add(session, table.snapshot.agents.length + index);
   });

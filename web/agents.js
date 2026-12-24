@@ -186,13 +186,13 @@ export function labelRest(label, name) {
 }
 
 /**
- * Whether every word of `query` is somewhere in what an agent's record or its
+ * Whether every one of `words` is somewhere in what an agent's record or its
  * row says (crates/ttam/src/ui/view.rs, matches_filter).
  * @param {Agent} agent @param {Shown} shown @param {string} provider Its label. @param {readonly string[]} words
  */
 function matches(agent, shown, provider, words) {
   const { model, last_tool: tool, failure, surface } = agent;
-  const said = [
+  return matchesWords(words, [
     agent.name,
     provider,
     agent.profile,
@@ -213,8 +213,15 @@ function matches(agent, shown, provider, words) {
     tool === null ? null : toolLabel(tool),
     failure === null ? null : failureLabel(failure),
     asksOf(agent),
-  ];
-  const text = said.map((part) => part ?? "").join(" ").toLowerCase();
+  ]);
+}
+
+/** Text as a filter compares it: what a line shows of it, in lower case. @param {string} text */
+const asShown = (text) => clean(text).toLowerCase();
+
+/** Whether every one of `words`, a table's, is somewhere in what `said` shows. @param {readonly string[]} words @param {readonly (string | number | null | undefined)[]} said */
+export function matchesWords(words, said) {
+  const text = asShown(said.join(" "));
   return words.every((word) => text.includes(word));
 }
 
@@ -334,7 +341,7 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs, filter = "") {
     return own !== null && parent !== undefined && surfaceText(agentAt(parent).surface) === own ? null : own;
   });
 
-  const words = filter.toLowerCase().split(/\p{White_Space}+/u).filter((word) => word !== "");
+  const words = asShown(filter).split(/\p{White_Space}+/u).filter((word) => word !== "");
   const found = new Set(agents.flatMap((agent, index) => (words.length === 0 || matches(agent, /** @type {Shown} */ (shown[index]), providerOf(providers, agent.provider).label, words) ? [index] : [])));
   /** Those above a match in its home's tree, which show where it belongs. @type {Set<number>} */
   const parentsOnly = new Set();

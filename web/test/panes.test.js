@@ -208,7 +208,7 @@ test("ended PAUSES keep the last sighting in the peak and filter by the fields s
   const end = snapshot.captured_at_ms;
   const last = end - 60_000;
   const ended = snapshot.ended_sessions.map((session, i) => ({
-    ...session, name: i === 0 ? "Archive" : "Copy", project: "/work/report", worktree_of: "/src/calendar",
+    ...session, name: i === 0 ? "Arch\u202eive" : "Copy", project: "/work/report", worktree_of: "/src/calendar",
     last_seen_ms: last, timeline: [{ activity: "waiting", since_ms: last, waiting_for: null }],
   }));
   assert.equal(ended.length, 2);

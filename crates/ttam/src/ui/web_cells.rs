@@ -637,8 +637,8 @@ fn worked() -> Snapshot {
 fn written() -> Snapshot {
     let mut s = worked();
     s.agents[0].name =
-        " A \u{202e}name\u{7}that\u{2066} is\u{61c} cut\u{200f}, with 漢字漢字 ".into();
-    s.ended_sessions[0].name = "\u{85}ended long ago in a home".into();
+        " A \u{202e}name\u{7}that\u{2066} is\u{61c} c\u{200f}ut, with 漢字漢字 ".into();
+    s.ended_sessions[0].name = "\u{85}c\u{202e}ut off long ago in a home".into();
     s.agents[3].name = "zeta, last by name".into();
     let open = s.agents.iter().map(|agent| agent.id.clone());
     let ended = s.ended_sessions.iter().map(|one| one.row_id.clone());
@@ -2026,6 +2026,10 @@ fn cases() -> Vec<Case> {
         filtered("a filter that finds sessions and subagents", "gpt WORKING"),
         filtered("a filter that finds subagents alone", "haiku low scout"),
         filtered("a filter that finds nothing", "zz"),
+        Case {
+            filter: "cu\u{2069}t",
+            ..case("a filter that finds a name as shown", "written", NOW, 0)
+        },
     ]
 }
 

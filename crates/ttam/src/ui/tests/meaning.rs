@@ -261,8 +261,9 @@ fn hosted_codex_threads_are_never_called_detached() {
 #[test]
 fn plain_output_is_escape_free_with_human_ages() {
     let mut s = demo();
-    let hostile = "synthetic\u{1b}]0;title\u{7}\r\n\t\u{202e}\u{2066}\u{200f}value";
-    let steers = |c: char| c.is_control() || matches!(c, '\u{202e}' | '\u{2066}' | '\u{200f}');
+    let directs = "\u{61c}\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
+    let hostile = &format!("synthetic\u{1b}]0;title\u{7}\r\n\t{directs}value");
+    let steers = |c: char| c.is_control() || directs.contains(c);
     s.host = hostile.into();
     s.agents[0].name = hostile.into();
     s.agents[0].project = Some(hostile.into());
