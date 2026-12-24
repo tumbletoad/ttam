@@ -20,5 +20,5 @@
  │       Terminal columns from which they may use three columns, 40 to 1000   │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
  │ 0-9 type, 40 to 1000  Backspace erase  Enter accept  Esc cancel            │ 
- ╰─────────────────────────────────────────────────────────── 24–38 of 120 ↕ ─╯ 
+ ╰─────────────────────────────────────────────────────────── 23–37 of 119 ↕ ─╯ 
    q  quit    Esc  cancel                       ◐ 2 coverage gaps · scan 38 ms  

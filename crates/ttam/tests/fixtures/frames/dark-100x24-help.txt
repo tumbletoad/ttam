@@ -10,8 +10,7 @@
  │ ↑↓ j k       select a session; DETAILS shows it and the list scrolls with it                   │ 
  │ PgUp PgDn    move one page                                                                     │ 
  │ Home End     first or last session                                                             │ 
- │ w            next session shown waiting, or failed where none waits, and after the last one    │ 
- │              the first                                                                         │ 
+ │ w            next session shown waiting, else failed, and after the last one the first         │ 
  │ W            pauses in the last hour and time waiting together. Pick a pause with ↑↓, then     │ 
  │              Enter to select its session                                                       │ 
  │ /            match words across name, project, branch, model, effort, state, provider,         │ 
@@ -20,5 +19,6 @@
  │ Esc          clear the filter, close a panel, or clear the selection, which hides DETAILS      │ 
  │ Enter        full details for the selected session. End shows its last hour                    │ 
  │ ← →          in full DETAILS, compare the previous or next matching session                    │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 89 ↓ ─╯ 
+ │ R            hosts and helpers by CPU. Tab for memory. R or Esc returns                        │ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 88 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  
