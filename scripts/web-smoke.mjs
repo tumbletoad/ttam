@@ -1210,6 +1210,14 @@ async function changed(tab, dir) {
     check(spare <= 1, `${width}px: TIMELINE's columns fill it (${spare} px left)`);
     const drawn = await evaluate(tab, strips);
     check(drawn.length > 0 && drawn.every((/** @type {any} */ n) => n === cells), `${width}px: TIMELINE draws each row's hour whole in ${cells} cells (${[...new Set(drawn)].join(" ")})`);
+    const peaks = await evaluate(tab, `(() => {
+      const strip = document.querySelector("#timeline .t-total .t-strip");
+      const bars = [...strip.querySelectorAll(".work-minutes > span")].map((e) => e.getBoundingClientRect());
+      const axis = [...document.querySelectorAll("#timeline .t-head .long, #timeline .t-head .full, #timeline .t-head .short")].find((e) => e.checkVisibility()).getBoundingClientRect();
+      return bars.length === 60 && bars.every((bar) => bar.width > 0) &&
+        Math.abs(bars[0].left - axis.left) <= 1 && Math.abs(bars.at(-1).right - axis.right) <= 1 && strip.scrollWidth <= strip.clientWidth + 1;
+    })()`);
+    check(peaks, `${width}px: TIMELINE's sixty work peaks line up with the hour`);
     if (dir !== undefined) {
       await evaluate(tab, `document.getElementById("timeline-pane").scrollIntoView()`);
       await capture(tab, join(dir, `web-dark-${width}x${height}-timeline.png`));

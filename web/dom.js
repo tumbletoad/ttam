@@ -704,12 +704,14 @@ export function createDom(doc, at) {
       const [sessions = [], ...totals] = text.total;
       children.push({
         key: "total",
-        said: JSON.stringify(text.total),
+        said: JSON.stringify([text.total, text.minutes]),
         make: () => {
           const name = holding("th", "cell t-name", sessions);
           name.setAttribute("scope", "row");
           name.title = textOf(sessions);
-          return row("t-total", [name, element("td", "cell t-strip"), ...totalsOf("td", totals.length === 0 ? undefined : totals)]);
+          const strip = element("td", "cell t-strip");
+          if (text.minutes) strip.replaceChildren(minuteChart(text.minutes, "working"));
+          return row("t-total", [name, strip, ...totalsOf("td", totals.length === 0 ? undefined : totals)]);
         },
       });
     }
@@ -721,23 +723,26 @@ export function createDom(doc, at) {
     );
   }
 
-  /** @param {readonly number[]} minutes */
-  function waitChart(minutes) {
+  /** @param {readonly number[]} minutes @param {"working" | "waiting"} state */
+  function minuteChart(minutes, state) {
+    const working = state === "working";
     const peak = Math.max(...minutes);
     const ago = minutes.length - 1 - minutes.lastIndexOf(peak);
     const last = ago === 0 ? "in the last minute" : `between ${ago} and ${ago + 1} minutes ago`;
-    const chart = element("span", "wait-chart", "img");
-    chart.setAttribute("aria-label", `Most sessions waiting at once in each minute of the hour. The peak of ${peak} occurred most recently ${last}.`);
-    const bars = element("span", "wait-minutes");
+    const bars = element("span", working ? "work-minutes" : "wait-minutes");
+    const chart = working ? bars : element("span", "wait-chart");
+    chart.setAttribute("role", "img");
+    chart.setAttribute("aria-label", `Most sessions ${state} at once in each minute of the hour. The peak of ${peak} occurred most recently ${last}.`);
+    const color = working ? "r-green" : "r-yellow";
     bars.replaceChildren(...minutes.map((count, i) => {
-      const bar = element("span", count ? "r-yellow" : "r-track");
+      const bar = element("span", count ? color : "r-track");
       if (count) bar.style.height = `${Math.max(14, 100 * count / peak)}%`;
       const before = minutes.length - 1 - i;
       const when = before === 0 ? "Last minute" : `${before}–${before + 1} min ago`;
-      bar.title = `${when} · peak ${count} waiting`;
+      bar.title = `${when} · peak ${count} ${state}`;
       return bar;
     }));
-    chart.replaceChildren(span(["−1h", "dim"]), bars, span(["now", "dim"]));
+    if (!working) chart.replaceChildren(span(["−1h", "dim"]), bars, span(["now", "dim"]));
     return chart;
   }
 
@@ -748,7 +753,7 @@ export function createDom(doc, at) {
     const parts = titleParts(text?.head ?? []);
     if (text?.rows.length && text.minutes) {
       const { minutes } = text;
-      parts.push({ key: "minutes", said: JSON.stringify(minutes), make: () => waitChart(minutes) });
+      parts.push({ key: "minutes", said: JSON.stringify(minutes), make: () => minuteChart(minutes, "waiting") });
     }
     pausesHead = sync(at.pausesHead, pausesHead, parts);
     /** @param {(column: typeof PAUSE_COLUMNS[number], index: number) => HTMLElement} cell */
