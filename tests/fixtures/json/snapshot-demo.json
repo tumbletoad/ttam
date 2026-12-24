@@ -129,7 +129,6 @@
         "output_since_start": 12400,
         "output_last_hour": 16400,
         "output_counted_since_ms": 1794381480000,
-        "output_by_home": [],
         "context_capacity_source": "statusline cache context_window_size for this session"
       },
       "notes": [
@@ -193,7 +192,6 @@
         "output_since_start": 3100,
         "output_last_hour": 4000,
         "output_counted_since_ms": 1794385200000,
-        "output_by_home": [],
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
@@ -257,7 +255,6 @@
         "output_since_start": 900,
         "output_last_hour": 900,
         "output_counted_since_ms": 1794385560000,
-        "output_by_home": [],
         "context_capacity_source": "statusline cache context_window_size for this session"
       },
       "notes": [
@@ -321,7 +318,6 @@
         "output_since_start": null,
         "output_last_hour": null,
         "output_counted_since_ms": null,
-        "output_by_home": [],
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
@@ -386,7 +382,6 @@
         "output_since_start": 0,
         "output_last_hour": 0,
         "output_counted_since_ms": 1794367800000,
-        "output_by_home": [],
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
@@ -479,7 +474,6 @@
         "output_since_start": 2200,
         "output_last_hour": 2200,
         "output_counted_since_ms": 1794383100000,
-        "output_by_home": [],
         "context_capacity_source": "statusline cache context_window_size for this session"
       },
       "notes": [
@@ -543,7 +537,6 @@
         "output_since_start": 0,
         "output_last_hour": 0,
         "output_counted_since_ms": 1794376800000,
-        "output_by_home": [],
         "context_capacity_source": "statusline cache context_window_size for this session"
       },
       "notes": [
@@ -614,7 +607,6 @@
         "output_since_start": null,
         "output_last_hour": null,
         "output_counted_since_ms": null,
-        "output_by_home": [],
         "context_capacity_source": null
       },
       "notes": [
@@ -683,7 +675,6 @@
         "output_since_start": null,
         "output_last_hour": null,
         "output_counted_since_ms": null,
-        "output_by_home": [],
         "context_capacity_source": null
       },
       "notes": [
@@ -783,7 +774,6 @@
         "output_since_start": 8700,
         "output_last_hour": 8700,
         "output_counted_since_ms": 1794380400000,
-        "output_by_home": [],
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -847,7 +837,6 @@
         "output_since_start": null,
         "output_last_hour": null,
         "output_counted_since_ms": null,
-        "output_by_home": [],
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -911,7 +900,6 @@
         "output_since_start": 5100,
         "output_last_hour": 0,
         "output_counted_since_ms": 1794370800000,
-        "output_by_home": [],
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -979,7 +967,6 @@
         "output_since_start": null,
         "output_last_hour": null,
         "output_counted_since_ms": null,
-        "output_by_home": [],
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -1043,7 +1030,6 @@
         "output_since_start": null,
         "output_last_hour": null,
         "output_counted_since_ms": null,
-        "output_by_home": [],
         "context_capacity_source": null
       },
       "notes": [
@@ -1160,7 +1146,6 @@
         "output_since_start": 2600,
         "output_last_hour": 2600,
         "output_counted_since_ms": 1794376200000,
-        "output_by_home": [],
         "context_capacity_source": null
       },
       "notes": [
@@ -1260,7 +1245,6 @@
         "output_since_start": 4300,
         "output_last_hour": 5500,
         "output_counted_since_ms": 1794367800000,
-        "output_by_home": [],
         "context_capacity_source": null
       },
       "notes": [
@@ -1325,7 +1309,6 @@
         "output_since_start": 1200,
         "output_last_hour": 1200,
         "output_counted_since_ms": 1794385620000,
-        "output_by_home": [],
         "context_capacity_source": null
       },
       "notes": [
@@ -1361,8 +1344,7 @@
         }
       ],
       "output_last_hour": 3100,
-      "output_counted_since_ms": 1794382680000,
-      "output_by_home": []
+      "output_counted_since_ms": 1794382680000
     },
     {
       "row_id": "lint-the-workspace",
@@ -1383,8 +1365,7 @@
         }
       ],
       "output_last_hour": 2400,
-      "output_counted_since_ms": 1794384240000,
-      "output_by_home": []
+      "output_counted_since_ms": 1794384240000
     }
   ],
   "helpers": [
@@ -1921,6 +1902,24 @@
         },
         "error": null,
         "unavailable": null
+      },
+      "output": {
+        "output_last_hour": 21000,
+        "output_counted_since_ms": 1794367800000,
+        "sessions": [
+          {
+            "row_id": "claude-ttam-ui",
+            "output_last_hour": 16400
+          },
+          {
+            "row_id": "lint-the-workspace",
+            "output_last_hour": 2400
+          },
+          {
+            "row_id": "claude-sdk-docs",
+            "output_last_hour": 2200
+          }
+        ]
       }
     },
     {
@@ -1968,7 +1967,17 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": {
+        "output_last_hour": 8700,
+        "output_counted_since_ms": 1794367800000,
+        "sessions": [
+          {
+            "row_id": "codex-work-api",
+            "output_last_hour": 8700
+          }
+        ]
+      }
     },
     {
       "provider": "codex",
@@ -2008,7 +2017,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "antigravity",
@@ -2091,7 +2101,25 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": {
+        "output_last_hour": 11200,
+        "output_counted_since_ms": 1794367800000,
+        "sessions": [
+          {
+            "row_id": "agy-atlas",
+            "output_last_hour": 5500
+          },
+          {
+            "row_id": "draft-the-tile-format-notes",
+            "output_last_hour": 3100
+          },
+          {
+            "row_id": "agy-uploader",
+            "output_last_hour": 2600
+          }
+        ]
+      }
     }
   ]
 }

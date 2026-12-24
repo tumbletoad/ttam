@@ -225,7 +225,6 @@
         "output_since_start",
         "output_last_hour",
         "output_counted_since_ms",
-        "output_by_home",
         "context_capacity_source"
       ],
       "properties": {
@@ -255,22 +254,7 @@
           "description": "Output tokens of the last hour, counted since output_counted_since_ms, with those of the row's subagents."
         },
         "output_counted_since_ms": { "$ref": "#/$defs/NullableSafeUInt" },
-        "output_by_home": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/HomeOutput" },
-          "description": "output_last_hour by home, where agents of another home than the row's wrote some of it. Else empty: the row's home has all of it."
-        },
         "context_capacity_source": { "$ref": "#/$defs/NullableString" }
-      }
-    },
-    "HomeOutput": {
-      "type": "object",
-      "description": "Of an output_last_hour, what agents of one home wrote.",
-      "required": ["home_id", "output_last_hour", "output_counted_since_ms"],
-      "properties": {
-        "home_id": { "type": "string", "minLength": 1 },
-        "output_last_hour": { "$ref": "#/$defs/SafeUInt" },
-        "output_counted_since_ms": { "$ref": "#/$defs/NullableSafeUInt" }
       }
     },
     "Agent": {
@@ -383,7 +367,7 @@
     "EndedSession": {
       "type": "object",
       "description": "A row that ended with no row above it. Its last hour adds to those of the rows of agents whose parent_row_id is null.",
-      "required": ["row_id", "provider", "home_id", "name", "project", "worktree_of", "last_seen_ms", "timeline", "output_last_hour", "output_counted_since_ms", "output_by_home"],
+      "required": ["row_id", "provider", "home_id", "name", "project", "worktree_of", "last_seen_ms", "timeline", "output_last_hour", "output_counted_since_ms"],
       "properties": {
         "row_id": { "type": "string", "minLength": 1, "description": "The row it had. No row of agents has it." },
         "provider": { "$ref": "#/$defs/Provider" },
@@ -399,12 +383,7 @@
           "description": "As the row's."
         },
         "output_last_hour": { "$ref": "#/$defs/NullableSafeUInt", "description": "As the row's, with its subagents." },
-        "output_counted_since_ms": { "$ref": "#/$defs/NullableSafeUInt" },
-        "output_by_home": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/HomeOutput" },
-          "description": "As the row's."
-        }
+        "output_counted_since_ms": { "$ref": "#/$defs/NullableSafeUInt" }
       }
     },
     "Helper": {
@@ -519,7 +498,8 @@
         "source",
         "note",
         "status",
-        "reset_credits"
+        "reset_credits",
+        "output"
       ],
       "properties": {
         "provider": { "$ref": "#/$defs/Provider" },
@@ -542,7 +522,28 @@
         "reset_credits": {
           "anyOf": [{ "$ref": "#/$defs/ResetCredits" }, { "type": "null" }],
           "description": "The usage resets of a Claude account, a fact of its own beside its usage. null where they are not asked, and before the first read has finished while the home's sign-in check succeeds. An object can come before any request was made, when the sign-in check or the read of the sign-in failed, the sign-in is not read here, or the read asked nothing."
+        },
+        "output": {
+          "anyOf": [{ "$ref": "#/$defs/AccountOutput" }, { "type": "null" }],
+          "description": "What the agents of the home wrote in the last hour while it was signed in to this account, as output_last_hour of Usage counts it. A home found signed in to another account starts over with the next minute. null while no session of the home is counted, and where it is not known which account is signed in."
         }
+      }
+    },
+    "AccountOutput": {
+      "type": "object",
+      "required": ["output_last_hour", "output_counted_since_ms", "sessions"],
+      "properties": {
+        "output_last_hour": { "$ref": "#/$defs/SafeUInt", "description": "Output tokens of the last hour, of all sessions." },
+        "output_counted_since_ms": { "$ref": "#/$defs/SafeUInt", "description": "Since when the first of them is counted, which can be before that hour." },
+        "sessions": { "type": "array", "items": { "$ref": "#/$defs/SessionOutput" }, "description": "The sessions that wrote them, the one that wrote the most first." }
+      }
+    },
+    "SessionOutput": {
+      "type": "object",
+      "required": ["row_id", "output_last_hour"],
+      "properties": {
+        "row_id": { "type": "string", "minLength": 1, "description": "A row of agents without a parent_row_id, or one of ended_sessions." },
+        "output_last_hour": { "$ref": "#/$defs/SafeUInt", "description": "What it wrote in this home, with its subagents: more than 0, and less than the row's own output_last_hour where its agents wrote in several homes." }
       }
     },
     "ResetCredits": {

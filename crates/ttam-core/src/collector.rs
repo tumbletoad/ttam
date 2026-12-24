@@ -383,6 +383,17 @@ impl Collector {
         snapshot.captured_at_ms = captured;
         self.history
             .record(&mut snapshot, &written, gap, &held, &paused);
+        self.history.attribute(
+            &mut snapshot.account_usage,
+            &snapshot.agents,
+            captured,
+            |provider, home_id| {
+                let mut homes = homes[provider].iter();
+                let home = homes.find(|home| home.id(provider) == home_id)?;
+                let (_, since_ms) = self.sign_ins.signed_in(provider, home, &mut looks)?;
+                Some(since_ms)
+            },
+        );
         snapshot.collection_ms = began.elapsed().as_millis() as u64;
         self.settling = settles(self.generation, gap, incomplete);
         self.finished = Some(Instant::now());

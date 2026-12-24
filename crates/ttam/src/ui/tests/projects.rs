@@ -331,7 +331,6 @@ fn projects_keep_the_sessions_that_ended_in_the_hour() {
         timeline: stretches(states),
         output_last_hour: Some(wrote),
         output_counted_since_ms: Some(NOW - 50 * MIN),
-        output_by_home: vec![],
     };
     s.ended_sessions = vec![
         ended("one", "/src/gone", &[(Working, 70), (Idle, 45)], 12, 500),

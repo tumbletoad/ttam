@@ -478,10 +478,31 @@ impl SignIns {
         }
     }
 
+    /// The account `home` is signed in to, and when a check found it there in
+    /// the place of another, or of one that could not be told: 0 where none
+    /// was before. A home whose sign-in could not be read since keeps the
+    /// account read before, and one whose directory is gone has none.
+    pub(crate) fn signed_in(
+        &self,
+        provider: Provider,
+        home: &Home,
+        looks: &mut Looks,
+    ) -> Option<(AccountId, u64)> {
+        let watch = self.homes.get(&(provider, home_key(&home.path)))?;
+        match watch.known? {
+            Known {
+                account: Account::Named(id),
+                since_ms,
+                ..
+            } if !watch.lost && looks.presence(&home.path) != Presence::Gone => {
+                Some((id, since_ms))
+            }
+            _ => None,
+        }
+    }
+
     /// Name in each of `rows` the first of `homes` of its provider that is
-    /// signed in to the same account, where another home is. A home whose
-    /// sign-in could not be read since keeps the account read before, and
-    /// one whose directory is gone has none.
+    /// signed in to the same account, where another home is.
     pub fn same_accounts(
         &self,
         homes: &PerProvider<Vec<Home>>,
@@ -489,14 +510,8 @@ impl SignIns {
         rows: &mut [AccountUsage],
     ) {
         let mut account = |provider: Provider, home: &Home| {
-            let watch = self.homes.get(&(provider, home_key(&home.path)))?;
-            match watch.known? {
-                Known {
-                    account: Account::Named(id),
-                    ..
-                } if !watch.lost && looks.presence(&home.path) != Presence::Gone => Some(id),
-                _ => None,
-            }
+            let (account, _) = self.signed_in(provider, home, looks)?;
+            Some(account)
         };
         for row in rows {
             let homes = &homes[row.provider];
@@ -921,6 +936,7 @@ pub(crate) mod tests {
                 note: None,
                 status: Default::default(),
                 reset_credits: None,
+                output: None,
                 sign_in: None,
             })
             .collect();
@@ -936,6 +952,34 @@ pub(crate) mod tests {
             rows.iter().all(|row| row.same_account.is_none()),
             "{rows:?}"
         );
+    }
+
+    /// An account that took the place of another is told apart from the
+    /// first one seen, and a sign-in that names none is of no account.
+    #[test]
+    fn a_home_is_signed_in_to_its_account_since_it_took_the_place_of_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            label: "codex".into(),
+            path: dir.path().into(),
+            origin: crate::model::Origin::Named,
+        };
+        let mut sign_ins = SignIns::new(None, None);
+        let mut signed_in = |saved: &str| {
+            std::fs::write(dir.path().join("auth.json"), saved).unwrap();
+            sign_ins.check(Provider::Codex, &home);
+            sign_ins.signed_in(Provider::Codex, &home, &mut Looks::default())
+        };
+        let account = |id: &str| format!(r#"{{"tokens":{{"account_id":"{id}"}}}}"#);
+        let (first, since_ms) = signed_in(&account("synthetic-account")).unwrap();
+        assert_eq!(since_ms, 0);
+        let changed_ms = now_ms();
+        let (second, since_ms) = signed_in(&account("another-synthetic-account")).unwrap();
+        assert_ne!(second, first);
+        assert!(since_ms >= changed_ms, "{since_ms} before {changed_ms}");
+        // While it cannot be read, it is the one read before.
+        assert_eq!(signed_in("not a sign-in"), Some((second, since_ms)));
+        assert_eq!(signed_in(r#"{"OPENAI_API_KEY":"synthetic"}"#), None);
     }
 
     #[test]

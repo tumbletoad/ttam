@@ -376,7 +376,6 @@ All fields are null while unknown. Cumulative totals are never context.
 | `output_since_start` | integer or null | Output tokens observed since this TTAM process first saw the row (see below). |
 | `output_last_hour` | integer or null | Output tokens of the last hour, with those of the row's subagents (see below). |
 | `output_counted_since_ms` | integer or null | Since when the first of those tokens is counted, which can be before that hour. |
-| `output_by_home` | HomeOutput[] | `output_last_hour` by home, where agents of another home than the row's wrote some of it (see below). |
 | `context_capacity_source` | string or null | Where `context_capacity` came from: a provider measurement or the documented model table. |
 
 **`output_since_start`** counts per row: when another process takes over a conversation, its new
@@ -399,18 +398,6 @@ Such times of several sessions that overlap are one. When a Claude Code session 
 between two passes than TTAM reads back, it is not known how many tokens were skipped, so the hour
 of every row begins at the later pass at once.
 
-**`output_by_home`** says on whose account those tokens were written, as when a Claude Code session
-starts a Codex one, also after that one ended. It has the part of each home that wrote, which
-together are all of `output_last_hour`. It is empty where the row's own home wrote all of it.
-
-### HomeOutput
-
-| Field | Type | Meaning |
-|---|---|---|
-| `home_id` | string | Home. |
-| `output_last_hour` | integer | What agents of this home wrote of it. |
-| `output_counted_since_ms` | integer or null | Since when the first of these is counted. |
-
 ### EndedSession
 
 A row that ended with no row above it, and that a collection last read within the hour. Any other
@@ -427,7 +414,7 @@ own. And TTAM keeps at most 100 rows here: past that it drops those read longest
 | `provider`, `home_id`, `name`, `project`, `worktree_of` | | As the [row](#agent) had them. |
 | `last_seen_ms` | integer | When a collection last read it. The last stretch of its `timeline` lasts until then. |
 | `timeline` | Stretch[] | As the row's. |
-| `output_last_hour`, `output_counted_since_ms`, `output_by_home` | | As the row's, in its [usage](#usage). |
+| `output_last_hour`, `output_counted_since_ms` | integer or null | As the row's, in its [usage](#usage). |
 
 ### Helper
 
@@ -495,6 +482,7 @@ at least 200 ms earlier; it can exceed 100 on several cores. It is null while no
 | `note` | string or null | Caveat, for example that an earlier reading is shown because the home's Antigravity, Cursor CLI or Grok CLI sign-in has expired. |
 | `status` | AccountStatus | Query state. |
 | `reset_credits` | ResetCredits or null | The usage resets of a Claude account (see below). |
+| `output` | AccountOutput or null | What the home's agents wrote on the account in the last hour (see below). |
 
 - **`same_account`** is the `home_id` of the first listed home of the same provider that is signed
   in to the same account, where another listed home is: every entry of one account names the first
@@ -665,6 +653,28 @@ which is never asked. With `overridden_by_settings` it names the setting, never 
 With an earlier reading that is no longer live `note` says so in words, and without one
 `unavailable` does. null when the sign-in was not found unusable, and while the reading shown is
 live.
+
+### AccountOutput
+
+What the agents of an entry's home wrote in the last hour while the home was signed in to this
+account, as [`output_last_hour`](#usage) counts it. TTAM goes by the home's saved sign-in: when it
+finds another account there, the entry starts over with the next minute, or after a time in which
+nobody can place the tokens. A session that still runs on the sign-in before counts for the new
+account from then on. null while no session of the home is counted, so also in one-shot output, and
+where it is not known which account is signed in. Add up the entries of one account.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `output_last_hour` | integer | Output tokens of the last hour, of all sessions. |
+| `output_counted_since_ms` | integer | Since when the first of those tokens is counted, which can be before that hour. |
+| `sessions` | array of SessionOutput | The sessions that wrote them, the one that wrote the most first. |
+
+### SessionOutput
+
+| Field | Type | Meaning |
+|---|---|---|
+| `row_id` | string | A row of `agents` whose `parent_row_id` is null, or one of `ended_sessions`. |
+| `output_last_hour` | integer | What it wrote in this home, with its subagents: more than 0, and less than the row's own `output_last_hour` where its agents wrote in several homes. |
 
 ### ResetCredits
 

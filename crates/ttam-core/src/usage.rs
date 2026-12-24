@@ -319,6 +319,7 @@ mod tests {
             note: None,
             status: AccountStatus::default(),
             reset_credits: None,
+            output: None,
             sign_in: None,
         };
         let report = |homes, rows| UsageReport::new(homes, rows, vec![], 1);

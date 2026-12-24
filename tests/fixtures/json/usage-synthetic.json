@@ -103,7 +103,8 @@
         "extra_usage": null,
         "unusable_sign_in": "overridden_by_settings"
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "claude",
@@ -158,7 +159,8 @@
         },
         "error": null,
         "unavailable": null
-      }
+      },
+      "output": null
     },
     {
       "provider": "codex",
@@ -182,7 +184,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "codex",
@@ -218,7 +221,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "codex",
@@ -269,7 +273,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "antigravity",
@@ -293,7 +298,8 @@
         "extra_usage": null,
         "unusable_sign_in": "expired"
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "antigravity",
@@ -317,7 +323,8 @@
         "extra_usage": null,
         "unusable_sign_in": "names_no_account"
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "antigravity",
@@ -408,7 +415,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "cursor",
@@ -466,7 +474,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "grok",
@@ -490,7 +499,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "grok",
@@ -526,7 +536,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     }
   ],
   "diagnostics": [

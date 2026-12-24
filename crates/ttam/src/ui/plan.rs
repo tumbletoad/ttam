@@ -16,16 +16,16 @@ use super::{
     },
     theme::{Palette, Role, Theme},
     timeline::Together,
-    tree,
     view::View,
 };
 use ratatui::{
     style::Style,
     text::{Line, Span},
 };
+use std::collections::HashMap;
 use ttam_core::model::{
-    AccountUsage, HomeInfo, HomeOutput, Period, Provider, SHARE_ERROR, Snapshot, Unusable,
-    UsageWindow, WindowKind, same_scope,
+    AccountUsage, HomeInfo, Period, Provider, SHARE_ERROR, Snapshot, Unusable, UsageWindow,
+    WindowKind, same_scope,
 };
 
 /// An account's name: the product for the default home, and the home's
@@ -1169,58 +1169,31 @@ fn note_of(entry: &AccountUsage) -> Option<String> {
 /// The most cells of a session's name among an account's writers.
 const WRITER_W: usize = 24;
 
-/// What a session and its agents wrote in the last hour, and since when that
-/// is counted: the part of each home, or all of it in the session's own.
-fn wrote_by_home<'a>(
-    home: &'a str,
-    wrote: Option<u64>,
-    since_ms: Option<u64>,
-    by_home: &'a [HomeOutput],
-) -> Vec<(&'a str, Option<u64>, Option<u64>)> {
-    if by_home.is_empty() {
-        return vec![(home, wrote, since_ms)];
-    }
-    let part = |part: &'a HomeOutput| {
-        let wrote = Some(part.output_last_hour);
-        (part.home_id.as_str(), wrote, part.output_counted_since_ms)
-    };
-    by_home.iter().map(part).collect()
-}
-
 /// Who wrote on an account in the last hour: all its tokens, and the share of
 /// each session that wrote most of them or whose agents did.
 pub(super) fn writers(joint: &Account<'_>, s: &Snapshot) -> Option<String> {
-    let short = |name: &str| truncate(&clean(name.trim()), WRITER_W);
-    let parents = tree::parents(&s.agents);
-    let open = s.agents.iter().zip(parents).filter_map(|(agent, parent)| {
-        let usage = &agent.usage;
-        let parts = wrote_by_home(
-            &agent.home_id,
-            usage.output_last_hour,
-            usage.output_counted_since_ms,
-            &usage.output_by_home,
-        );
-        parent.is_none().then(|| (short(&agent.name), parts))
-    });
-    let ended = s.ended_sessions.iter().map(|session| {
-        let parts = wrote_by_home(
-            &session.home_id,
-            session.output_last_hour,
-            session.output_counted_since_ms,
-            &session.output_by_home,
-        );
-        (short(&session.name) + " (ended)", parts)
-    });
     let mut all = Together::default();
-    let mut writers = Vec::new();
-    for (name, mut parts) in open.chain(ended) {
-        parts.retain(|(home, ..)| joint.homes.iter().any(|(entry, _)| entry.home_id == *home));
-        for (_, wrote, since_ms) in &parts {
-            all.add_tokens(*wrote, *since_ms, s.captured_at_ms);
+    let mut rows: HashMap<&str, u64> = HashMap::new();
+    for output in joint
+        .homes
+        .iter()
+        .filter_map(|(entry, _)| entry.output.as_ref())
+    {
+        let (wrote, since_ms) = (output.output_last_hour, output.output_counted_since_ms);
+        all.add_tokens(Some(wrote), Some(since_ms), s.captured_at_ms);
+        for session in &output.sessions {
+            let wrote = rows.entry(&session.row_id).or_default();
+            *wrote = wrote.saturating_add(session.output_last_hour);
         }
-        let wrote = parts.iter().filter_map(|(_, wrote, _)| *wrote).sum::<u64>();
-        writers.extend((wrote > 0).then_some((wrote, name)));
     }
+    let short = |name: &str| truncate(&clean(name.trim()), WRITER_W);
+    let open = s.agents.iter().map(|agent| (&agent.id, short(&agent.name)));
+    let ended = s.ended_sessions.iter();
+    let ended = ended.map(|one| (&one.row_id, short(&one.name) + " (ended)"));
+    let mut writers: Vec<_> = open
+        .chain(ended)
+        .filter_map(|(id, name)| Some((*rows.get(id.as_str())?, name)))
+        .collect();
     let total = all.wrote?;
     let share = |tokens: u64| {
         let share = tokens as f64 / total as f64;
@@ -1235,7 +1208,9 @@ pub(super) fn writers(joint: &Account<'_>, s: &Snapshot) -> Option<String> {
         said.push_str(&format!(" · {name} {}", share(*tokens)));
     }
     if let Some(others @ [_, ..]) = writers.get(named..) {
-        let rest = others.iter().map(|(tokens, _)| tokens).sum();
+        let rest = others
+            .iter()
+            .fold(0, |sum: u64, (tokens, _)| sum.saturating_add(*tokens));
         said.push_str(&format!(" · {} others {}", others.len(), share(rest)));
     }
     Some(said)
@@ -1762,6 +1737,7 @@ mod tests {
             note: None,
             status: AccountStatus::default(),
             reset_credits: None,
+            output: None,
             sign_in: None,
         }
     }

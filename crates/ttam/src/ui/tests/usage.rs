@@ -1,5 +1,5 @@
 use super::*;
-use ttam_core::model::{EndedSession, HomeOutput};
+use ttam_core::model::{AccountOutput, SessionOutput};
 
 fn usage_fixture() -> Snapshot {
     let mut s = demo();
@@ -1548,92 +1548,84 @@ fn a_frame_says_whether_it_drew_account_usage() {
     assert!(state.usage_drawn, "before the first collection");
 }
 
-/// All sessions of an account count, in each of its homes and also once they
-/// ended, each with its subagents.
+/// The homes of an account are one, a session that ended is named as such,
+/// and the most that wrote least are only counted.
 #[test]
 fn usage_details_say_which_sessions_wrote_on_an_account() {
-    let mut s = demo();
     const MIN: u64 = 60_000;
-    let template = s.ended_sessions[0].clone();
-    s.ended_sessions.clear();
-    let mut homes = s.account_usage[..2].to_vec();
-    for entry in &mut homes {
-        entry.same_account = Some("shared".into());
+    let mut s = demo();
+    s.account_usage.truncate(4);
+    for (entry, same) in s.account_usage.iter_mut().zip([true, true, false, false]) {
+        entry.same_account = same.then(|| "shared".into());
     }
-    let [one, two] = [0, 1].map(|n: usize| homes[n].home_id.clone());
-    let mut other = s.account_usage[2].clone();
-    other.home_id = "other".into();
-    homes.push(other);
-    s.account_usage = homes;
-    let agent = s.agents.iter().find(|a| a.parent_id.is_some()).unwrap();
-    let parent = agent.parent_id.clone().unwrap();
-    s.agents
-        .retain(|a| a.id == parent || a.parent_id.as_ref() == Some(&parent));
-    for agent in &mut s.agents {
-        agent.home_id = one.clone();
-        let own = agent.id == parent;
-        agent.usage.output_last_hour = Some(if own { 600 } else { 250 });
-        agent.usage.output_counted_since_ms = Some(NOW - 23 * MIN);
-        agent.name = if own { "lead" } else { "helper" }.into();
+    s.agents.truncate(3);
+    for (agent, name) in s.agents.iter_mut().zip(["lead", "b", "a"]) {
+        agent.name = name.into();
     }
-    let wrote = |s: &Snapshot| {
-        let accounts = accounts(&s.account_usage, &s.homes);
-        accounts
+    s.ended_sessions.truncate(2);
+    for (one, name) in s
+        .ended_sessions
+        .iter_mut()
+        .zip(["Rename the settings of the sign-in", "c"])
+    {
+        one.name = name.into();
+    }
+    let open = s.agents.iter().map(|agent| agent.id.clone());
+    let ended = s.ended_sessions.iter().map(|one| one.row_id.clone());
+    let rows: Vec<_> = open.chain(ended).collect();
+    let output = |minutes: u64, wrote: &[(usize, u64)]| {
+        let sessions: Vec<_> = wrote
             .iter()
-            .map(|account| plan::writers(account, s))
-            .collect::<Vec<_>>()
+            .map(|&(row, tokens)| SessionOutput {
+                row_id: rows[row].clone(),
+                output_last_hour: tokens,
+            })
+            .collect();
+        Some(AccountOutput {
+            output_last_hour: wrote.iter().map(|(_, tokens)| tokens).sum(),
+            output_counted_since_ms: NOW - minutes * MIN,
+            sessions,
+        })
+    };
+    let mut wrote = |outputs: [Option<AccountOutput>; 4]| {
+        for (entry, output) in s.account_usage.iter_mut().zip(outputs) {
+            entry.output = output;
+        }
+        let accounts = accounts(&s.account_usage, &s.homes);
+        let said = accounts.iter().map(|account| plan::writers(account, &s));
+        said.collect::<Vec<_>>()
     };
     assert_eq!(
-        wrote(&s),
-        [Some("600 tokens in 23m · lead 100%".into()), None]
-    );
-    let ended = |home: &str, name: &str, tokens| EndedSession {
-        home_id: home.into(),
-        name: name.into(),
-        output_last_hour: tokens,
-        output_counted_since_ms: tokens.map(|_| NOW - 60 * MIN),
-        ..template.clone()
-    };
-    s.ended_sessions = vec![
-        ended(&two, "Rename the settings of the sign-in", Some(1_400)),
-        ended(&one, "b", Some(3)),
-        ended("other", "elsewhere", Some(0)),
-        ended(&two, "uncounted", None),
-        ended(&two, "a", Some(3)),
-    ];
-    let named = "2.0k tokens in 1h · Rename the settings of… (ended) 70% · lead 30%";
-    assert_eq!(
-        wrote(&s),
+        wrote([
+            output(200, &[(3, 1_400), (2, 3)]),
+            output(23, &[(0, 600), (1, 3)]),
+            output(23, &[(0, 450)]),
+            None,
+        ]),
         [
-            Some(format!("{named} · a (ended) <1% · b (ended) <1%")),
-            Some("0 tokens in 1h".into())
+            Some(
+                "2.0k tokens in 1h · Rename the settings of… (ended) 70% · lead 30% · a <1% · b <1%"
+                    .into()
+            ),
+            Some("450 tokens in 23m · lead 100%".into()),
+            None,
         ]
     );
-    s.ended_sessions.push(ended(&one, "c", Some(300)));
     assert_eq!(
-        wrote(&s)[0].as_deref(),
-        Some(
-            "2.3k tokens in 1h · Rename the settings of… (ended) 61% · lead 26% \
-             · c (ended) 13% · 2 others <1%"
-        )
-    );
-
-    // What its agents wrote on another account counts there, by its name.
-    let part = |home: &str, tokens| HomeOutput {
-        home_id: home.into(),
-        output_last_hour: tokens,
-        output_counted_since_ms: Some(NOW - 23 * MIN),
-    };
-    s.ended_sessions.clear();
-    for agent in s.agents.iter_mut().filter(|a| a.id == parent) {
-        let (one, two) = (part(&one, 100), part(&two, 50));
-        agent.usage.output_by_home = vec![one, part("other", 450), two];
-    }
-    assert_eq!(
-        wrote(&s),
+        wrote([
+            output(60, &[(3, 1_400), (4, 300), (2, 3)]),
+            output(1, &[(0, 600), (1, 3)]),
+            output(1, &[]),
+            None,
+        ]),
         [
-            Some("150 tokens in 23m · lead 100%".into()),
-            Some("450 tokens in 23m · lead 100%".into())
+            Some(
+                "2.3k tokens in 1h · Rename the settings of… (ended) 61% · lead 26% \
+                 · c (ended) 13% · 2 others <1%"
+                    .into()
+            ),
+            Some("0 tokens in 1m".into()),
+            None,
         ]
     );
 }

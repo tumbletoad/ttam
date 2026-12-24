@@ -171,22 +171,9 @@ pub struct Usage {
     /// where it did not see the whole of it.
     #[serde(with = "crate::wire::safe_opt")]
     pub output_counted_since_ms: Option<u64>,
-    /// `output_last_hour` by the home whose agents wrote it, where agents of
-    /// another home than the row's wrote some of it. Else empty.
-    pub output_by_home: Vec<HomeOutput>,
     /// Where `context_capacity` came from: a provider measurement (statusline
     /// cache, rollout) or the documented model table. None while unknown.
     pub context_capacity_source: Option<String>,
-}
-
-/// Of a row's output of the last hour, what agents of one home wrote.
-#[derive(Debug, Clone, Serialize)]
-pub struct HomeOutput {
-    pub home_id: String,
-    #[serde(with = "crate::wire::safe")]
-    pub output_last_hour: u64,
-    #[serde(with = "crate::wire::safe_opt")]
-    pub output_counted_since_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -391,7 +378,6 @@ pub struct EndedSession {
     pub output_last_hour: Option<u64>,
     #[serde(with = "crate::wire::safe_opt")]
     pub output_counted_since_ms: Option<u64>,
-    pub output_by_home: Vec<HomeOutput>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -983,10 +969,66 @@ pub struct AccountUsage {
     /// time. `None` where they are not asked: for every provider but Claude,
     /// and for Claude without live usage or with them switched off.
     pub reset_credits: Option<ResetCredits>,
+    /// What the home's agents wrote in the last hour, since this account is
+    /// signed in to it. `None` where that is not counted, or which account is
+    /// signed in is not known.
+    pub output: Option<AccountOutput>,
     /// The generation of the home's sign-in this was read for. `None` when
     /// it belongs to no known sign-in. Internal: never part of the JSON output.
     #[serde(skip)]
     pub sign_in: Option<crate::sign_in::Generation>,
+}
+
+/// What the agents of one home wrote on the account signed in to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccountOutput {
+    #[serde(with = "crate::wire::safe")]
+    pub output_last_hour: u64,
+    /// Since when the first of it is counted: never before TTAM saw this
+    /// account take the place of another.
+    #[serde(with = "crate::wire::safe")]
+    pub output_counted_since_ms: u64,
+    /// The sessions that wrote it, the one that wrote the most first.
+    pub sessions: Vec<SessionOutput>,
+}
+
+impl AccountOutput {
+    /// Of what sessions `wrote`, by row, counted since `since_ms`.
+    pub(crate) fn new<'a>(wrote: impl IntoIterator<Item = (&'a str, u64)>, since_ms: u64) -> Self {
+        let mut rows = std::collections::HashMap::<&str, u64>::new();
+        for (id, tokens) in wrote.into_iter().filter(|(_, tokens)| *tokens > 0) {
+            let sum = rows.entry(id).or_default();
+            *sum = sum.saturating_add(tokens);
+        }
+        let output_last_hour = rows
+            .values()
+            .fold(0, |sum: u64, one| sum.saturating_add(*one));
+        let mut sessions: Vec<_> = rows
+            .into_iter()
+            .map(|(id, tokens)| SessionOutput {
+                row_id: id.to_owned(),
+                output_last_hour: tokens,
+            })
+            .collect();
+        sessions.sort_by(|a, b| {
+            let most = b.output_last_hour.cmp(&a.output_last_hour);
+            most.then_with(|| a.row_id.cmp(&b.row_id))
+        });
+        Self {
+            output_last_hour,
+            output_counted_since_ms: since_ms,
+            sessions,
+        }
+    }
+}
+
+/// What a session and its subagents wrote on an account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SessionOutput {
+    /// Its row, or that of an ended session.
+    pub row_id: String,
+    #[serde(with = "crate::wire::safe")]
+    pub output_last_hour: u64,
 }
 
 /// What is known of the usage resets a Claude account holds, as TTAM asks
@@ -1437,6 +1479,7 @@ mod tests {
             note: None,
             status: AccountStatus::default(),
             reset_credits: None,
+            output: None,
             sign_in: None,
         }
     }

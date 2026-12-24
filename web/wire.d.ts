@@ -114,16 +114,7 @@ export type Usage = {
   /** Output tokens of the last hour, counted since output_counted_since_ms, with those of the row's subagents. */
   readonly output_last_hour: NullableSafeUInt;
   readonly output_counted_since_ms: NullableSafeUInt;
-  /** output_last_hour by home, where agents of another home than the row's wrote some of it. Else empty: the row's home has all of it. */
-  readonly output_by_home: readonly HomeOutput[];
   readonly context_capacity_source: NullableString;
-};
-
-/** Of an output_last_hour, what agents of one home wrote. */
-export type HomeOutput = {
-  readonly home_id: string;
-  readonly output_last_hour: SafeUInt;
-  readonly output_counted_since_ms: NullableSafeUInt;
 };
 
 export type Agent = {
@@ -191,8 +182,6 @@ export type EndedSession = {
   /** As the row's, with its subagents. */
   readonly output_last_hour: NullableSafeUInt;
   readonly output_counted_since_ms: NullableSafeUInt;
-  /** As the row's. */
-  readonly output_by_home: readonly HomeOutput[];
 };
 
 export type Helper = {
@@ -275,6 +264,24 @@ export type AccountUsage = {
   readonly status: AccountStatus;
   /** The usage resets of a Claude account, a fact of its own beside its usage. null where they are not asked, and before the first read has finished while the home's sign-in check succeeds. An object can come before any request was made, when the sign-in check or the read of the sign-in failed, the sign-in is not read here, or the read asked nothing. */
   readonly reset_credits: ResetCredits | null;
+  /** What the agents of the home wrote in the last hour while it was signed in to this account, as output_last_hour of Usage counts it. A home found signed in to another account starts over with the next minute. null while no session of the home is counted, and where it is not known which account is signed in. */
+  readonly output: AccountOutput | null;
+};
+
+export type AccountOutput = {
+  /** Output tokens of the last hour, of all sessions. */
+  readonly output_last_hour: SafeUInt;
+  /** Since when the first of them is counted, which can be before that hour. */
+  readonly output_counted_since_ms: SafeUInt;
+  /** The sessions that wrote them, the one that wrote the most first. */
+  readonly sessions: readonly SessionOutput[];
+};
+
+export type SessionOutput = {
+  /** A row of agents without a parent_row_id, or one of ended_sessions. */
+  readonly row_id: string;
+  /** What it wrote in this home, with its subagents: more than 0, and less than the row's own output_last_hour where its agents wrote in several homes. */
+  readonly output_last_hour: SafeUInt;
 };
 
 export type ResetCredits = {
@@ -504,7 +511,6 @@ export interface Wire {
   Home: Home;
   Conversation: Conversation;
   Usage: Usage;
-  HomeOutput: HomeOutput;
   Agent: Agent;
   EndedSession: EndedSession;
   Helper: Helper;
@@ -514,6 +520,8 @@ export interface Wire {
   UsageWindow: UsageWindow;
   EarlierShare: EarlierShare;
   AccountUsage: AccountUsage;
+  AccountOutput: AccountOutput;
+  SessionOutput: SessionOutput;
   ResetCredits: ResetCredits;
   Resets: Resets;
   AccountStatus: AccountStatus;

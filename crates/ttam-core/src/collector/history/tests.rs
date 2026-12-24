@@ -701,6 +701,179 @@ fn a_session_that_ended_keeps_its_hour() {
     }
 }
 
+/// An account has what was written in its home, under the session that wrote
+/// it or whose subagent did, also once they ended. Nothing of it can be of the
+/// account that was signed in to the home before.
+#[test]
+fn an_account_tells_which_sessions_wrote_on_it() {
+    use crate::kill::test_support::{NOW, row};
+    let at = |minute: u64| NOW + minute * 60_000;
+    let agent = |id, parent, home: &str| {
+        let mut agent = row(id, id, 30, parent, RowKind::Session);
+        agent.home_id = home.into();
+        agent
+    };
+    let mut accounts = crate::demo::snapshot_at(NOW).account_usage;
+    accounts.truncate(2);
+    for (account, home) in accounts.iter_mut().zip(["one", "two"]) {
+        (account.home_id, account.output) = (home.into(), None);
+    }
+    // When each of them was found signed in where another had been: `First`
+    // where none had.
+    use Before::*;
+    #[derive(Clone, Copy, Debug)]
+    enum Before {
+        Unknown,
+        First,
+        At(u64),
+    }
+    type Told = Option<(u64, u64, &'static [(&'static str, u64)])>;
+    let cases: [(u64, [Before; 2], [Told; 2]); 14] = [
+        // One reading says nothing of what is new.
+        (0, [First, First], [None, None]),
+        (1, [First, First], [Some((0, 0, &[])), Some((0, 0, &[]))]),
+        (
+            10,
+            [First, First],
+            [
+                Some((1, 0, &[("lead", 1)])),
+                Some((320, 0, &[("past", 300), ("lead", 20)])),
+            ],
+        ),
+        (
+            10,
+            [Unknown, First],
+            [None, Some((320, 0, &[("past", 300), ("lead", 20)]))],
+        ),
+        // Its own session wrote nothing since, and only that one's subagent did.
+        (
+            10,
+            [At(5), First],
+            [
+                Some((0, 6, &[])),
+                Some((320, 0, &[("past", 300), ("lead", 20)])),
+            ],
+        ),
+        // The minute of the change can have tokens of either.
+        (
+            10,
+            [First, At(5)],
+            [
+                Some((1, 0, &[("lead", 1)])),
+                Some((300, 6, &[("past", 300)])),
+            ],
+        ),
+        (
+            10,
+            [First, At(7)],
+            [Some((1, 0, &[("lead", 1)])), Some((0, 8, &[]))],
+        ),
+        (10, [At(10), At(9)], [None, Some((0, 10, &[]))]),
+        // Its subagent ended in minute 11 and `past` in minute 21.
+        (
+            22,
+            [First, First],
+            [
+                Some((1, 0, &[("lead", 1)])),
+                Some((320, 0, &[("past", 300), ("lead", 20)])),
+            ],
+        ),
+        (
+            22,
+            [First, At(5)],
+            [
+                Some((1, 0, &[("lead", 1)])),
+                Some((300, 6, &[("past", 300)])),
+            ],
+        ),
+        (
+            22,
+            [First, At(7)],
+            [Some((1, 0, &[("lead", 1)])), Some((0, 8, &[]))],
+        ),
+        // Nobody knows when `new` wrote what the pass in minute 40 found.
+        (
+            41,
+            [First, First],
+            [
+                Some((1, 0, &[("lead", 1)])),
+                Some((4_320, 0, &[("new", 4_000), ("past", 300), ("lead", 20)])),
+            ],
+        ),
+        (
+            41,
+            [First, At(35)],
+            [Some((1, 0, &[("lead", 1)])), Some((0, 40, &[]))],
+        ),
+        // It is only partly in the hour.
+        (99, [First, First], [Some((0, 40, &[])), Some((0, 40, &[]))]),
+    ];
+    let mut history = History::default();
+    for minute in 0..100 {
+        let mut snapshot = Snapshot::empty();
+        snapshot.captured_at_ms = at(minute);
+        snapshot.agents = vec![agent("lead", None, "one")];
+        if minute <= 10 {
+            let nested = agent("nested", Some("lead"), "two");
+            snapshot.agents.push(nested);
+        }
+        if minute <= 20 {
+            snapshot.agents.push(agent("past", None, "two"));
+        }
+        if minute >= 25 {
+            snapshot.agents.push(agent("new", None, "two"));
+        }
+        let wrote = [(5, "lead", 1), (5, "nested", 20), (7, "past", 300)];
+        let mut written: HashMap<String, Written> = HashMap::new();
+        for agent in &snapshot.agents {
+            let wrote = wrote
+                .iter()
+                .filter(|(when, id, _)| (minute, &*agent.id) == (*when, id));
+            let new = written.entry(agent.id.clone()).or_default();
+            wrote.for_each(|(_, _, tokens)| new.add(Some(at(minute)), *tokens));
+        }
+        match minute {
+            31..40 => written.remove("new"),
+            40 => {
+                written.get_mut("new").unwrap().add(None, 4_000);
+                None
+            }
+            _ => None,
+        };
+        history.record(
+            &mut snapshot,
+            &written,
+            false,
+            &Held::default(),
+            &Paused::default(),
+        );
+        for (_, signed_in, expected) in cases.iter().filter(|(when, ..)| *when == minute) {
+            let mut accounts = accounts.clone();
+            let since = |_, home: &str| match signed_in[usize::from(home == "two")] {
+                Unknown => None,
+                First => Some(0),
+                At(minute) => Some(at(minute) + 30_000),
+            };
+            history.attribute(&mut accounts, &snapshot.agents, at(minute) + 30_000, since);
+            let told = accounts.iter().map(|account| {
+                account.output.as_ref().map(|output| {
+                    let sessions = output.sessions.iter();
+                    let sessions = sessions.map(|one| (one.row_id.as_str(), one.output_last_hour));
+                    let since = (output.output_counted_since_ms - NOW) / 60_000;
+                    (output.output_last_hour, since, sessions.collect::<Vec<_>>())
+                })
+            });
+            let expected =
+                expected.map(|told| told.map(|(all, since, by)| (all, since, by.to_vec())));
+            assert_eq!(
+                told.collect::<Vec<_>>(),
+                expected,
+                "{minute}, {signed_in:?}"
+            );
+        }
+    }
+}
+
 /// The pass in which the session ends cannot tell of its subagent. What
 /// that wrote is told once: by the session if it comes back before the
 /// subagent ends, and else by the subagent itself.
@@ -751,76 +924,6 @@ fn a_subagent_that_ends_after_its_session_tells_what_it_wrote() {
         }
         assert_eq!(told[2], (vec![], vec![own("a", 5)]), "{back}");
         assert_eq!(told[4], (open, ended), "{back}");
-    }
-}
-
-/// An agent of another home, and one of its own home below that, stay on
-/// the accounts they wrote on: while they are open, once they ended, once
-/// those above them ended too, and when the session comes back.
-#[test]
-fn output_is_told_by_home_where_another_home_wrote_some_of_it() {
-    use crate::kill::test_support::{NOW, row};
-    let at = |minute: u64| NOW + minute * 60_000;
-    let rows = [
-        ("lead", "one", None, 1),
-        ("own", "one", Some("lead"), 20),
-        ("nested", "two", Some("own"), 300),
-        ("back", "one", Some("nested"), 4_000),
-    ];
-    let part = |home: &str, tokens| (home.to_owned(), tokens, Some(NOW));
-    let mixed = |one, two| (Some(one + two), vec![part("one", one), part("two", two)]);
-    let alone = |tokens| (tokens, vec![]);
-    let all = || mixed(4_021, 300);
-    let mut history = History::default();
-    for (minute, open, expected) in [
-        (0, 0..4, vec![alone(None); 4]),
-        (
-            1,
-            0..4,
-            vec![
-                all(),
-                mixed(4_020, 300),
-                mixed(4_000, 300),
-                alone(Some(4_000)),
-            ],
-        ),
-        (2, 0..2, vec![all(), mixed(4_020, 300)]),
-        (3, 0..1, vec![all()]),
-        (4, 0..0, vec![all()]),
-        (5, 0..1, vec![all()]),
-        (62, 0..1, vec![alone(Some(0))]),
-    ] {
-        let mut snapshot = Snapshot::empty();
-        snapshot.captured_at_ms = at(minute);
-        let mut wrote = HashMap::new();
-        for (id, home, parent, tokens) in &rows[open] {
-            let mut written = Written::default();
-            if minute == 1 {
-                written.add(Some(at(1)), *tokens);
-            }
-            wrote.insert((*id).to_owned(), written);
-            snapshot.agents.push(Agent {
-                home_id: (*home).into(),
-                ..row(id, id, 30, *parent, RowKind::Session)
-            });
-        }
-        let (held, paused) = (Held::default(), Paused::default());
-        history.record(&mut snapshot, &wrote, false, &held, &paused);
-        let open = snapshot.agents.iter().map(|agent| &agent.usage);
-        let open = open.map(|usage| (usage.output_last_hour, &usage.output_by_home));
-        let ended = snapshot.ended_sessions.iter();
-        let ended = ended.map(|past| (past.output_last_hour, &past.output_by_home));
-        let told: Vec<_> = open
-            .chain(ended)
-            .map(|(all, homes)| {
-                let homes = homes.iter().map(|home| {
-                    let since = home.output_counted_since_ms;
-                    (home.home_id.clone(), home.output_last_hour, since)
-                });
-                (all, homes.collect::<Vec<_>>())
-            })
-            .collect();
-        assert_eq!(told, expected, "{minute}");
     }
 }
 

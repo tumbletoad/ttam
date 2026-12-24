@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, panic, time::Duration};
 use ttam_core::demo::{FROZEN_NOW_MS as NOW, HOME, snapshot_at, wide_at};
 use ttam_core::model::{
-    AccountUsage, Activity, Agent, EventKind, HomeOutput, Liveness, ProcessKey, Provider,
-    ResourceUsage, Snapshot, UsageWindow,
+    AccountOutput, AccountUsage, Activity, Agent, EventKind, Liveness, ProcessKey, Provider,
+    ResourceUsage, SessionOutput, Snapshot, UsageWindow,
 };
 
 const FIXTURE: &str = "crates/ttam/tests/fixtures/web/cells.json";
@@ -567,7 +567,6 @@ fn worked() -> Snapshot {
         timeline: states.iter().map(stretch).collect(),
         output_last_hour: wrote.map(|(tokens, _)| tokens),
         output_counted_since_ms: wrote.map(|(_, minutes)| ago(minutes)),
-        output_by_home: vec![],
     };
     for (agent, (folder, states, wrote)) in s.agents.iter_mut().zip(sessions) {
         agent.project = folder.map(Into::into);
@@ -591,53 +590,57 @@ fn worked() -> Snapshot {
     s
 }
 
-/// Accounts and who wrote on them: one with two homes and more sessions than
-/// are named, one with the most that are, of which three wrote the same, one
-/// whose session wrote nothing, one without a session, and one on which only
-/// sessions of others wrote.
+/// Accounts and who wrote on them: one with three homes, of which one is not
+/// counted, and more sessions than are named, one with the most that are, of which three wrote the same, one
+/// on which nothing was written, one where that is not counted, and one with a
+/// session that is only on it with a part.
 fn written() -> Snapshot {
     let mut s = worked();
-    let shared = [s.agents[0].home_id.clone(), "another".into()];
-    for index in [3, 4, 5, 10] {
-        s.agents[index].home_id = "four".into();
-    }
-    s.agents[2].home_id = "nothing".into();
     s.agents[0].name = " A name\u{7}that is cut, with 漢字漢字 ".into();
     s.ended_sessions[0].name = "\u{85}ended long ago in a home".into();
     s.agents[3].name = "zeta, last by name".into();
-    for (index, tokens) in [(2, 90), (3, 40), (4, 20)] {
-        s.ended_sessions[index].output_last_hour = Some(tokens);
-    }
-    let account = |home: &str, same: Option<&str>| AccountUsage {
+    let open = s.agents.iter().map(|agent| agent.id.clone());
+    let ended = s.ended_sessions.iter().map(|one| one.row_id.clone());
+    let (open, ended): (Vec<_>, Vec<_>) = (open.collect(), ended.collect());
+    let output = |minutes: u64, wrote: &[(&String, u64)]| {
+        let sessions: Vec<_> = wrote
+            .iter()
+            .map(|&(id, tokens)| SessionOutput {
+                row_id: id.clone(),
+                output_last_hour: tokens,
+            })
+            .collect();
+        Some(AccountOutput {
+            output_last_hour: wrote.iter().map(|(_, tokens)| tokens).sum(),
+            output_counted_since_ms: NOW - minutes * 60_000,
+            sessions,
+        })
+    };
+    let first = [(&open[0], 52_300), (&open[1], 90), (&ended[0], 7)];
+    let second = [(&ended[1], 9_000), (&ended[2], 400), (&open[0], 400)];
+    let four = [
+        (&open[3], 40),
+        (&open[4], 40),
+        (&ended[3], 40),
+        (&open[5], 2),
+    ];
+    let template = &s.account_usage[0];
+    let account = |home: &str, same: Option<&str>, output| AccountUsage {
         home_id: home.into(),
         profile: home.into(),
         same_account: same.map(Into::into),
-        ..s.account_usage[0].clone()
+        output,
+        ..template.clone()
     };
     s.account_usage = vec![
-        account(&shared[0], Some("shared")),
-        account(&shared[1], Some("shared")),
-        account("four", None),
-        account("nothing", None),
-        account("nobody", None),
-        account("borrowed", None),
+        account("one", Some("one"), output(300, &first)),
+        account("another", Some("one"), output(20, &second)),
+        account("a third", Some("one"), None),
+        account("four", None, output(50, &four)),
+        account("nothing", None, output(5, &[])),
+        account("uncounted", None, None),
+        account("borrowed", None, output(59, &[(&open[0], 1_234)])),
     ];
-    let part = |home: &str, tokens, since| HomeOutput {
-        home_id: home.into(),
-        output_last_hour: tokens,
-        output_counted_since_ms: since,
-    };
-    let usage = &mut s.agents[0].usage;
-    let (all, since) = (
-        usage.output_last_hour.unwrap(),
-        usage.output_counted_since_ms,
-    );
-    usage.output_by_home = vec![
-        part("borrowed", all - 700, since),
-        part(&shared[0], 300, since),
-        part(&shared[1], 400, since),
-    ];
-    s.ended_sessions[3].output_by_home = vec![part("borrowed", 40, Some(NOW - 50 * 60_000))];
     s
 }
 
@@ -1295,6 +1298,7 @@ fn account(
         note: None,
         status: ttam_core::model::AccountStatus::default(),
         reset_credits: None,
+        output: None,
         sign_in: None,
     }
 }

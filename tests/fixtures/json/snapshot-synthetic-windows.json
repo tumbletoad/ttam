@@ -111,7 +111,6 @@
         "output_since_start": 800,
         "output_last_hour": 800,
         "output_counted_since_ms": 1794385710000,
-        "output_by_home": [],
         "context_capacity_source": null
       },
       "notes": [
@@ -175,7 +174,6 @@
         "output_since_start": 12378,
         "output_last_hour": 12378,
         "output_counted_since_ms": 1794385710000,
-        "output_by_home": [],
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": []
@@ -237,7 +235,6 @@
         "output_since_start": 0,
         "output_last_hour": 0,
         "output_counted_since_ms": 1794385710000,
-        "output_by_home": [],
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
@@ -301,7 +298,6 @@
         "output_since_start": 0,
         "output_last_hour": 0,
         "output_counted_since_ms": 1794385710000,
-        "output_by_home": [],
         "context_capacity_source": "documented model table: claude-haiku-5-5 (2026-11)"
       },
       "notes": [
@@ -365,7 +361,6 @@
         "output_since_start": 0,
         "output_last_hour": 0,
         "output_counted_since_ms": 1794385770000,
-        "output_by_home": [],
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
@@ -433,7 +428,6 @@
         "output_since_start": null,
         "output_last_hour": null,
         "output_counted_since_ms": null,
-        "output_by_home": [],
         "context_capacity_source": null
       },
       "notes": [
@@ -498,7 +492,6 @@
         "output_since_start": 1850,
         "output_last_hour": 1850,
         "output_counted_since_ms": 1794385710000,
-        "output_by_home": [],
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -567,7 +560,6 @@
         "output_since_start": 0,
         "output_last_hour": 0,
         "output_counted_since_ms": 1794385710000,
-        "output_by_home": [],
         "context_capacity_source": null
       },
       "notes": [
@@ -634,7 +626,6 @@
         "output_since_start": 0,
         "output_last_hour": 0,
         "output_counted_since_ms": 1794385710000,
-        "output_by_home": [],
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -699,7 +690,6 @@
         "output_since_start": null,
         "output_last_hour": null,
         "output_counted_since_ms": null,
-        "output_by_home": [],
         "context_capacity_source": "Cursor chat store: the context window its root records"
       },
       "notes": []
@@ -761,7 +751,6 @@
         "output_since_start": null,
         "output_last_hour": null,
         "output_counted_since_ms": null,
-        "output_by_home": [],
         "context_capacity_source": "Grok signals.json: the context window at the newest turn's end"
       },
       "notes": []
@@ -989,7 +978,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "codex",
@@ -1013,7 +1003,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "codex",
@@ -1064,7 +1055,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     }
   ]
 }

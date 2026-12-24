@@ -23,8 +23,8 @@ function paneOf(at) {
 for (const at of CELLS.cases) {
   if (at.plan_blocks.length > 0) {
     test(`PLAN's blocks say what the terminal's say: ${at.name}`, () => {
-      const { pane, setup } = paneOf(at);
-      const said = planPane(pane.table, setup.providers, at.now_ms).blocks.map((block) => ({
+      const { snapshot, setup } = paneOf(at);
+      const said = planPane(snapshot, setup.providers, at.now_ms).blocks.map((block) => ({
         provider: block.provider,
         names: block.names,
         plan: block.plan,
