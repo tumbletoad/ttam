@@ -120,14 +120,17 @@ impl Joint {
 
     /// As in STATE of the table, and how long idle ones have been so.
     pub(super) fn segs(self, t: Theme) -> Vec<Seg> {
-        let style = t.s(self.shown.role());
-        let word = self.shown.label();
         let dated = !matches!(self.shown, Shown::Quiet | Shown::Suspended);
-        let lasted = self.lasted.filter(|_| dated).map(state_age);
-        let (lasted, cells) = (lasted.unwrap_or_default(), AGENTS - 2 - tw(word));
-        let text = format!("{} {word}{lasted:>cells$}", self.shown.glyph());
-        vec![seg(text, style)]
+        let lasted = self.lasted.filter(|_| dated);
+        let role = self.shown.role();
+        state(self.shown.glyph(), self.shown.label(), lasted, role, t)
     }
+}
+
+/// A state in the cells of AGENTS, with its time at their end.
+pub(super) fn state(glyph: &str, word: &str, ms: Option<u64>, role: Role, t: Theme) -> Vec<Seg> {
+    let (time, cells) = (ms.map(state_age).unwrap_or_default(), AGENTS - 2 - tw(word));
+    vec![seg(format!("{glyph} {word}{time:>cells$}"), t.s(role))]
 }
 
 impl Process<'_> {

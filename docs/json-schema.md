@@ -199,6 +199,7 @@ system.
 | `load_average` | `[number, number, number]` or null | 1, 5 and 15 minute load averages on Linux; null elsewhere. |
 | `homes` | array of Home | Every home. |
 | `agents` | array of Agent | Agent rows. |
+| `ended_sessions` | array of EndedSession | Sessions that this TTAM process saw end in the last hour, the one it read last first, at most 100. |
 | `helpers` | array of Helper | Provider processes that own no row, among them the processes of sessions with no prompt seen, and each T3 Code process with threads that wait for their delegates. |
 | `resources` | array of ResourceUsage | CPU and memory, exactly once per process that owns rows. |
 | `diagnostics` | array of Diagnostic | Coverage gaps and limits of this observation. |
@@ -297,10 +298,11 @@ and the last one is the row's present `activity`. The first begins where TTAM fi
 where the provider dates the activity it then had, though not before `started_at_ms`, so it can be
 older than the hour. More than a minute in which TTAM made no collection or could not read the row's
 home is `unknown`, and so is the time in which a T3 Code thread that waited for its delegates had no
-process. A later date of the provider's can only shorten such time, or place a change between two
-collections: it never alters what a collection read. So the last stretch can begin after
-`activity_since_ms`, where that is the start of a turn that has stopped or waited since. A row has at
-most 100 stretches: the oldest go first. The first collection of a run gives one.
+process, or a session had no row until the same process opened it again. A later date of the
+provider's can only shorten such time, or place a change between two collections: it never alters
+what a collection read. So the last stretch can begin after `activity_since_ms`, where that is the
+start of a turn that has stopped or waited since. A row has at most 100 stretches: the oldest go
+first. The first collection of a run gives one.
 
 If two collections both see `waiting`, the provider may date the second question after
 the last collection that saw the first. With dates for both, TTAM starts another
@@ -395,6 +397,20 @@ hour. After that the hour of every row begins at its end, and `output_counted_si
 Such times of several sessions that overlap are one. When a Claude Code session recorded more
 between two passes than TTAM reads back, it is not known how many tokens were skipped, so the hour
 of every row begins at the later pass at once.
+
+### EndedSession
+
+A session whose row ended in the last hour. For what all sessions did in the hour, add these to the
+session rows. Subagents that ended are not listed: what they wrote is in their session's
+`output_last_hour`, here or in its row.
+
+| Field | Type | Notes |
+|---|---|---|
+| `row_id` | string | The row it had. No row of `agents` has it: a session that the same process opens again has its row again, and its hour goes on there. |
+| `provider`, `home_id`, `name`, `project`, `worktree_of` | | As the [row](#agent) had them. |
+| `last_seen_ms` | integer | When a collection last read it. The last stretch of its `timeline` lasts until then. |
+| `timeline` | Stretch[] | As the row's. |
+| `output_last_hour`, `output_counted_since_ms` | integer or null | As the row's, in its [usage](#usage). |
 
 ### Helper
 

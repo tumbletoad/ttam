@@ -356,6 +356,29 @@ pub struct Event {
     pub effort: Option<String>,
 }
 
+/// A session whose row ended in the last hour. With the session rows these
+/// tell the whole hour. Subagents are not listed: what one wrote counts for
+/// its session.
+#[derive(Debug, Clone, Serialize)]
+pub struct EndedSession {
+    /// The row it had. A session that comes back in the same process has it
+    /// again, and is here no more.
+    pub row_id: String,
+    pub provider: Provider,
+    pub home_id: String,
+    pub name: String,
+    pub project: Option<String>,
+    pub worktree_of: Option<String>,
+    /// The last pass that saw it, where its `timeline` ends.
+    #[serde(with = "crate::wire::safe")]
+    pub last_seen_ms: u64,
+    pub timeline: Vec<Stretch>,
+    #[serde(with = "crate::wire::safe_opt")]
+    pub output_last_hour: Option<u64>,
+    #[serde(with = "crate::wire::safe_opt")]
+    pub output_counted_since_ms: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
     pub schema_version: u32,
@@ -370,6 +393,8 @@ pub struct Snapshot {
     /// Every provider home, also configured homes that are not present.
     pub homes: Vec<HomeInfo>,
     pub agents: Vec<Agent>,
+    /// The one read last first, at most 100.
+    pub ended_sessions: Vec<EndedSession>,
     pub helpers: Vec<Helper>,
     /// Exactly one entry per hosting process, never repeated per session.
     pub resources: Vec<ResourceUsage>,
@@ -439,6 +464,7 @@ impl Snapshot {
             load_average: None,
             homes: vec![],
             agents: vec![],
+            ended_sessions: vec![],
             helpers: vec![],
             resources: vec![],
             diagnostics: vec![],
