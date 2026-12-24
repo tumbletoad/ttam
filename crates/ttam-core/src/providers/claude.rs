@@ -1738,15 +1738,23 @@ impl ClaudeCollector {
     /// On later passes a cached cursor can tell us what it didn't finish
     /// without another metadata lookup on every file.
     fn backlog(&self, path: &Path) -> u64 {
-        if self.turn == 1 {
-            fs::symlink_metadata(path).map_or(0, |m| m.len())
-        } else {
-            self.streams.get(path).map_or(0, |s| {
-                s.previous_len
-                    .saturating_sub(s.offset)
-                    .saturating_add(s.tail.bytes.len() as u64)
-            })
-        }
+        // A journal can first open a transcript on any pass. Without a
+        // cursor, don't mistake a file we haven't read for an empty one.
+        let Some(stream) = self.streams.get(path) else {
+            return fs::symlink_metadata(path).map_or(0, |m| m.len());
+        };
+        stream
+            .previous_len
+            .saturating_sub(stream.offset)
+            .saturating_add(stream.tail.bytes.len() as u64)
+    }
+
+    fn request<'a>(&self, log: ChildLog<'a>) -> (ReadPlan, ChildLog<'a>) {
+        let bytes = self.backlog(&log.path());
+        (
+            ReadPlan::transcript(bytes, StreamKind::Transcript.limit()),
+            log,
+        )
     }
 
     /// A journal's size says nothing about the number or size of the logs
@@ -1758,8 +1766,12 @@ impl ClaudeCollector {
         budget: &mut Budget,
         tally: &mut Tally,
         out: &mut ProviderResult,
-    ) -> Vec<ChildLog<'a>> {
-        let mut logs: Vec<_> = readers.native.drain(..).map(ChildLog::Native).collect();
+    ) -> Vec<(ReadPlan, ChildLog<'a>)> {
+        let mut logs: Vec<_> = readers
+            .native
+            .drain(..)
+            .map(|child| self.request(ChildLog::Native(child)))
+            .collect();
         let first = self.turn == 1;
         let count = readers.runs.len();
         let mut runs: Vec<_> = readers
@@ -1777,16 +1789,23 @@ impl ClaudeCollector {
         if first {
             runs.sort_by_key(|(bytes, _)| *bytes);
         }
+        let half = budget.remaining / 2;
         for (i, (bytes, run)) in runs.into_iter().enumerate() {
-            let remaining = budget.remaining;
-            // A partial journal verifies no one. Finish those that fit
-            // before sharing the rest with logs and future scans.
-            let reserve = logs
-                .len()
-                .saturating_mul(StreamKind::Transcript.limit())
-                .min(remaining / 2);
-            let equal = (remaining - reserve) / (count - i);
-            let given = if bytes < remaining as u64 && bytes <= StreamKind::Journal.limit() as u64 {
+            // Reserve against the original batch. Repeatedly halving what
+            // remains can leave even a small transcript without its last line.
+            let reserve = if first {
+                opening_reserve(&logs, half)
+            } else {
+                // A cached cursor can't predict how much has been appended.
+                logs.len()
+                    .saturating_mul(StreamKind::Transcript.limit())
+                    .min(budget.remaining / 2)
+            };
+            let available = budget.remaining.saturating_sub(reserve);
+            let equal = available / (count - i);
+            // A partial journal verifies no one. Finish one that fits
+            // without borrowing from the active transcripts.
+            let given = if bytes <= available.min(StreamKind::Journal.limit()) as u64 {
                 (bytes as usize).max(equal)
             } else {
                 equal
@@ -1794,7 +1813,11 @@ impl ClaudeCollector {
             let mut part = budget.part(given);
             let members = self.open_members(root, run, &mut part, tally, out);
             budget.settle(given, part);
-            logs.extend(members.into_iter().map(ChildLog::Member));
+            logs.extend(
+                members
+                    .into_iter()
+                    .map(|member| self.request(ChildLog::Member(member))),
+            );
         }
         logs
     }
@@ -1846,20 +1869,7 @@ impl ClaudeCollector {
                     .take(group.files_left)
                     .map(Unit::read_len)
                     .sum();
-                let logs = self.transcripts(root, &mut readers, &mut group, &mut tally, out);
-                let competing = logs.len() > 1 || pending > 0;
-                let requests = logs
-                    .into_iter()
-                    .map(|log| {
-                        let bytes = if competing {
-                            self.backlog(&log.path())
-                        } else {
-                            0
-                        };
-                        let plan = ReadPlan::transcript(bytes, StreamKind::Transcript.limit());
-                        (plan, log)
-                    })
-                    .collect();
+                let requests = self.transcripts(root, &mut readers, &mut group, &mut tally, out);
                 share_logs(requests, first, &mut group, pending, |log, share| {
                     let child = match log {
                         ChildLog::Native(child) => self.native_child(home, root, child, share, out),
@@ -2348,6 +2358,19 @@ impl ChildLog<'_> {
             Self::Member(member) => member.transcript(),
         }
     }
+}
+
+/// Hold each short file's requested bytes up to its share of the
+/// batch. Longer logs accept a shorter sample, so hold back just
+/// enough to verify a cursor when there is room.
+fn opening_reserve(logs: &[(ReadPlan, ChildLog<'_>)], half: usize) -> usize {
+    let share = half.checked_div(logs.len()).unwrap_or_default();
+    logs.iter()
+        .map(|(plan, _)| match *plan {
+            ReadPlan::Forward(bytes) => bytes.min(share),
+            ReadPlan::Recent(_) => share.min(ConsumedTail::KEEP),
+        })
+        .sum()
 }
 
 /// The first scan can finish short files before sampling the tails.
@@ -6383,6 +6406,67 @@ mod tests {
     }
 
     #[test]
+    fn newly_opened_logs_get_their_turn_alongside_cached_logs() {
+        let f = Fixture::new();
+        let now = 1_700_000_000_000;
+        let old = now - 20 * 60_000;
+        // The two journals and eight logs fit across two passes. On the
+        // second pass some logs have no cursor and some need only a recheck.
+        for run in ["run-a", "run-b"] {
+            let ids: Vec<_> = (0..4).map(|i| format!("{run}-{i}")).collect();
+            let members: Vec<_> = ids.iter().map(|id| (id.as_str(), old, old)).collect();
+            let journal = f.run_after_result(run, 210_000, &members);
+            for id in ids {
+                let path = journal.parent().unwrap().join(format!("agent-{id}.jsonl"));
+                append(&path, &filler(old, 59_000));
+                append(&path, &filler(now - 1000, 1000));
+            }
+        }
+        let mut collector = ClaudeCollector::new();
+        collector.collect_with(&f.home, std::slice::from_ref(&f.process), &[], now);
+        let result = collector.collect_with(&f.home, &[f.process], &[], now + 1000);
+        let members = result
+            .agents
+            .iter()
+            .filter(|a| a.kind == RowKind::WorkflowAgent);
+        assert_eq!(members.clone().count(), 8);
+        for agent in members {
+            assert_eq!(agent.last_activity_ms, Some(now - 1000));
+            assert_eq!(agent.activity, Activity::Working);
+        }
+    }
+
+    #[test]
+    fn finished_workflows_leave_room_for_the_active_transcripts() {
+        let f = Fixture::new();
+        let now = 1_700_000_000_000;
+        let old = now - 20 * 60_000;
+        for i in 0..8 {
+            let id = format!("k{i:04}");
+            f.native(&id, None, old, false);
+            let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
+            append(&path, &filler(now - 1000, 4000));
+        }
+        // Either journal fits. Reading both in full would leave too
+        // little of this pass for the active children.
+        let mut journal = LAUNCHED.to_owned();
+        for id in ["a", "b", "c", "d"] {
+            journal.push_str(&started(id));
+            journal.push_str(&result(id).replace("ignored", &"x".repeat(58_750)));
+        }
+        for run in ["run-a", "run-b"] {
+            f.unsummarized(run, &journal, &[]);
+        }
+        let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
+        let children = result.agents.iter().filter(|a| a.child_id.is_some());
+        assert_eq!(children.clone().count(), 8);
+        for child in children {
+            assert_eq!(child.last_activity_ms, Some(now - 1000));
+            assert_eq!(child.activity, Activity::Working);
+        }
+    }
+
+    #[test]
     fn full_records_and_tail_samples_fit_together_on_the_first_scan() {
         let now = 1_700_000_000_000;
         let old = now - 20 * 60_000;
@@ -6538,6 +6622,38 @@ mod tests {
     }
 
     #[test]
+    fn finishing_short_logs_leaves_a_sample_for_the_last_child() {
+        let f = Fixture::new();
+        let now = 1_700_000_000_000;
+        let old = now - 20 * 60_000;
+        // Eight whole logs would leave only 65 bytes of this pass.
+        // That would cut inside the last child's undated attachment,
+        // missing the working record immediately before it.
+        for i in 0..9 {
+            let id = format!("k{i:04}");
+            f.native(&id, None, old, false);
+            let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
+            if i < 8 {
+                append(&path, &filler(now - 1000, 59_058));
+            } else {
+                append(&path, &filler(old, 60_000));
+                append(&path, &filler(old, 56_000));
+                append(&path, &filler(now - 1000, 640));
+                let note = json!({"type":"attachment","attachment":{"content":"x".repeat(75)}});
+                append(&path, &format!("{note}\n"));
+            }
+        }
+        let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
+        let last = result
+            .agents
+            .iter()
+            .find(|a| a.child_id.as_deref() == Some("k0008"))
+            .unwrap();
+        assert_eq!(last.last_activity_ms, Some(now - 1000));
+        assert_eq!(last.activity, Activity::Working);
+    }
+
+    #[test]
     fn a_journal_too_long_to_finish_yields_to_one_that_fits() {
         let f = Fixture::new();
         let now = 1_700_000_000_000;
@@ -6545,7 +6661,7 @@ mod tests {
         // A journal can never take a tail sample. Two exceed the per-file
         // limit, but the smaller one can finish on the first scan.
         for (run, id, padding) in [
-            ("run-a", "small", 145_000),
+            ("run-a", "small", 190_000),
             ("run-b", "large", 300_000),
             ("run-c", "larger", 300_000),
         ] {
