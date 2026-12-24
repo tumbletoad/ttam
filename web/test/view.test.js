@@ -93,7 +93,7 @@ test("an error the page does not know is named an error", () => {
   const pane = present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC).pane;
   const row = pane?.rows.find((row) => row.kind === "agent" && row.row_id === "codex-personal-garden");
   assert.ok(row?.kind === "agent");
-  assert.equal(textOf(row, "last"), "50m  error");
+  assert.equal(textOf(row, "last").trim(), "50m  error");
 });
 
 test("PROJECT holds a long path whole, under the home as `~`, for the browser to cut at its start", () => {

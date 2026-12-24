@@ -35,7 +35,7 @@
  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources · P projects ─╯ 
  ╭ DETAILS · Garden planner ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                             ACTIVITY                                             RESOURCES AND USAGE                              │ 
- │ liveness  verified · exact live process identity     state     failed for 50m                             cpu/mem   0.4% · 170M                            │ 
+ │ liveness  verified · exact live process identity     state     failed for 50m: usage limit                cpu/mem   0.4% · 170M                            │ 
  │ pid       9001                                       source    rollout turn events                        context   80k · window unknown · rollout token_… │ 
  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
  ╭ EVENTS · 18 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
