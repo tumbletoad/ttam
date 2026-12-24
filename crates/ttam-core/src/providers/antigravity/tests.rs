@@ -1,7 +1,7 @@
 use super::databases::{STEP_DONE, STEP_RUN_COMMAND, STEP_RUNNING, STEP_USER_INPUT};
 use super::transcript::{MAX_ABSENT, MAX_APPEND};
 use super::*;
-use crate::model::unix_ms;
+use crate::model::{Liveness, unix_ms};
 use crate::providers::database;
 use rusqlite::{Connection, params};
 use std::fs;
@@ -17,21 +17,18 @@ pub(super) fn args(args: &[&str]) -> Vec<String> {
 
 pub(super) fn process(pid: u32, line: &[&str], parent: Option<(u32, &str)>) -> ProcessInfo {
     ProcessInfo {
-        key: ProcessKey {
-            pid,
-            started: u64::from(pid) * 10,
-        },
         parent_pid: parent.map(|(pid, _)| pid),
         launcher: parent.map(|(_, name)| name.to_owned()),
-        executable: "/opt/agy/bin/agy".into(),
-        args: args(line),
         cwd: Some("/work/from-cwd".into()),
         started_at_ms: 1_000,
-        start_uncertainty_ms: 0,
-        cpu_percent: None,
-        rss_bytes: 0,
-        suspended: false,
-        provider_home: None,
+        ..ProcessInfo::new(
+            ProcessKey {
+                pid,
+                started: u64::from(pid) * 10,
+            },
+            "/opt/agy/bin/agy",
+            args(line),
+        )
     }
 }
 

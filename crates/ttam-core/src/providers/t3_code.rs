@@ -484,18 +484,8 @@ pub(crate) mod tests {
         executable: &str,
     ) -> ProcessInfo {
         ProcessInfo {
-            key: ProcessKey { pid, started },
             parent_pid: parent,
-            launcher: None,
-            executable: executable.into(),
-            args: Vec::new(),
-            cwd: None,
-            started_at_ms: 0,
-            start_uncertainty_ms: 0,
-            cpu_percent: None,
-            rss_bytes: 0,
-            suspended: false,
-            provider_home: None,
+            ..ProcessInfo::new(ProcessKey { pid, started }, executable, Vec::new())
         }
     }
 
