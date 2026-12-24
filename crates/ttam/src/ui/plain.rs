@@ -6,8 +6,8 @@ use super::{
     plan::source_name,
     table::{agent_name_text, model_text},
     text::{
-        ContextForm, age, bytes, clean, context_counts, context_share, cpu_text, did_last,
-        group_title, no_sessions, out_tokens, plural, project_of, short_path, tokens, total_cpu,
+        ContextForm, age, bytes, clean, context_counts, context_share, cpu_text, group_title,
+        no_sessions, out_tokens, plural, project_of, short_path, tokens, tool_label, total_cpu,
     },
     theme::{Palette, Theme},
     tree::{AgentRow, tree_prefix},
@@ -236,19 +236,23 @@ pub(super) fn lasted(s: &Snapshot, agent: &Agent, at_ms: u64) -> Option<u64> {
     Some(at_ms.max(s.captured_at_ms).saturating_sub(since))
 }
 
-/// A state and how long it has been so.
-pub(super) fn state_text(shown: Shown, lasted: Option<u64>) -> String {
-    match lasted {
-        Some(ms) if shown != Shown::Quiet => format!("{} for {}", shown.label(), age(ms)),
-        _ => shown.label().to_owned(),
+/// A state, how long it has been so, and the error that brought it about.
+pub(super) fn state_text(shown: Shown, lasted: Option<u64>, agent: &Agent) -> String {
+    let mut text = shown.label().to_owned();
+    if let Some(ms) = lasted.filter(|_| shown != Shown::Quiet) {
+        text += &format!(" for {}", age(ms));
     }
+    if let Some(failure) = agent.failure {
+        text += &format!(": {}", failure.label());
+    }
+    text
 }
 
 fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -> String {
     let agent = &view.s.agents[row.index];
     let mut parts = vec![
         agent_name_text(agent, row.depth),
-        state_text(view.shown[row.index], lasted(view.s, agent, at_ms)),
+        state_text(view.shown[row.index], lasted(view.s, agent, at_ms), agent),
         match agent.liveness {
             Liveness::Confirmed => "verified".into(),
             Liveness::Reported => "reported".into(),
@@ -295,12 +299,14 @@ fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -
     if let Some(out) = agent.usage.output_since_start.filter(|&n| n > 0) {
         parts.push(format!("{} out", out_tokens(out)));
     }
-    match (agent.last_activity_ms, did_last(agent)) {
-        (Some(at), Some(did)) => {
-            parts.push(format!("last {} ago {did}", age(at_ms.saturating_sub(at))))
-        }
+    match (agent.last_activity_ms, &agent.last_tool) {
+        (Some(at), Some(tool)) => parts.push(format!(
+            "last {} ago {}",
+            age(at_ms.saturating_sub(at)),
+            tool_label(tool)
+        )),
         (Some(at), None) => parts.push(format!("last {} ago", age(at_ms.saturating_sub(at)))),
-        (None, Some(did)) => parts.push(format!("last {did}")),
+        (None, Some(tool)) => parts.push(format!("last tool {}", tool_label(tool))),
         (None, None) => {}
     }
     if let Some(start) = agent.started_at_ms {

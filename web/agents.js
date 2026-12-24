@@ -54,7 +54,7 @@ const FAILURES = { usage_limit: "usage limit", rate_limit: "rate limit", server_
 const failureLabel = (failure) => (Object.hasOwn(FAILURES, failure) ? /** @type {string} */ (FAILURES[failure]) : "error");
 
 /** What a row did last: the error that ended its turn, else its newest tool. @param {Agent} agent */
-export function didLast({ failure, last_tool: tool }) {
+function didLast({ failure, last_tool: tool }) {
   if (failure !== null) return failureLabel(failure);
   return tool === null ? null : toolLabel(tool);
 }
@@ -116,11 +116,12 @@ export function shortAge(ms) {
   return s < 3600 ? age(ms) : s < 86_400 ? `${Math.floor(s / 3600)}h` : `${Math.min(Math.floor(s / 86_400), 999)}d`;
 }
 
-/** A state and how long it has been so, where that is known. @param {Shown} shown @param {Agent} agent @param {number} atMs */
+/** A state, how long it has been so, where that is known, and the error that brought it about. @param {Shown} shown @param {Agent} agent @param {number} atMs */
 export function stateText(shown, agent, atMs) {
   const { label } = SHOWN[shown];
   const lasted = lastedOf(agent, atMs);
-  return shown === "quiet" || lasted === null ? label : `${label} for ${age(lasted)}`;
+  const state = shown === "quiet" || lasted === null ? label : `${label} for ${age(lasted)}`;
+  return agent.failure === null ? state : `${state}: ${failureLabel(agent.failure)}`;
 }
 
 /**
