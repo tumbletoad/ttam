@@ -3,7 +3,7 @@
 // its extras and a reason. The lines are as the terminal writes them before
 // it fits them to a block; app.css lays the blocks out in columns.
 import { age, blank, clean, fixed, groupedDigits, seg, tokens, trim, truncate, wholePercent } from "./cells.js";
-import { byCodePoint, homeName, meter, providerOf, rootsOf, severity } from "./agents.js";
+import { byCodePoint, homeName, meter, providerOf, severity } from "./agents.js";
 import { addTokens, countedIn, together } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -13,6 +13,8 @@ import { addTokens, countedIn, together } from "./timeline.js";
 /** @typedef {import("./wire.js").Snapshot} Snapshot */
 /** @typedef {import("./wire.js").Home} Home */
 /** @typedef {import("./agents.js").Table} Table */
+/** @typedef {import("./timeline.js").Output} Output */
+/** @typedef {import("./wire.js").EndedSession} EndedSession */
 
 /** How a usage column tells windows apart. @typedef {{ kind: string, label: string | null, minutes: number | null }} Period */
 
@@ -620,32 +622,34 @@ export function planPane(table, providers, atMs) {
   return { blocks: accountsOf(entries, homes).map((account) => blockOf(account, writers, providers, atMs)) };
 }
 
-/** A session, and what it and its subagents wrote. @typedef {{ home: string, name: string, output: import("./timeline.js").Output, end: number }} Writer */
+/** A session, and what it and its subagents wrote in each home. @typedef {{ name: string, parts: readonly (Output & { home_id: string })[], end: number }} Writer */
 
 /** Every session of the last hour, also those that ended. @param {Table} table @returns {Writer[]} */
-function writersOf(table) {
-  const { agents, captured_at_ms: end, ended_sessions: ended } = table.snapshot;
+function writersOf({ snapshot: { agents, captured_at_ms: end, ended_sessions: ended }, parentOf }) {
   const nameOf = (/** @type {string} */ name) => truncate(clean(trim(name)), 24);
-  const roots = rootsOf(table);
+  // Without parts its own home has all of it.
+  const partsOf = (/** @type {string} */ home_id, /** @type {Output & Pick<EndedSession, "output_by_home">} */ output) =>
+    output.output_by_home.length > 0 ? output.output_by_home : [{ ...output, home_id }];
   return [
-    ...agents.filter((_, index) => roots[index] === index).map(({ home_id: home, name, usage }) => ({ home, name: nameOf(name), output: usage, end })),
-    ...ended.map((session) => ({ home: session.home_id, name: `${nameOf(session.name)} (ended)`, output: session, end })),
+    ...agents.filter((_, index) => parentOf(index) === undefined).map(({ home_id, name, usage }) => ({ name: nameOf(name), parts: partsOf(home_id, usage), end })),
+    ...ended.map((session) => ({ name: `${nameOf(session.name)} (ended)`, parts: partsOf(session.home_id, session), end })),
   ];
 }
 
 /**
- * Who wrote on an account in the last hour (crates/ttam/src/ui/plan.rs, writers): the tokens of
- * all its sessions, and the share of each that wrote most of them.
+ * Who wrote on an account in the last hour (crates/ttam/src/ui/plan.rs, writers): all its
+ * tokens, and the share of each session that wrote most of them or whose agents did.
  * @param {Account} account @param {readonly Writer[]} writers
  */
 function writersText(account, writers) {
   const all = together();
   /** @type {{ name: string, wrote: number }[]} */
   const wrote = [];
-  for (const { home, name, output, end } of writers) {
-    if (!account.homes.some(({ entry }) => entry.home_id === home)) continue;
-    addTokens(all, output, end);
-    if (output.output_last_hour) wrote.push({ name, wrote: output.output_last_hour });
+  for (const { name, parts, end } of writers) {
+    const here = parts.filter((part) => account.homes.some(({ entry }) => entry.home_id === part.home_id));
+    for (const part of here) addTokens(all, part, end);
+    const sum = here.reduce((sum, part) => sum + (part.output_last_hour ?? 0), 0);
+    if (sum > 0) wrote.push({ name, wrote: sum });
   }
   const total = all.wrote;
   if (total === null) return null;

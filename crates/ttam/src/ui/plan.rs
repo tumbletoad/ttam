@@ -1169,27 +1169,49 @@ fn note_of(entry: &AccountUsage) -> Option<String> {
 /// The most cells of a session's name among an account's writers.
 const WRITER_W: usize = 24;
 
-/// Who wrote on an account in the last hour: the tokens of all its sessions,
-/// and the share of each that wrote most of them, with its subagents' part.
+/// Who wrote on an account in the last hour: all its tokens, and the share of
+/// each session that wrote most of them or whose agents did.
 pub(super) fn writers(joint: &Account<'_>, s: &Snapshot) -> Option<String> {
     let here = |home: &str| joint.homes.iter().any(|(entry, _)| entry.home_id == home);
-    let tops = tree::roots(&tree::parents_in_home(&s.agents, &tree::parents(&s.agents)));
-    let open = s.agents.iter().enumerate().filter_map(|(index, agent)| {
+    let parents = tree::parents(&s.agents);
+    let open = s
+        .agents
+        .iter()
+        .zip(&parents)
+        .filter(|(_, parent)| parent.is_none());
+    let open = open.map(|(agent, _)| {
         let usage = &agent.usage;
         let wrote = (usage.output_last_hour, usage.output_counted_since_ms);
-        (tops[index] == index).then_some((&agent.home_id, &agent.name, "", wrote))
+        (
+            &agent.home_id,
+            &agent.name,
+            "",
+            wrote,
+            &usage.output_by_home,
+        )
     });
     let ended = s.ended_sessions.iter().map(|session| {
         let wrote = (session.output_last_hour, session.output_counted_since_ms);
-        (&session.home_id, &session.name, " (ended)", wrote)
+        let parts = &session.output_by_home;
+        (&session.home_id, &session.name, " (ended)", wrote, parts)
     });
     let mut all = Together::default();
     let mut writers = Vec::new();
-    for (home, name, ended, (tokens, since_ms)) in open.chain(ended) {
-        if here(home) {
+    for (home, name, ended, (tokens, since_ms), parts) in open.chain(ended) {
+        // Without parts its own home has all of it.
+        let whole = parts.is_empty().then_some((home, tokens, since_ms));
+        let parts = parts.iter().map(|part| {
+            let wrote = Some(part.output_last_hour);
+            (&part.home_id, wrote, part.output_counted_since_ms)
+        });
+        let mut wrote = 0;
+        for (_, tokens, since_ms) in whole.into_iter().chain(parts).filter(|part| here(part.0)) {
             all.add_tokens(tokens, since_ms, s.captured_at_ms);
+            wrote += tokens.unwrap_or(0);
+        }
+        if wrote > 0 {
             let name = truncate(&clean(name.trim()), WRITER_W) + ended;
-            writers.extend(tokens.filter(|&tokens| tokens > 0).map(|n| (n, name)));
+            writers.push((wrote, name));
         }
     }
     let total = all.wrote?;

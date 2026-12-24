@@ -193,9 +193,10 @@ dim line says what the state leaves open. `U` lists every account, window, reset
 source.
 
 `U` also says who used the account in the last hour: `wrote  24k tokens in 1h · ttam-ui 67% ·
-dev-72 21%` names the sessions that wrote the most, in any home of the account, each with its
-subagents and also once it has ended. A limit counts more than what a model writes, so the shares
-point to who uses the plan and are no parts of the limit.
+dev-72 21%` names the sessions that wrote the most there, each with its subagents and also once it
+has ended. What a Codex agent wrote that a Claude Code session started is on the Codex account, under
+the name of that session. A limit counts more than what a model writes, so the shares point to who
+uses the plan and are no parts of the limit.
 
 When an older limit is also reached, PLAN shows `✗` and `U` gives both the reason and the reading's
 age. A window past its reset loses its old share and any limit tied to it. A separate account

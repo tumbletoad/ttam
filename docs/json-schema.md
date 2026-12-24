@@ -376,6 +376,7 @@ All fields are null while unknown. Cumulative totals are never context.
 | `output_since_start` | integer or null | Output tokens observed since this TTAM process first saw the row (see below). |
 | `output_last_hour` | integer or null | Output tokens of the last hour, with those of the row's subagents (see below). |
 | `output_counted_since_ms` | integer or null | Since when the first of those tokens is counted, which can be before that hour. |
+| `output_by_home` | HomeOutput[] | `output_last_hour` by home, where agents of another home than the row's wrote some of it (see below). |
 | `context_capacity_source` | string or null | Where `context_capacity` came from: a provider measurement or the documented model table. |
 
 **`output_since_start`** counts per row: when another process takes over a conversation, its new
@@ -398,6 +399,18 @@ Such times of several sessions that overlap are one. When a Claude Code session 
 between two passes than TTAM reads back, it is not known how many tokens were skipped, so the hour
 of every row begins at the later pass at once.
 
+**`output_by_home`** says on whose account those tokens were written, as when a Claude Code session
+starts a Codex one, also after that one ended. It has the part of each home that wrote, which
+together are all of `output_last_hour`. It is empty where the row's own home wrote all of it.
+
+### HomeOutput
+
+| Field | Type | Meaning |
+|---|---|---|
+| `home_id` | string | Home. |
+| `output_last_hour` | integer | What agents of this home wrote of it. |
+| `output_counted_since_ms` | integer or null | Since when the first of these is counted. |
+
 ### EndedSession
 
 A root row that ended, and that a collection last read within the hour. A root row is a session, or
@@ -415,7 +428,7 @@ neither list:
 | `provider`, `home_id`, `name`, `project`, `worktree_of` | | As the [row](#agent) had them. |
 | `last_seen_ms` | integer | When a collection last read it. The last stretch of its `timeline` lasts until then. |
 | `timeline` | Stretch[] | As the row's. |
-| `output_last_hour`, `output_counted_since_ms` | integer or null | As the row's, in its [usage](#usage). |
+| `output_last_hour`, `output_counted_since_ms`, `output_by_home` | | As the row's, in its [usage](#usage). |
 
 ### Helper
 

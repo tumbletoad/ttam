@@ -171,9 +171,22 @@ pub struct Usage {
     /// where it did not see the whole of it.
     #[serde(with = "crate::wire::safe_opt")]
     pub output_counted_since_ms: Option<u64>,
+    /// `output_last_hour` by the home whose agents wrote it, where agents of
+    /// another home than the row's wrote some of it. Else empty.
+    pub output_by_home: Vec<HomeOutput>,
     /// Where `context_capacity` came from: a provider measurement (statusline
     /// cache, rollout) or the documented model table. None while unknown.
     pub context_capacity_source: Option<String>,
+}
+
+/// Of a row's output of the last hour, what agents of one home wrote.
+#[derive(Debug, Clone, Serialize)]
+pub struct HomeOutput {
+    pub home_id: String,
+    #[serde(with = "crate::wire::safe")]
+    pub output_last_hour: u64,
+    #[serde(with = "crate::wire::safe_opt")]
+    pub output_counted_since_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -379,6 +392,7 @@ pub struct EndedSession {
     pub output_last_hour: Option<u64>,
     #[serde(with = "crate::wire::safe_opt")]
     pub output_counted_since_ms: Option<u64>,
+    pub output_by_home: Vec<HomeOutput>,
 }
 
 #[derive(Debug, Clone, Serialize)]

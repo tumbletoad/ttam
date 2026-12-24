@@ -12,7 +12,7 @@ use crate::{
     settings::Settings,
 };
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -652,10 +652,44 @@ fn hand_on(rows: &mut HashMap<String, Seen>, stays: impl Fn(&str, &Seen) -> bool
             seen.parent = None;
             continue;
         };
-        let output = std::mem::take(&mut seen.output);
+        let (output, home) = (std::mem::take(&mut seen.output), seen.home_id.clone());
         if let Some(above) = rows.get_mut(&heir) {
-            above.output.absorb(&output);
+            above.output.absorb(&above.home_id, &output, &home);
         }
+    }
+}
+
+/// What a row and the rows below it wrote in the hour, by home.
+#[derive(Default)]
+struct Wrote<'a>(BTreeMap<&'a str, Hour>);
+
+impl<'a> Wrote<'a> {
+    fn add(&mut self, hours: impl Iterator<Item = (&'a str, Hour)>) {
+        for (home, hour) in hours {
+            self.0.entry(home).or_default().add(hour);
+        }
+    }
+
+    fn all(&self) -> Hour {
+        self.0.values().fold(Hour::default(), |mut all, hour| {
+            all.add(*hour);
+            all
+        })
+    }
+
+    /// The part of each home that wrote, unless `home` wrote all of it.
+    fn by_home(&self, home: &str) -> Vec<HomeOutput> {
+        let wrote = self.0.iter().filter(|(_, hour)| hour.tokens > 0);
+        if wrote.clone().all(|(&id, _)| id == home) {
+            return Vec::new();
+        }
+        wrote
+            .map(|(&id, hour)| HomeOutput {
+                home_id: id.to_owned(),
+                output_last_hour: hour.tokens,
+                output_counted_since_ms: hour.since_ms,
+            })
+            .collect()
     }
 }
 
@@ -716,7 +750,9 @@ impl Seen {
 
     /// The session `id`, which ended.
     fn told(&self, id: &str, hour_from_ms: u64) -> EndedSession {
-        let hour = self.output.hour(hour_from_ms);
+        let mut wrote = Wrote::default();
+        wrote.add(self.output.hours(&self.home_id, hour_from_ms));
+        let hour = wrote.all();
         let known = hour.tokens > 0 || self.output.is_counted();
         EndedSession {
             row_id: id.to_owned(),
@@ -729,6 +765,7 @@ impl Seen {
             timeline: self.timeline.clone(),
             output_last_hour: known.then_some(hour.tokens),
             output_counted_since_ms: hour.since_ms.filter(|_| known),
+            output_by_home: wrote.by_home(&self.home_id),
         }
     }
 }
@@ -1090,25 +1127,29 @@ impl History {
     /// Date the state of each row of the pass just observed, and tell its
     /// last hour. Nothing dates an unknown state.
     pub(crate) fn date(&self, agents: &mut [Agent]) {
-        let mut wrote: HashMap<&str, Hour> = HashMap::new();
+        let mut wrote: HashMap<&str, Wrote> = HashMap::new();
         for (rows, id) in self
             .rows
             .iter()
             .flat_map(|rows| rows.keys().map(move |id| (rows, id)))
         {
-            let hour = rows[id].output.hour(self.hour_from_ms);
+            let seen = &rows[id];
             for id in std::iter::once(id.as_str()).chain(ancestors(rows, id).map(|(id, _)| id)) {
-                wrote.entry(id).or_default().add(hour);
+                let hours = seen.output.hours(&seen.home_id, self.hour_from_ms);
+                wrote.entry(id).or_default().add(hours);
             }
         }
         for agent in agents {
             let seen = self.rows.as_ref().and_then(|rows| rows.get(&agent.id));
             // No tokens at all is no zero while the row's own are not counted.
-            let hour = wrote.get(agent.id.as_str()).filter(|hour| {
+            let wrote = wrote.get(agent.id.as_str());
+            let hour = wrote.map(Wrote::all).filter(|hour| {
                 hour.tokens > 0 || seen.is_some_and(|seen| seen.output.is_counted())
             });
             agent.usage.output_last_hour = hour.map(|hour| hour.tokens);
             agent.usage.output_counted_since_ms = hour.and_then(|hour| hour.since_ms);
+            agent.usage.output_by_home =
+                wrote.map_or_else(Vec::new, |wrote| wrote.by_home(&agent.home_id));
             agent.activity_since_ms = seen
                 .filter(|_| agent.activity != Activity::Unknown)
                 .and_then(|seen| seen.since_ms);
@@ -4834,6 +4875,81 @@ mod tests {
             }
             assert_eq!(told[2], (vec![], vec![own("a", 5)]), "{back}");
             assert_eq!(told[4], (open, ended), "{back}");
+        }
+    }
+
+    /// An agent of another home, and one of its own home below that, stay on
+    /// the accounts they wrote on: while they are open, once they ended, once
+    /// the session ended too, and when it comes back.
+    #[test]
+    fn output_is_told_by_home_where_another_home_wrote_some_of_it() {
+        use crate::kill::test_support::{NOW, row};
+        let at = |minute: u64| NOW + minute * 60_000;
+        let agent = |id: &str, home: &str, parent, kind| Agent {
+            home_id: home.into(),
+            ..row(id, id, 30, parent, kind)
+        };
+        let lead = || agent("lead", "one", None, RowKind::Session);
+        let others = [
+            agent("own", "one", Some("lead"), RowKind::Subagent),
+            agent("nested", "two", Some("lead"), RowKind::Session),
+            agent("back", "one", Some("nested"), RowKind::Session),
+        ];
+        let part = |home: &str, tokens| (home.to_owned(), tokens, Some(NOW));
+        let parts = |parts: &[HomeOutput]| -> Vec<_> {
+            let part = |p: &HomeOutput| {
+                let since = p.output_counted_since_ms;
+                (p.home_id.clone(), p.output_last_hour, since)
+            };
+            parts.iter().map(part).collect()
+        };
+        let mut history = History::default();
+        for (minute, session, nested) in [
+            (0, true, true),
+            (1, true, true),
+            (2, true, false),
+            (3, false, false),
+            (4, true, false),
+            (62, true, false),
+        ] {
+            let mut snapshot = Snapshot::empty();
+            snapshot.captured_at_ms = at(minute);
+            snapshot.agents.extend(session.then(lead));
+            if nested {
+                snapshot.agents.extend(others.clone());
+            }
+            let written = |(id, tokens): (&str, u64)| {
+                let mut written = Written::default();
+                if minute == 1 {
+                    written.add(Some(at(1)), tokens);
+                }
+                (id.to_owned(), written)
+            };
+            let wrote = [("lead", 1), ("own", 20), ("nested", 300), ("back", 4_000)];
+            let wrote = wrote.map(written).into_iter();
+            let here = |id: &String| snapshot.agents.iter().any(|a| a.id == *id);
+            let wrote = wrote.filter(|(id, _)| here(id)).collect();
+            let (held, paused) = (Held::default(), Paused::default());
+            history.record(&mut snapshot, &wrote, false, &held, &paused);
+            let open = snapshot.agents.iter();
+            let open = open.map(|a| (a.usage.output_last_hour, &a.usage.output_by_home));
+            let ended = snapshot.ended_sessions.iter();
+            let ended = ended.map(|e| (e.output_last_hour, &e.output_by_home));
+            let told: Vec<_> = open.chain(ended).map(|(n, by)| (n, parts(by))).collect();
+            let all = (Some(4_321), vec![part("one", 4_021), part("two", 300)]);
+            let nothing = |tokens| (tokens, vec![]);
+            let expected = match minute {
+                0 => vec![nothing(None); 4],
+                1 => vec![
+                    all,
+                    nothing(Some(20)),
+                    (Some(4_300), vec![part("one", 4_000), part("two", 300)]),
+                    nothing(Some(4_000)),
+                ],
+                62 => vec![nothing(Some(0))],
+                _ => vec![all],
+            };
+            assert_eq!(told, expected, "{minute}");
         }
     }
 

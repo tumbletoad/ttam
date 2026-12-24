@@ -934,6 +934,11 @@ fn no_integer_in_the_output_exceeds_the_javascript_safe_range() {
         ] {
             *field = Some(u64::MAX);
         }
+        u.output_by_home = vec![HomeOutput {
+            home_id: a.home_id.clone(),
+            output_last_hour: u64::MAX,
+            output_counted_since_ms: Some(u64::MAX),
+        }];
     }
     for r in &mut s.resources {
         r.rss_bytes = u64::MAX;

@@ -114,7 +114,16 @@ export type Usage = {
   /** Output tokens of the last hour, counted since output_counted_since_ms, with those of the row's subagents. */
   readonly output_last_hour: NullableSafeUInt;
   readonly output_counted_since_ms: NullableSafeUInt;
+  /** output_last_hour by home, where agents of another home than the row's wrote some of it. Else empty: the row's home has all of it. */
+  readonly output_by_home: readonly HomeOutput[];
   readonly context_capacity_source: NullableString;
+};
+
+/** Of an output_last_hour, what agents of one home wrote. */
+export type HomeOutput = {
+  readonly home_id: string;
+  readonly output_last_hour: SafeUInt;
+  readonly output_counted_since_ms: NullableSafeUInt;
 };
 
 export type Agent = {
@@ -182,6 +191,8 @@ export type EndedSession = {
   /** As the row's, with its subagents. */
   readonly output_last_hour: NullableSafeUInt;
   readonly output_counted_since_ms: NullableSafeUInt;
+  /** As the row's. */
+  readonly output_by_home: readonly HomeOutput[];
 };
 
 export type Helper = {
@@ -493,6 +504,7 @@ export interface Wire {
   Home: Home;
   Conversation: Conversation;
   Usage: Usage;
+  HomeOutput: HomeOutput;
   Agent: Agent;
   EndedSession: EndedSession;
   Helper: Helper;

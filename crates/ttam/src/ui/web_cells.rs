@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, panic, time::Duration};
 use ttam_core::demo::{FROZEN_NOW_MS as NOW, HOME, snapshot_at, wide_at};
 use ttam_core::model::{
-    AccountUsage, Activity, Agent, EventKind, Liveness, ProcessKey, Provider, ResourceUsage,
-    Snapshot, UsageWindow,
+    AccountUsage, Activity, Agent, EventKind, HomeOutput, Liveness, ProcessKey, Provider,
+    ResourceUsage, Snapshot, UsageWindow,
 };
 
 const FIXTURE: &str = "crates/ttam/tests/fixtures/web/cells.json";
@@ -559,6 +559,7 @@ fn worked() -> Snapshot {
         timeline: states.iter().map(stretch).collect(),
         output_last_hour: wrote.map(|(tokens, _)| tokens),
         output_counted_since_ms: wrote.map(|(_, minutes)| ago(minutes)),
+        output_by_home: vec![],
     };
     for (agent, (folder, states, wrote)) in s.agents.iter_mut().zip(sessions) {
         agent.project = folder.map(Into::into);
@@ -584,7 +585,8 @@ fn worked() -> Snapshot {
 
 /// Accounts and who wrote on them: one with two homes and more sessions than
 /// are named, one with the most that are, of which three wrote the same, one
-/// whose session wrote nothing, and one without a session.
+/// whose session wrote nothing, one without a session, and one on which only
+/// sessions of others wrote.
 fn written() -> Snapshot {
     let mut s = worked();
     let shared = [s.agents[0].home_id.clone(), "another".into()];
@@ -607,7 +609,24 @@ fn written() -> Snapshot {
         account("four", None),
         account("nothing", None),
         account("nobody", None),
+        account("borrowed", None),
     ];
+    let part = |home: &str, tokens, since| HomeOutput {
+        home_id: home.into(),
+        output_last_hour: tokens,
+        output_counted_since_ms: since,
+    };
+    let usage = &mut s.agents[0].usage;
+    let (all, since) = (
+        usage.output_last_hour.unwrap(),
+        usage.output_counted_since_ms,
+    );
+    usage.output_by_home = vec![
+        part("borrowed", all - 700, since),
+        part(&shared[0], 300, since),
+        part(&shared[1], 400, since),
+    ];
+    s.ended_sessions[3].output_by_home = vec![part("borrowed", 40, Some(NOW - 50 * 60_000))];
     s
 }
 

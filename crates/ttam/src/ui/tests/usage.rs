@@ -1,5 +1,5 @@
 use super::*;
-use ttam_core::model::EndedSession;
+use ttam_core::model::{EndedSession, HomeOutput};
 
 fn usage_fixture() -> Snapshot {
     let mut s = demo();
@@ -1616,5 +1616,24 @@ fn usage_details_say_which_sessions_wrote_on_an_account() {
             "2.3k tokens in 1h · Rename the settings of… (ended) 61% · lead 26% \
              · c (ended) 13% · 2 others <1%"
         )
+    );
+
+    // What its agents wrote on another account counts there, by its name.
+    let part = |home: &str, tokens| HomeOutput {
+        home_id: home.into(),
+        output_last_hour: tokens,
+        output_counted_since_ms: Some(NOW - 23 * MIN),
+    };
+    s.ended_sessions.clear();
+    for agent in s.agents.iter_mut().filter(|a| a.id == parent) {
+        let (one, two) = (part(&one, 100), part(&two, 50));
+        agent.usage.output_by_home = vec![one, part("other", 450), two];
+    }
+    assert_eq!(
+        wrote(&s),
+        [
+            Some("150 tokens in 23m · lead 100%".into()),
+            Some("450 tokens in 23m · lead 100%".into())
+        ]
     );
 }

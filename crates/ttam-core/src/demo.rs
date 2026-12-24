@@ -1040,6 +1040,7 @@ fn set_history(s: &mut Snapshot, now: u64) {
                     .collect(),
                 output_last_hour: Some(wrote),
                 output_counted_since_ms: Some(begun),
+                output_by_home: Vec::new(),
             });
         }
         s.events.push(Event {
