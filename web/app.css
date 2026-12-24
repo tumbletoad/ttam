@@ -809,6 +809,35 @@ summary:focus-visible {
   container: pauses / inline-size;
 }
 
+/* One column per minute, including the newest one even on a phone. */
+.wait-chart {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  gap: 1ch;
+  margin-inline-start: 2ch;
+  white-space: nowrap;
+}
+
+.wait-minutes {
+  display: grid;
+  width: min(60ch, 100cqi - 13ch);
+  height: 0.9em;
+  grid-template-columns: repeat(60, 1fr);
+  align-items: end;
+}
+
+.wait-minutes > span {
+  height: 1px;
+  background-color: currentColor;
+}
+
+@container pauses (width < 24ch) {
+  .wait-chart {
+    display: none;
+  }
+}
+
 #pauses {
   width: 100%;
   border-collapse: collapse;
@@ -1197,6 +1226,11 @@ tr:has(.leads:focus-visible) {
   .r-track {
     forced-color-adjust: none;
     color: GrayText;
+  }
+
+  .wait-minutes > .r-yellow {
+    forced-color-adjust: none;
+    color: CanvasText;
   }
 
   #agents > [data-chosen] {

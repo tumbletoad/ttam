@@ -81,8 +81,9 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "minutes": [0,0,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2],
         "rows": [[[["1h","purple","bold"]],[["‖ suspended","purple"]],[["open","purple","bold"]],[["notes","text"]],[["suspended","purple"]],[["Claude","provider-claude"]],[["5120","subtle"]],[["~/notes","soft"]]],[[["28m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["dev-72","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["6001","subtle"]],[["~/Dev","soft"]]],[[["12m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["sdk-docs-6f","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["5520","subtle"]],[["~/Dev/Bookstore/docs/sdk/reference","soft"],[" "],["main","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["26m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["47m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]]],
-        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"],[" · peak ","dim"],["2","yellow","bold"]]
       },
       "plan_blocks": [
         {"asking":false,"details":[[null,[["Claude Code","bright"],["  Max 20x","subtle"]]],["status",[["●","green"],[" live","green"]]],["5h",[["6.0% used, 51% of the time passed · resets in 2h26 (2026-11-11 10:56 UTC)","text"]]],["week",[["36.0% used, 61% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC)","text"]]],[null,[["Fable","subtle"]]],["  week",[["58.0% used, 61% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC)","text"]]],["read",[["2s ago (2026-11-11 08:29 UTC)","subtle"]]],["source",[["live Claude usage service","subtle"]]],["resets",[["2 available · next expires in 4d6h (2026-11-15 14:30 UTC) · read 40s ago","subtle"]]],["extra",[["12%","subtle"]]]],"extras":[[["resets ","dim"],["2","green"],[" · 4d6h","dim"]],[["extra ","dim"],["12%","green"]]],"lines":[{"figure":[[" "],["━","green"],["━━━━","track"],["│","text"],["━━━━","track"],[" "],["  6%","text"],[" "],["2h26 ","dim"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━","green"],["━━","track"],["│","text"],["━━━","track"],[" "],[" 36%","text"],[" "],["2d18h","dim"]],"label":"week","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━━","green"],["","track"],["│","text"],["━━━","track"],[" "],[" 58%","text"],[" "],["2d18h","dim"]],"label":"week · Fable","mark":[["  "]],"out":null}],"names":["Claude Code"],"own":null,"plan":"Max 20x","provider":"claude","reason":null,"state":[["●","green"],[" 0m","dim"]]},
@@ -214,8 +215,9 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "minutes": [0,0,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2],
         "rows": [[[["1h","purple","bold"]],[["‖ suspended","purple"]],[["open","purple","bold"]],[["notes","text"]],[["suspended","purple"]],[["Claude","provider-claude"]],[["5120","subtle"]],[["~/notes","soft"]]],[[["28m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["dev-72","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["6001","subtle"]],[["~/Dev","soft"]]],[[["12m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["sdk-docs-6f","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["5520","subtle"]],[["~/Dev/Bookstore/docs/sdk/reference","soft"],[" "],["main","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["26m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["47m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]]],
-        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"],[" · peak ","dim"],["2","yellow","bold"]]
       },
       "plan_blocks": [
         {"asking":false,"details":[[null,[["Claude Code","bright"],["  Max 20x","subtle"]]],["status",[["●","green"],[" live","green"]]],["5h",[["6.0% used, 51% of the time passed · resets in 2h10 (2026-11-11 10:56 UTC)","text"]]],["week",[["36.0% used, 61% of the time passed · resets in 2d17h (2026-11-14 02:30 UTC)","text"]]],[null,[["Fable","subtle"]]],["  week",[["58.0% used, 61% of the time passed · resets in 2d17h (2026-11-14 02:30 UTC)","text"]]],["read",[["16m ago (2026-11-11 08:29 UTC)","subtle"]]],["source",[["live Claude usage service","subtle"]]],["resets",[["2 available · next expires in 4d5h (2026-11-15 14:30 UTC) · read 16m ago","subtle"]]],["extra",[["12%","subtle"]]]],"extras":[[["resets ","dim"],["2","green"],[" · 4d5h","dim"]],[["extra ","dim"],["12%","green"]]],"lines":[{"figure":[[" "],["━","green"],["━━━━","track"],["│","text"],["━━━━","track"],[" "],["  6%","text"],[" "],["2h10 ","dim"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━","green"],["━━","track"],["│","text"],["━━━","track"],[" "],[" 36%","text"],[" "],["2d17h","dim"]],"label":"week","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━━","green"],["","track"],["│","text"],["━━━","track"],[" "],[" 58%","text"],[" "],["2d17h","dim"]],"label":"week · Fable","mark":[["  "]],"out":null}],"names":["Claude Code"],"own":null,"plan":"Max 20x","provider":"claude","reason":null,"state":[["●","green"],[" 16m","dim"]]},
@@ -346,8 +348,9 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "minutes": [0,0,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2],
         "rows": [[[["1h","purple","bold"]],[["‖ suspended","purple"]],[["open","purple","bold"]],[["notes","text"]],[["suspended","purple"]],[["Claude","provider-claude"]],[["5120","subtle"]],[["~/notes","soft"]]],[[["28m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["dev-72","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["6001","subtle"]],[["~/Dev","soft"]]],[[["12m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["sdk-docs-6f","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["5520","subtle"]],[["~/Dev/Bookstore/docs/sdk/reference","soft"],[" "],["main","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["26m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["47m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]]],
-        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"],[" · peak ","dim"],["2","yellow","bold"]]
       },
       "plan_blocks": [],
       "projects": {
@@ -472,8 +475,9 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "minutes": [0,0,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2],
         "rows": [[[["1h","purple","bold"]],[["‖ suspended","purple"]],[["open","purple","bold"]],[["notes","text"]],[["suspended","purple"]],[["Claude","provider-claude"]],[["5120","subtle"]],[["~/notes","soft"]]],[[["28m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["dev-72","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["6001","subtle"]],[["~/Dev","soft"]]],[[["12m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["sdk-docs-6f","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["5520","subtle"]],[["~/Dev/Bookstore/docs/sdk/reference","soft"],[" "],["main","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["26m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["47m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]]],
-        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"],[" · peak ","dim"],["2","yellow","bold"]]
       },
       "plan_blocks": [],
       "projects": {
@@ -565,6 +569,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -626,6 +631,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -682,6 +688,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -788,8 +795,9 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "minutes": [0,0,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2],
         "rows": [[[["1h","purple","bold"]],[["‖ suspended","purple"]],[["open","purple","bold"]],[["notes","text"]],[["suspended","purple"]],[["Claude","provider-claude"]],[["5120","subtle"]],[["~/notes","soft"]]],[[["28m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["dev-72","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["6001","subtle"]],[["~/Dev","soft"]]],[[["12m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["sdk-docs-6f","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["5520","subtle"]],[["~/Dev/Bookstore/docs/sdk/reference","soft"],[" "],["main","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["26m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["47m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]]],
-        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"],[" · peak ","dim"],["2","yellow","bold"]]
       },
       "plan_blocks": [
         {"asking":false,"details":[[null,[["Claude Code","bright"],["  Max 20x","subtle"]]],["status",[["●","green"],[" live","green"]]],["5h",[["6.0% used, 51% of the time passed · resets in 2h26 (2026-11-11 10:56 UTC)","text"]]],["week",[["36.0% used, 61% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC)","text"]]],[null,[["Fable","subtle"]]],["  week",[["58.0% used, 61% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC)","text"]]],["read",[["2s ago (2026-11-11 08:29 UTC)","subtle"]]],["source",[["live Claude usage service","subtle"]]],["resets",[["2 available · next expires in 4d6h (2026-11-15 14:30 UTC) · read 40s ago","subtle"]]],["extra",[["12%","subtle"]]]],"extras":[[["resets ","dim"],["2","green"],[" · 4d6h","dim"]],[["extra ","dim"],["12%","green"]]],"lines":[{"figure":[[" "],["━","green"],["━━━━","track"],["│","text"],["━━━━","track"],[" "],["  6%","text"],[" "],["2h26 ","dim"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━","green"],["━━","track"],["│","text"],["━━━","track"],[" "],[" 36%","text"],[" "],["2d18h","dim"]],"label":"week","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━━","green"],["","track"],["│","text"],["━━━","track"],[" "],[" 58%","text"],[" "],["2d18h","dim"]],"label":"week · Fable","mark":[["  "]],"out":null}],"names":["Claude Code"],"own":null,"plan":"Max 20x","provider":"claude","reason":null,"state":[["●","green"],[" 0m","dim"]]},
@@ -874,6 +882,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -1090,6 +1099,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -1240,6 +1250,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -1324,6 +1335,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -1436,8 +1448,9 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "minutes": [0,0,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2],
         "rows": [[[["1h","purple","bold"]],[["‖ suspended","purple"]],[["open","purple","bold"]],[["notes","text"]],[["suspended","purple"]],[["Claude","provider-claude"]],[["5120","subtle"]],[["~/notes","soft"]]],[[["28m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["dev-72","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["6001","subtle"]],[["~/Dev","soft"]]],[[["12m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["sdk-docs-6f","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["5520","subtle"]],[["~/Dev/Bookstore/docs/sdk/reference","soft"],[" "],["main","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["26m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["47m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]]],
-        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"],[" · peak ","dim"],["2","yellow","bold"]]
       },
       "plan_blocks": [],
       "projects": {
@@ -1531,8 +1544,9 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [[" · 1 wait","subtle"],[" · longest first","dim"]],
+        "minutes": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
         "rows": [[[["28m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["dev-72","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["6001","subtle"]],[["~/Dev","soft"]]]],
-        "summary": [["any session waiting ","dim"],["28m","yellow"],[" · two or more at once ","dim"],["0s","yellow"]]
+        "summary": [["any session waiting ","dim"],["28m","yellow"],[" · two or more at once ","dim"],["0s","yellow"],[" · peak ","dim"],["1","yellow","bold"]]
       },
       "plan_blocks": [],
       "projects": {
@@ -1596,6 +1610,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -1661,6 +1676,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -1735,8 +1751,9 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [[" · 1 wait","subtle"],[" · longest first","dim"]],
+        "minutes": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
         "rows": [[[["28m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["dev-72","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["6001","subtle"]],[["~/Dev","soft"]]]],
-        "summary": [["any session waiting ","dim"],["28m","yellow"],[" · two or more at once ","dim"],["0s","yellow"]]
+        "summary": [["any session waiting ","dim"],["28m","yellow"],[" · two or more at once ","dim"],["0s","yellow"],[" · peak ","dim"],["1","yellow","bold"]]
       },
       "plan_blocks": [],
       "projects": {
@@ -1808,6 +1825,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -1916,8 +1934,9 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "minutes": [0,0,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2],
         "rows": [[[["1h","purple","bold"]],[["‖ suspended","purple"]],[["open","purple","bold"]],[["notes","text"]],[["suspended","purple"]],[["Claude","provider-claude"]],[["5120","subtle"]],[["~/notes","soft"]]],[[["28m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["dev-72","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["6001","subtle"]],[["~/Dev","soft"]]],[[["12m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["sdk-docs-6f","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["5520","subtle"]],[["~/Dev/Bookstore/docs/sdk/reference","soft"],[" "],["main","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["26m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["47m ago","subtle"]],[["ttam-ui","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]]],
-        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"],[" · peak ","dim"],["2","yellow","bold"]]
       },
       "plan_blocks": [],
       "projects": {
@@ -2029,8 +2048,9 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [[" · ? gap","dim"],[" · 12 waits, 4 stops","subtle"],[" · longest first","dim"]],
+        "minutes": [2,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,3,3,5,5,3,3,3,3,0,0,0,0,1,3],
         "rows": [[[["1h","purple","bold"]],[["‖ suspended","purple"]],[["open","purple","bold"]],[["↳ Audit renderer parity","text"]],[["suspended","purple"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["—","soft"]]],[[["10m","yellow","bold"]],[["◆ waiting","yellow"]],[["50m?","dim"]],[["ttam-ui","text"]],[["unknown","shade"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/notes","soft"],[" "],["feature/wide-layout","purple"]]],[[["5m","purple","bold"]],[["‖ suspended","purple"]],[["1m ago","subtle"]],[["↳ Check resize behaviour","text"]],[["idle","dim"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["6m ago","subtle"]],[["↳ Check resize behaviour","text"]],[["idle","dim"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["6m ago","subtle"]],[["notes","text"]],[["working","green"]],[["Claude","provider-claude"]],[["5120","subtle"]],[["~/notes","soft"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["6m?","dim"]],[["ttam-ui","text"]],[["unknown","shade"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/notes","soft"],[" "],["feature/wide-layout","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["10m ago","subtle"]],[["sdk-docs-6f","text"]],[["working","green"]],[["Claude","provider-claude"]],[["5520","subtle"]],[["~/Dev/Bookstore/docs/sdk/reference","soft"],[" "],["main","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["10m ago","subtle"]],[["dev-72","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["6001","subtle"]],[["~/Dev","soft"]]],[[["1m01s","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["dev-72","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["6001","subtle"]],[["~/Dev","soft"]]],[[["1m01s","yellow","bold"]],[["◆ waiting","yellow"]],[["12m ago","subtle"]],[["↳ scan fixtures","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/.t3/worktrees/ttam/t3-5e1f0c2d","soft"]]],[[["<1s","yellow","bold"]],[["◆ waiting","yellow"]],[["<1s ago","subtle"]],[["Garden planner","text"]],[["suspended","purple"]],[["Codex","provider-codex"]],[["9001","subtle"]],[["~/Projects/garden","soft"],[" "],["main","purple"]]],[[["<1s","yellow","bold"]],[["◆ waiting","yellow"]],[["<1s ago","subtle"]],[["↳ scan fixtures","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/.t3/worktrees/ttam/t3-5e1f0c2d","soft"]]],[[["<1s","purple","bold"]],[["‖ suspended","purple"]],[["10m ago","subtle"]],[["Garden planner","text"]],[["suspended","purple"]],[["Codex","provider-codex"]],[["9001","subtle"]],[["~/Projects/garden","soft"],[" "],["main","purple"]]],[[["<1s","yellow","bold"]],[["◆ waiting","yellow"]],[["59m ago","subtle"]],[["↳ Check resize behaviour","text"]],[["idle","dim"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]],[[["<1s","purple","bold"]],[["‖ suspended","purple"]],[["open","purple","bold"]],[["Garden planner","text"]],[["suspended","purple"]],[["Codex","provider-codex"]],[["9001","subtle"]],[["~/Projects/garden","soft"],[" "],["main","purple"]]],[[["0s","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["dev-72","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["3812","subtle"]],[["~/Dev","soft"]]]],
-        "summary": [["any session waiting ","dim"],["19m21s","yellow"],[" · two or more at once ","dim"],["8m21s","yellow"]]
+        "summary": [["any session waiting ","dim"],["19m21s","yellow"],[" · two or more at once ","dim"],["8m21s","yellow"],[" · peak ","dim"],["5","yellow","bold"]]
       },
       "plan_blocks": [],
       "projects": {
@@ -2213,6 +2233,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -2289,6 +2310,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -2392,6 +2414,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -2486,6 +2509,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -2590,8 +2614,9 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "minutes": [0,0,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2],
         "rows": [[[["1h","purple","bold"]],[["‖ suspended","purple"]],[["open","purple","bold"]],[["notes","text"]],[["idle","dim"]],[["Claude","provider-claude"]],[["5520","subtle"]],[["~/notes","soft"]]],[[["28m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["dev-72","text"]],[["idle","dim"]],[["Claude","provider-claude"]],[["5120","subtle"]],[["~/Dev","soft"]]],[[["12m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["sdk-docs-6f","text"]],[["idle","dim"]],[["Claude","provider-claude"]],[["5520","subtle"]],[["~/Dev/Bookstore/docs/sdk/reference","soft"],[" "],["main","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["26m ago","subtle"]],[["ttam-ui","text"]],[["idle","dim"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["47m ago","subtle"]],[["ttam-ui","text"]],[["idle","dim"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["~/Projects/ttam","soft"],[" "],["feature/wide-layout","purple"]]]],
-        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"],[" · peak ","dim"],["2","yellow","bold"]]
       },
       "plan_blocks": [
         {"asking":false,"details":[[null,[["Claude Code","bright"],["  Max 20x","subtle"]]],["status",[["●","green"],[" live","green"]]],["5h",[["6.0% used, 51% of the time passed · resets in 2h26 (2026-11-11 10:56 UTC)","text"]]],["week",[["36.0% used, 61% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC)","text"]]],[null,[["Fable","subtle"]]],["  week",[["58.0% used, 61% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC)","text"]]],["read",[["2s ago (2026-11-11 08:29 UTC)","subtle"]]],["source",[["live Claude usage service","subtle"]]],["resets",[["2 available · next expires in 4d6h (2026-11-15 14:30 UTC) · read 40s ago","subtle"]]],["extra",[["12%","subtle"]]]],"extras":[[["resets ","dim"],["2","green"],[" · 4d6h","dim"]],[["extra ","dim"],["12%","green"]]],"lines":[{"figure":[[" "],["━","green"],["━━━━","track"],["│","text"],["━━━━","track"],[" "],["  6%","text"],[" "],["2h26 ","dim"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━","green"],["━━","track"],["│","text"],["━━━","track"],[" "],[" 36%","text"],[" "],["2d18h","dim"]],"label":"week","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━━","green"],["","track"],["│","text"],["━━━","track"],[" "],[" 58%","text"],[" "],["2d18h","dim"]],"label":"week · Fable","mark":[["  "]],"out":null}],"names":["Claude Code"],"own":null,"plan":"Max 20x","provider":"claude","reason":null,"state":[["●","green"],[" 0m","dim"]]},
@@ -2692,6 +2717,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -2779,6 +2805,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },
@@ -2850,6 +2877,7 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [],
+        "minutes": null,
         "rows": [],
         "summary": null
       },

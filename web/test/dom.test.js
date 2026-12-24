@@ -710,7 +710,16 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   show(START_MS);
   assert.equal(at.pausesPane.hidden, false);
   assert.equal(at.pausesTitle.textContent, "PAUSES · the last hour");
-  assert.equal(at.pausesHead.textContent, "any session waiting 36m · two or more at once 14m · 4 waits, 1 stop");
+  const chart = at.pausesHead.children.at(-1);
+  const summary = at.pausesHead.children.slice(0, -1).map((part) => part.textContent).join("");
+  assert.equal(summary, "any session waiting 36m · two or more at once 14m · peak 2 · 4 waits, 1 stop");
+  assert.deepEqual(chart?.children.map((part) => part.textContent), ["−1h", "", "now"]);
+  assert.equal(chart?.attributes["role"], "img");
+  assert.match(chart?.attributes["aria-label"] ?? "", /peak of 2 occurred most recently in the last minute/);
+  const bars = chart?.children[1]?.children ?? [];
+  assert.equal(bars.length, 60);
+  assert.equal(bars[0]?.className, "r-track");
+  assert.equal(bars.at(-1)?.style.height, "100%");
   const [head, ...rows] = at.pauses.children;
   assert.deepEqual(
     head?.children.map((cell) => [cell.textContent, cell.attributes["scope"]]),
@@ -731,6 +740,7 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   assert.deepEqual(rows[1]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" waiting", undefined]]);
   show(START_MS, 2);
   assert.deepEqual(at.pauses.children, [head, ...rows]);
+  assert.equal(at.pausesHead.children.at(-1), chart);
 });
 
 test("PROJECTS sorts by each of its three amounts, and a folder's title says it whole", () => {
