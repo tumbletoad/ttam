@@ -502,10 +502,10 @@ pub(in crate::ui) fn draw_settings(
     let list_h = height.saturating_sub(top.len() + bottom);
     let total = lines.len();
     // Start the view at a setting rather than in the middle of one, at the
-    // list's end too.
+    // list's end and in a window of another width too.
     let setting_from = |line| starts.iter().copied().find(|&start| start >= line);
     let last = total.saturating_sub(list_h);
-    let mut scroll = page.scroll.min(setting_from(last).unwrap_or(last));
+    let mut scroll = setting_from(page.scroll.min(last)).unwrap_or(last);
     if focus.len() > list_h || focus.start < scroll {
         // The value or reorder cursor takes precedence over a section heading.
         scroll = focus.start.max(field.end.saturating_sub(list_h));
