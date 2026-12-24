@@ -1,4 +1,4 @@
-  ◆    agents 12    working 7    waiting 2    suspended 1           ● 08:30:00  
+  ◆    agents 12    working 7    waiting 2    failed 1              ● 08:30:00  
  ╭────────────────────────────────────────────────────────────────────────────╮ 
  │ STATE           AGENT                       CONTEXT      LAST ACTIVITY     │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
@@ -18,7 +18,7 @@
  │ ⠦ work ╰──────────────────────────────────────────────────────────╯        │ 
  │ ❯ shell    3m   Release checklist            372k  93%     1s  shell       │ 
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m       │ 
- │ ○ idle          Garden planner                80k    ?    50m  apply_patch │ 
+ │ ✗ failed        Garden planner                80k    ?    50m  usage limit │ 
  │ ▍ANTIGRAVITY   2 sessions             week · Gemini  30% 6d     ● 0m       │ 
  ╰───────────────────────────────────────────────────────────── 1–18 of 21 ↓ ─╯ 
    y  kill    any other key  cancel             ◐ 2 coverage gaps · scan 38 ms  

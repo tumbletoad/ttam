@@ -32,7 +32,7 @@ use std::{collections::HashMap, panic, time::Duration};
 use ttam_core::demo::{FROZEN_NOW_MS as NOW, HOME, snapshot_at, wide_at};
 use ttam_core::model::{
     AccountOutput, AccountUsage, Activity, Agent, EventKind, Liveness, ProcessKey, Provider,
-    ResourceUsage, SessionOutput, Snapshot, UsageWindow,
+    ResourceUsage, SessionOutput, Snapshot, TurnFailure, UsageWindow,
 };
 
 const FIXTURE: &str = "crates/ttam/tests/fixtures/web/cells.json";
@@ -1003,6 +1003,22 @@ fn edges() -> Snapshot {
                 a.activity = activity;
                 a.activity_since_ms = Some(ago(ms));
                 a.started_at_ms = Some(ago(if n < 9 { ms } else { 120_000 }));
+            }),
+        ));
+    }
+    // Each error that ends a turn, beside a tool that LAST no longer names,
+    // and one of an unknown time.
+    use TurnFailure::{Other, RateLimit, ServerError, SignIn, UsageLimit};
+    let failed = [UsageLimit, RateLimit, ServerError, SignIn, Other];
+    for (n, failure) in failed.into_iter().enumerate() {
+        rows.push((
+            format!("edge-failed-{n}"),
+            Box::new(move |a, _| {
+                a.activity = Activity::Failed;
+                a.failure = Some(failure);
+                a.activity_since_ms = Some(ago(QUIET_AFTER_MS));
+                a.last_activity_ms = (failure != Other).then(|| ago(QUIET_AFTER_MS));
+                a.last_tool = Some("Bash".into());
             }),
         ));
     }
@@ -1981,6 +1997,7 @@ fn filters() -> Vec<Value> {
         "3812",
         "codex\u{2003}idle",
         "codex idle zz",
+        "failed usage limit",
     ];
     let found = |filter: &str| {
         let view = View::build(&demo, filter, NOW);

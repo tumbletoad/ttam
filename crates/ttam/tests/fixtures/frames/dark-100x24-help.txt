@@ -1,4 +1,4 @@
-  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
  ╭ HELP · TTAM ───────────────────────────────────────────────────────────────────────────────────╮ 
  │ TTAM shows the coding agent sessions on this machine at a glance: Claude Code, Codex,          │ 
  │ Antigravity, the Cursor CLI and the Grok CLI, with what each is doing, its context and its CPU │ 
@@ -20,5 +20,5 @@
  │ Enter        full details for the selected session. End shows its last hour                    │ 
  │ ← →          in full DETAILS, compare the previous or next matching session                    │ 
  │ R            hosts and helpers by CPU. Tab for memory. R or Esc returns                        │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 88 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 89 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  

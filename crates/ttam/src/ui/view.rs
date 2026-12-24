@@ -12,6 +12,7 @@ use super::{
 use std::collections::{HashMap, HashSet};
 use ttam_core::model::{
     Activity, Agent, EndedSession, Liveness, ProcessKey, Provider, ResourceUsage, Snapshot,
+    TurnFailure,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub(super) enum Shown {
     Working,
     Waiting,
     Shell,
+    Failed,
     Idle,
     Suspended,
     Quiet,
@@ -31,6 +33,7 @@ impl From<Activity> for Shown {
             Activity::Working => Self::Working,
             Activity::Waiting => Self::Waiting,
             Activity::Shell => Self::Shell,
+            Activity::Failed => Self::Failed,
             Activity::Idle => Self::Idle,
             Activity::Suspended => Self::Suspended,
             Activity::Unknown => Self::Unknown,
@@ -69,6 +72,7 @@ impl Shown {
             Self::Working => "working",
             Self::Waiting => "waiting",
             Self::Shell => "shell",
+            Self::Failed => "failed",
             Self::Idle => "idle",
             Self::Suspended => "suspended",
             Self::Quiet => "quiet",
@@ -80,6 +84,7 @@ impl Shown {
             Self::Working => "⠹",
             Self::Waiting => "◆",
             Self::Shell => "❯",
+            Self::Failed => "✗",
             Self::Idle => "○",
             Self::Suspended => "‖",
             Self::Quiet => "…",
@@ -91,6 +96,7 @@ impl Shown {
             Self::Working => Role::Green,
             Self::Waiting => Role::Yellow,
             Self::Shell => Role::Accent,
+            Self::Failed => Role::Red,
             Self::Idle => Role::Dim,
             Self::Suspended => Role::Purple,
             Self::Quiet => Role::Orange,
@@ -414,6 +420,7 @@ impl<'a> View<'a> {
                 Shown::Working => counts.working += 1,
                 Shown::Waiting => counts.waiting += 1,
                 Shown::Shell => counts.shell += 1,
+                Shown::Failed => counts.failed += 1,
                 Shown::Idle => counts.idle += 1,
                 Shown::Suspended => counts.suspended += 1,
                 Shown::Quiet => counts.quiet += 1,
@@ -432,6 +439,7 @@ pub(super) struct Counts {
     pub(super) working: usize,
     pub(super) waiting: usize,
     pub(super) shell: usize,
+    pub(super) failed: usize,
     pub(super) idle: usize,
     pub(super) suspended: usize,
     pub(super) quiet: usize,
@@ -484,6 +492,7 @@ pub(super) fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
             .as_deref()
             .map(tool_label)
             .unwrap_or_default(),
+        agent.failure.map(TurnFailure::label).unwrap_or_default(),
     ];
     matches_words(query, &labels)
 }

@@ -15,7 +15,7 @@ plan usage and answers in JSON Lines. See [TTAM Core in your app](docs/embedding
 TTAM is an early alpha (0.x): see [Versioning](#versioning).
 
 ```text
-  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00
  ╭───────────────────────────────────────────────────────────────────────────────────── W pauses ─╮
  │ STATE           AGENT                               CONTEXT                  LAST ACTIVITY     │
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │
@@ -32,7 +32,7 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
  │ ⠹ working  9m   API documentation                   ━━━━━  121k  30% +8.7k     2s  edit        │
  │ ❯ shell    3m   Release checklist                   ━━━━━  372k  93%           1s  shell       │
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │
- │ ○ idle          Garden planner                      ╌╌╌╌╌   80k    ?          50m  apply_patch │
+ │ ✗ failed        Garden planner                      ╌╌╌╌╌   80k    ?          50m  usage limit │
  ╰─────────────────────────────────────────────────────────── t timeline · U usage · R resources ─╯
   q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  s settings  ? help     C 2 gaps
 ```

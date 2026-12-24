@@ -84,6 +84,18 @@ test("a provider the page does not know keeps its raw id, after the known ones",
   assert.equal(garden?.provider, "gemini");
 });
 
+test("an error the page does not know is named an error", () => {
+  const held = line({ captured_at_ms: START_MS }, (snapshot) => {
+    for (const agent of snapshot.agents) {
+      if (agent.row_id === "codex-personal-garden") agent.failure = "of_a_later_build";
+    }
+  });
+  const pane = present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC).pane;
+  const row = pane?.rows.find((row) => row.kind === "agent" && row.row_id === "codex-personal-garden");
+  assert.ok(row?.kind === "agent");
+  assert.equal(textOf(row, "last").trim(), "50m  error");
+});
+
 test("PROJECT holds a long path whole, under the home as `~`, for the browser to cut at its start", () => {
   const held = line({ captured_at_ms: START_MS }, (snapshot) => {
     for (const agent of snapshot.agents) {

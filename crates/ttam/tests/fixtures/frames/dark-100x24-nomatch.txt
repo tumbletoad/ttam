@@ -1,4 +1,4 @@
-  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
  ╭ PLAN ─────────────────────────────────────────┬────────────────────────────────────────────────╮ 
  │ ▍Claude Code  Max 20x                    ● 0m │ ▍codex-work  Business           ○ cached 3h00  │ 
  │   5h                    ━━━━━│━━━━   6% 2h26  │   5h                    ━━━━━━━━━━    – reset  │ 
@@ -15,7 +15,7 @@
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ No sessions match "zz". Esc clears the filter.                                                 │ 
  ╰────────────────────────────────────────────────────────────────────────────────── R resources ─╯ 
- ╭ EVENTS · 18 more ──────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ EVENTS · 19 more ──────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 
  │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                       │ 

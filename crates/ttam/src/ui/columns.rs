@@ -4,7 +4,7 @@ use super::{
     GAP, ViewContext,
     project::{Folders, paths},
     table::{agent_name_text, model_text},
-    text::{AGE_MIN, age_cells, clean, state_age, tool_label, tw},
+    text::{AGE_MIN, age_cells, clean, did_last, state_age, tw},
     timeline,
     tree::{AgentRow, tree_prefix},
     view::{Owned, Row, View},
@@ -348,13 +348,14 @@ impl Content {
         self.ctx.meter |= context && agent.usage.context_capacity.is_some_and(|c| c > 0);
 
         let elapsed = |at| view.at_ms.saturating_sub(at);
-        if agent.last_activity_ms.is_some() || agent.last_tool.is_some() {
+        let did = did_last(agent);
+        if agent.last_activity_ms.is_some() || did.is_some() {
             self.last = self
                 .last
                 .max(age_cells(agent.last_activity_ms.map(elapsed)));
         }
-        if let Some(tool) = &agent.last_tool {
-            self.tool = self.tool.max(tw(&tool_label(tool)));
+        if let Some(did) = did {
+            self.tool = self.tool.max(tw(&did));
         }
         if let Some(at) = agent.started_at_ms {
             self.up = self.up.max(age_cells([elapsed(at)]));

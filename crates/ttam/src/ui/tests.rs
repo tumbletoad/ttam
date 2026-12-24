@@ -232,8 +232,9 @@ fn session_rows(buf: &Buffer) -> Vec<String> {
             let rest = line.trim_start_matches([' ', '│', '›']);
             rest.chars()
                 .next()
-                .is_some_and(|c| SPINNER.iter().any(|s| s.starts_with(c)) || "◆❯○‖…?".contains(c))
+                .is_some_and(|c| SPINNER.iter().any(|s| s.starts_with(c)) || "◆❯✗○‖…?".contains(c))
                 && !rest.starts_with("◆ Agent Monitor")
+                && !rest.starts_with("✗ week") // A limit in PLAN.
         })
         .collect()
 }

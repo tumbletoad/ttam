@@ -26,13 +26,17 @@ pub(super) enum HelpEntry {
 }
 
 /// The help's states, each with what it says of a row.
-const STATES: [(Shown, &str); 7] = [
+const STATES: [(Shown, &str); 8] = [
     (
         Shown::Working,
         "the provider last recorded a turn in progress",
     ),
     (Shown::Waiting, "waiting for you (approval or input)"),
     (Shown::Shell, "running a shell command you started"),
+    (
+        Shown::Failed,
+        "an error or a usage limit ended the last turn; LAST names it",
+    ),
     (Shown::Idle, "loaded and idle"),
     (Shown::Suspended, "process stopped"),
     (

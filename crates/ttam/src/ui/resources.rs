@@ -96,12 +96,13 @@ impl Joint {
     pub(super) fn join(self, other: Self) -> Self {
         let busy = |state: Self| match state.shown {
             Shown::Idle => 0,
-            Shown::Suspended => 1,
-            Shown::Quiet => 2,
-            Shown::Unknown => 3,
-            Shown::Shell => 4,
-            Shown::Working => 5,
-            Shown::Waiting => 6,
+            Shown::Failed => 1,
+            Shown::Suspended => 2,
+            Shown::Quiet => 3,
+            Shown::Unknown => 4,
+            Shown::Shell => 5,
+            Shown::Working => 6,
+            Shown::Waiting => 7,
         };
         let lasted = match busy(self).cmp(&busy(other)) {
             Ordering::Less => return other,

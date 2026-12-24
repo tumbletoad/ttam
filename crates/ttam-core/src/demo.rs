@@ -334,8 +334,8 @@ fn rows() -> Vec<Row> {
             parent: None,
             pid: 9001,
             liveness: Confirmed,
-            activity: Idle,
-            activity_source: rollout,
+            activity: Failed,
+            activity_source: crate::providers::codex::TURN_STATUS,
             since: Some(50 * MIN),
             project: "~/Projects/garden",
             surface: Some("cli"),
@@ -678,6 +678,8 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             owner: key(row.pid),
             activity: row.activity,
             activity_source: row.activity_source.into(),
+            failure: (row.activity == Activity::Failed).then_some(TurnFailure::UsageLimit),
+            error_id: None,
             activity_since_ms: row.since.map(ago),
             timeline: Vec::new(),
             evidence: demo_evidence(row).into(),
@@ -980,7 +982,7 @@ fn set_history(s: &mut Snapshot, now: u64) {
             push(at, EventKind::Started, format!("Observed {name}"));
         }
         for Stretch { activity, since_ms } in &agent.timeline {
-            if matches!(activity, Activity::Waiting | Activity::Suspended) {
+            if activity.is_event() {
                 let state = activity.label();
                 push(*since_ms, EventKind::State, format!("{name}: {state}"));
             }
@@ -1232,6 +1234,8 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         shared_with: None,
         activity: Activity::Unknown,
         activity_source: crate::providers::cursor::TURN_OPEN.into(),
+        failure: None,
+        error_id: None,
         activity_since_ms: None,
         timeline: Vec::new(),
         evidence: "open chat store and exact process start identity (synthetic)".into(),
@@ -1334,6 +1338,8 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         shared_with: None,
         activity: Activity::Working,
         activity_source: "events.jsonl: a turn is under way".into(),
+        failure: None,
+        error_id: None,
         activity_since_ms: Some(ago(2 * MIN)),
         timeline: Vec::new(),
         evidence: "open session events file and exact process start identity (synthetic)".into(),

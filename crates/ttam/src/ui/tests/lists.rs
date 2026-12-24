@@ -1423,7 +1423,7 @@ fn pauses_keep_the_tally_as_the_title_grows() {
 
 #[test]
 fn events_keep_both_shortcuts_when_the_whole_list_fits() {
-    for (count, height) in [(0, 12), (1, 12), (3, 12), (8, 24), (22, 40)] {
+    for (count, height) in [(0, 12), (1, 12), (3, 12), (8, 24), (23, 41)] {
         let mut s = demo();
         s.events.truncate(count);
         let mut state = UiState::new();
@@ -1455,9 +1455,9 @@ fn events_keep_the_switch_clear_of_counts_and_page_ranges() {
         for position in [KeyCode::Home, KeyCode::PageDown, KeyCode::End] {
             key(&mut state, &s, position);
             let frame = text(&render(&s, &mut state, width, 8));
-            assert!(frame.contains("22 newest first"), "{frame}");
+            assert!(frame.contains("23 newest first"), "{frame}");
             assert!(
-                frame.contains("Tab pauses") && frame.contains("of 22"),
+                frame.contains("Tab pauses") && frame.contains("of 23"),
                 "{frame}"
             );
             if width >= 40 {
@@ -1472,7 +1472,7 @@ fn events_keep_the_switch_clear_of_counts_and_page_ranges() {
         .lines()
         .find(|line| line.contains("EVENTS"))
         .expect(&short);
-    for label in ["EVENTS 22", "Tab pauses", "E closes", "22/22"] {
+    for label in ["EVENTS 23", "Tab pauses", "E closes", "23/23"] {
         assert!(title.contains(label), "{short}");
     }
 }

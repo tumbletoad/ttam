@@ -109,14 +109,26 @@ Claude Code 2.1.330:
   end sets `idle` again, with the time of that end (Windows 11, 2026-11-23).
 - When `/clear` gives a process another session, it merges only `sessionId` and `updatedAt` into the
   registration and keeps `status` and `statusUpdatedAt`. It writes the status again, with a fresh
-  `statusUpdatedAt`, when a dialog opens or closes (read in its program text, 2026-11-24).
-  Whether that date stays as it is while one dialog is open was not watched. The bell and the
-  history rely on it to tell successive questions apart.
+  `statusUpdatedAt`, when a dialog opens or closes (read in its program text, 2026-11-24): `/cost`
+  makes an idle session `waiting` and then `idle` with the later date (2.1.357, Windows 11,
+  2026-12-24). Whether that date stays as it is while one dialog is open was not watched. The bell
+  and the history rely on it to tell successive questions apart.
 - It writes a transcript's `user` record also for meta lines, local commands and their output, tool
   results and compaction summaries, so a `user` record shows no prompt.
 - It writes an `api-request` record as a request of the main thread or a subagent starts, where its
   request recording is on, and its own messages and API-error placeholders as `assistant` records
   with the model `<synthetic>`.
+- Such a placeholder ends a turn that an error ended. It has `isApiErrorMessage`, and in `error` its
+  kind: `rate_limit` for a 429, `server_error` for a 500 or 529, `authentication_failed` for a 401
+  and `unknown` for a 400. A limit of the plan is a `rate_limit` with `rate_limit_info` in its
+  `apiErrorParams`. The registration goes back to `idle`, and the next prompt writes a `user` record
+  (2.1.357 with an invented server, Windows 11, 2026-12-24). Its SDK's reference also names
+  `billing_error` for a credit that is used up and `oauth_org_not_allowed`. After a limit of the plan
+  it can open its `/rate-limit-options` menu on its own, which then writes the records of a command
+  (public reports, not observed).
+- A `!` command writes a `user` record that starts with `<bash-input>` and one that starts with
+  `<bash-stdout>`. Then the model is asked and its answer or error follows, but not where
+  `respondToBashCommands` is `false` (2.1.357 with an invented server, Windows 11, 2026-12-24).
 - A process started with `--no-session-persistence` keeps no transcript; `/clear` is allowed in
   print mode with stream-json input, so such a process too can give itself another session (read in
   its program text, 2026-11-24).
@@ -302,6 +314,12 @@ tell.
 - Codex 0.171.0 (Windows 11, 2026-11-23), started with no prompt, held its new thread's writer lock
   for 20 s while the state database had no row for the thread, the turn history no turn and the
   sessions folder no rollout. A thread with a prompt has all three.
+- A turn that an error ended is `failed` in `thread_turns`, and `codexErrorInfo` in its `error_json`
+  names the error: `usageLimitExceeded`, `internalServerError` for a 500, or
+  `responseTooManyFailedAttempts` with the `httpStatusCode` 429 (0.179.0 with an invented server,
+  Windows 11, 2026-12-24). A failed connection is `httpConnectionFailed` with its status. The names
+  of the spend limits, `rateLimitExceeded`, `serverOverloaded` and `unauthorized` are from the
+  public source of that version.
 - Its `threads.has_user_event` was 0 on a thread that had a first user message and a turn, so it is
   not read.
 - Codex 0.174.0 on macOS 27 (Apple silicon, 2026-12-07): the `codex exec` process holds its

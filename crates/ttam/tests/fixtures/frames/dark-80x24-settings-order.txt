@@ -1,4 +1,4 @@
-  ◆    agents 12    working 7    waiting 2    suspended 1           ● 08:30:00  
+  ◆    agents 12    working 7    waiting 2    failed 1              ● 08:30:00  
  ╭ SETTINGS · demo, not saved ────────────────────────────────────────────────╮ 
  │ File  none                                                                 │ 
  │       Demo: changes apply to this session and are never saved.             │ 

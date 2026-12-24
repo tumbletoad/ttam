@@ -153,6 +153,7 @@ fn event_line(event: &Event, t: Theme) -> EventLine {
                 .unwrap_or("changed state");
             let (mark, role) = match word {
                 "waiting" => ("◆", Role::Yellow),
+                "failed" => ("✗", Role::Red),
                 "suspended" => ("‖", Role::Purple),
                 _ => ("◇", Role::Dim),
             };
