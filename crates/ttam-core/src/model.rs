@@ -331,6 +331,10 @@ pub struct Agent {
     /// helper. Internal: never part of the JSON output.
     #[serde(skip)]
     pub prompt: Prompt,
+    /// What tells the error of a failed row from the row's others: the turn's
+    /// ID, or the error's own time where that is exact. Internal as well.
+    #[serde(skip)]
+    pub error_id: Option<String>,
 }
 
 /// A time that a row spent in one state, until the next one begins or now.

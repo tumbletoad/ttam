@@ -378,6 +378,7 @@ mod tests {
             activity: ttam_core::model::Activity::Idle,
             activity_source: "synthetic".into(),
             failure: None,
+            error_id: None,
             activity_since_ms: None,
             timeline: Vec::new(),
             evidence: "synthetic".into(),

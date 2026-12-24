@@ -757,17 +757,19 @@ export function createDom(doc, at) {
       node.replaceChildren(...PAUSE_COLUMNS.map(cell));
       return node;
     };
+    const first = text?.rows.findIndex(({ row_id }) => row_id !== null);
     /** @type {Child[]} */
     const children = (text?.rows ?? []).map(({ key, row_id, cells, own }, at) => ({
       key,
-      said: JSON.stringify([cells, own, at === 0]),
+      said: JSON.stringify([cells, own, at === first]),
       make: () =>
         row(({ id, align }, index) => {
           const segs = cells[index] ?? [];
           const node = holding(id === "agent" ? "th" : "td", `cell p-${id} a-${align}`, segs);
           if (id === "agent") {
             node.setAttribute("scope", "row");
-            node.replaceChildren(leading(`pause ${key}`, row_id, segs, at === 0));
+            if (row_id !== null) node.replaceChildren(leading(`pause ${key}`, row_id, segs, at === first));
+            else node.setAttribute("aria-label", textOf(segs).replace(/^▼ /, "Ended session "));
           }
           if (id === "project") {
             const project = element("div", own?.always === false ? "c-project" : "c-project whole");

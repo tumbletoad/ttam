@@ -852,6 +852,7 @@ impl TurnMeta {
             Some("completed" | "interrupted") => (Activity::Idle, self.completed),
             Some("failed") => {
                 agent.failure = Some(failure(self.error.as_deref()));
+                agent.error_id = self.turn_id.clone();
                 (Activity::Failed, self.completed)
             }
             _ => {

@@ -1,0 +1,24 @@
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ STATE           AGENT                               CONTEXT                  LAST ACTIVITY     │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │ 
+ │ ○ idle          dev-72                              ━━━━━  646k  65%          12h  Bash        │ 
+ │ ‖ suspended     notes                               ━━━━━   12k   6%         2h00  Write       │ 
+ │ ⠦ working 26m   ttam-ui                             ━━━━━  182k  18% +12k      3s  Edit        │ 
+ │ … quiet         ├─ general-purpose · Check resiz…   ━━━━━   41k   4%          18m  Bash        │ 
+ │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │ 
+ │ ⠏ working  4m      └─ scout · scan fixtures         ━━━━━   18k   9% +900      1s  Grep        │ 
+ ╰────────────────────────────────────────────────────────────────────────────────── 1–7 of 21 ↓ ─╯ 
+ ╭ PAUSES · last hour · Tab events · ? gap · 5 waits, 2 stops · longest first ────────────────────╮ 
+ │ any session waiting 50m · two or more at once 30m · peak 3        −1h ▁▁▃▃▃▃▃▃▃▅██▅▅▅▅▅▅▅▅ now │ 
+ │  TIME↓ PAUSE           END AGENT               AT SCAN   APP         HOST PID PROJECT          │ 
+ │     1h ‖ suspended    open notes               suspended Claude          5120 ~/notes          │ 
+ │›   32m ◆ waiting   13m ago ▼ Draft the tile f… ended     Antigravity        — ~/Projects/atlas │ 
+ │    28m ◆ waiting      open dev-72              waiting   Claude          6001 ~/Dev            │ 
+ │    12m ◆ waiting      open sdk-docs-6f         waiting   Claude          5520 reference main   │ 
+ │     5m ◆ waiting   26m ago ttam-ui             working   Claude         41230 ttam …/wide-lay… │ 
+ │     5m ◆ waiting   47m ago ttam-ui             working   Claude         41230 ttam …/wide-lay… │ 
+ │     2m ‖ suspended     9m? ▼ Draft the tile f… ended     Antigravity        — ~/Projects/atlas │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+   q  quit    ↑↓  pick    PgUp PgDn  page    Esc  back    ?  help   ◐ 2 coverage gaps · scan 38 ms  
