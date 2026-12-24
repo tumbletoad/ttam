@@ -116,13 +116,16 @@ fn missing_explicit_config_fails() {
 }
 #[test]
 fn kill_is_the_one_documented_control() {
-    let output = run(&["--help"]);
-    let text = String::from_utf8(output.stdout).unwrap();
+    let flat = |output: &std::process::Output| {
+        let text = String::from_utf8_lossy(&output.stdout);
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let text = flat(&run(&["--help"]));
     assert!(text.contains("The one agent control is ending a session's process"));
     assert!(!text.contains("No agent controls"));
     let help = run(&["kill", "--help"]);
     assert!(help.status.success());
-    let text = String::from_utf8(help.stdout).unwrap();
+    let text = flat(&help);
     for needle in [
         "--force",
         "--yes",
@@ -413,7 +416,7 @@ fn options_before_and_after_the_subcommand_count_as_one_command_line() {
         ),
         (
             &["-i", "2", "usage", "--cached", "-i", "3"],
-            "'--interval <INTERVAL>' cannot be used multiple times",
+            "'--interval <SECONDS>' cannot be used multiple times",
         ),
         (
             &["--live-usage", "usage", "--no-live-usage"],
