@@ -150,6 +150,11 @@ background command of its own. When that command reports and the subagent goes o
 rewrites the file without `finished`, and sets it again at the next pause. While `finished` is
 absent, the subagent's transcript gets a record per message and tool result.
 
+A session that a new process resumed can send a subagent of the earlier process on. Claude Code
+2.1.358 then appended the message to the subagent's transcript and rewrote its metadata file without
+`finished`. Resuming alone changed neither file, also not those of a subagent whose process was
+killed at work (with an invented server, Windows 11, 2026-12-24).
+
 ### Workflow members
 
 - Claude Code 2.1.323 (observed 2026-11-14) writes a run's summary only when the run ends:

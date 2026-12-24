@@ -365,7 +365,9 @@ impl ClaudeCollector {
             ));
             return None;
         };
-        if started < root.process.started_by_ms() {
+        // The session's resumed process can send a subagent of an earlier one
+        // on, which then writes to its old transcript again.
+        if data.last_at.unwrap_or(started) < root.process.started_by_ms() {
             warn(
                 out,
                 "unfinished native candidate predates live parent incarnation; resumed-run liveness is unknown",
@@ -380,6 +382,7 @@ impl ClaudeCollector {
             ));
             return None;
         }
+        let started = started.max(root.process.started_at_ms);
         let parent = meta.parent_agent_id.or(data.parent_agent_id.clone());
         let mut agent = child_agent(
             home,

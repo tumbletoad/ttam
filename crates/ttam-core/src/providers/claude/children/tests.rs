@@ -232,6 +232,37 @@ fn native_completion_resumed_parent_and_actual_nested_hierarchy() {
 }
 
 #[test]
+fn a_subagent_that_a_resumed_session_sends_on_shows_again() {
+    let mut f = Fixture::new();
+    f.native("sent", None, 2000, false);
+    f.native("left", None, 2000, false);
+    f.process.key.started += 1;
+    f.process.started_at_ms = 3000;
+    let mut collector = ClaudeCollector::new();
+    let mut shown = |f: &Fixture| {
+        let mut rows: Vec<_> = f
+            .collect(&mut collector)
+            .agents
+            .into_iter()
+            .filter_map(|a| Some((a.child_id?, a.started_at_ms)))
+            .collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(shown(&f), []);
+    let record = json!({"type":"user","sessionId":SESSION,"agentId":"sent","timestamp":3500,
+        "message":{"content":"synthetic"}});
+    let transcript = f.session.join("subagents/agent-sent.jsonl");
+    append(&transcript, &format!("{record}\n"));
+    f.native("nested", Some("sent"), 3600, false);
+    let row = |id: &str, started| (id.to_owned(), Some(started));
+    assert_eq!(shown(&f), [row("nested", 3600), row("sent", 3000)]);
+    // The record can be of the earlier process where the start is not exact.
+    f.process.start_uncertainty_ms = 1000;
+    assert_eq!(shown(&f), []);
+}
+
+#[test]
 fn an_unfinished_native_child_works_while_its_transcript_grows() {
     // Background subagents, as T3 Code starts them, keep `finished`
     // unset while they run and write their transcript as they work.
