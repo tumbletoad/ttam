@@ -18,8 +18,8 @@
  │ … quiet         ├─ general-purpose · …   ━━━━━   41k   4%    18m  Bash                                      ▆▆▆▆▆▆……………………………………       7m        0       — │ 
  │ ⠼ working 10m   └─ Explore · Audit re…   ━━━━━   64k   6%     1s  Read                                                  ▆▆▆▆▆▆▆▆      10m        0    4.0k │ 
  │ ⠏ working  4m      └─ scout · scan fi…   ━━━━━   18k   9%     1s  Grep                                                      ▆▆▆▆       4m        0     900 │ 
- │ ◆ waiting 12m   sdk-docs-6f              ━━━━━  185k  18%    12m  playwright…               ▆▆▆▆▆▁▆▆▆▆▆▆▁▁▁▁▁▁▆▆▁▁▆▆▆▆◆◆◆◆◆◆◆◆◆◆      22m      12m    2.2k │ 
- │ ◆ waiting 28m   dev-72                   ↳ shared 3812         —                                        ▆▆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆       2m      28m       — │ 
+ │ ◆ approve 12m   sdk-docs-6f              ━━━━━  185k  18%    12m  playwright…               ▆▆▆▆▆▁▆▆▆▆▆▆▁▁▁▁▁▁▆▆▁▁▆▆▆▆◆◆◆◆◆◆◆◆◆◆      22m      12m    2.2k │ 
+ │ ◆ answer  28m   dev-72                   ↳ shared 3812         —                                        ▆▆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆       2m      28m       — │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                    host 7700 · 3 threads      43m        ?    8.7k │ 
  │ ? unknown       Old migration plan                 —          1d                ????????????????????????????????????????????????        ?        ?       — │ 
  │ ○ idle          Debug Bluetooth pairi…   ━━━━━   50k  12%   3h57  shell         ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 

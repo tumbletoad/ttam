@@ -5,9 +5,9 @@
 
 use crate::grok_sign_in::{self as saved, Place, Saved, SignIn};
 use crate::http::{Cancel, Method, Origin, Request, Route};
-use crate::model::{UsageWindow, WindowKind, clean_text};
+use crate::model::{UsageWindow, WindowKind, clean_text, unix_ms};
 use crate::token_usage::{
-    Failure, Object, Reader, Service, USER_AGENT, Words, lenient, object, period, unix_ms,
+    Failure, Object, Reader, Service, USER_AGENT, Words, lenient, object, period,
 };
 use serde::Deserialize;
 

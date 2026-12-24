@@ -42,7 +42,7 @@ alone, because not every terminal there can bring back the one from before.
 | Mark | State | Meaning |
 |---|---|---|
 | `⠦` | working | the provider's latest persisted activity says a turn is in progress |
-| `◆` | waiting | waiting for you: an approval or input |
+| `◆` | waiting | waiting for you: STATE says `approve`, `answer` or `dialog` where the app records which |
 | `❯` | shell | running a shell command you started |
 | `✗` | failed | an error or a usage limit ended the last turn |
 | `○` | idle | loaded and idle |
@@ -75,14 +75,17 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
 
 - **STATE** adds how long a session has been working, waiting for you or in a shell command, in the
   largest unit: `waiting 12m`. DETAILS and `--once` say it in full, and for `failed` and `idle` too;
-  DETAILS also for `suspended`. Claude and Grok record that they wait for you, so work that goes on
-  after your answer counts from the answer. Codex and Antigravity do not: their turn counts from its
-  start, and a long `working` can also be an approval you have not given. `failed` counts from the
-  error. The time comes from the provider's record where there is one, else from the moment TTAM saw
-  the state begin. In a session that was resumed it counts from its start here at the earliest. No
-  record says when a process was stopped, nor since when Claude's subagents and Antigravity's
-  sessions are in a state. So these show no time for a state that can have begun unseen, such as
-  before TTAM opened, and never in `--once`.
+  DETAILS also for `suspended`. For a session that waits for you it says what to do, where the app
+  records it: `approve` a tool call or what it may reach, `answer` a question, or close a `dialog`,
+  which can be one that you opened, such as `/cost`. `/waiting` finds all of them and `/approve`
+  those. Claude and Grok record that they wait for you, so work that goes on after your answer
+  counts from the answer. Codex and Antigravity do not: their turn counts from its start, and a long
+  `working` can also be an approval you have not given. `failed` counts from the error. The time
+  comes from the provider's record where there is one, else from the moment TTAM saw the state
+  begin. In a session that was resumed it counts from its start here at the earliest. No record says
+  when a process was stopped, nor since when Claude's subagents and Antigravity's sessions are in a
+  state. So these show no time for a state that can have begun unseen, such as before TTAM opened,
+  and never in `--once`.
 - **LAST ACTIVITY** turns orange for a working session when the newest activity, model call and
   output recorded of it and of its current subagents are all 15 minutes old or older; so does `last`
   in DETAILS. The session may run a long command, hang, wait for an approval that its provider does
@@ -408,7 +411,7 @@ an open confirmation takes the key.
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first. ↑ or ↓ then Enter to select a session. Tab switches between events and pauses |
-| `R` | processes by CPU or memory, Tab to switch |
+| `R` | processes by CPU or memory, Tab to switch. ↑ or ↓ then Enter for sessions on a host and again to select a match |
 | `P` | [projects](#projects) in the last hour. Tab or Shift+Tab to sort, ↑ or ↓ then Enter for sessions and again to select a match |
 | `C` | the current stalled read, if any, then all coverage notes, gaps first |
 | `U` | usage details |

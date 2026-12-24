@@ -9,8 +9,8 @@
  │ … quiet         ├─ general-purpose · Check resiz…   ━━━━━   41k   4%          18m  Bash        │ 
  │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │ 
  │ ⠏ working  4m      └─ scout · scan fixtures         ━━━━━   18k   9% +900      1s  Grep        │ 
- │ ◆ waiting 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │ 
- │ ◆ waiting 28m   dev-72                              ↳ shared 3812               —              │ 
+ │ ◆ approve 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │ 
+ │ ◆ answer  28m   dev-72                              ↳ shared 3812               —              │ 
  │ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ 3h00   host 7700 · 3 threads │ 
  │ ? unknown       Old migration plan                            —                1d              │ 
  ╰───────────────────────────────────────────────────────────────────────────────── 1–11 of 21 ↓ ─╯ 

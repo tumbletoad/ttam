@@ -22,8 +22,8 @@
  │ … quiet         ├─ general │ Also ends  3 subagents                                   │           18m  Bash        │ 
  │ ⠼ working 10m   └─ Explore │ Stop       SIGKILL (forced)                              │  +3.1k     1s  Read        │ 
  │ ⠏ working  4m      └─ scou │                                                          │  +900      1s  Grep        │ 
- │ ◆ waiting 12m   sdk-docs-6 │  y  kill    any other key  cancel                        │  +2.2k    12m  playwright… │ 
- │ ◆ waiting 28m   dev-72     ╰──────────────────────────────────────────────────────────╯             —              │ 
+ │ ◆ approve 12m   sdk-docs-6 │  y  kill    any other key  cancel                        │  +2.2k    12m  playwright… │ 
+ │ ◆ answer  28m   dev-72     ╰──────────────────────────────────────────────────────────╯             —              │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00      host 7700 · 3 threads │ 
  │ ? unknown       Old migration plan                  gpt-6.1-sol·high              —                1d              │ 
  │ ○ idle          Debug Bluetooth pairing             gpt-6.1-sol·xhigh   ━━━━━   50k  12% +5.1k   3h57  shell       │ 

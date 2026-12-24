@@ -113,6 +113,12 @@ Claude Code 2.1.330:
   makes an idle session `waiting` and then `idle` with the later date (2.1.357, Windows 11,
   2026-12-24). Whether that date stays as it is while one dialog is open was not watched. The bell
   and the history rely on it to tell successive questions apart.
+- While its status is `waiting` the registration's `waitingFor` names the cause: `permission prompt`
+  for a Bash and a Write call that it asked about, `input needed` for its `AskUserQuestion` tool and
+  `dialog open` for `/cost`. No other status had the field (2.1.357 with an invented server, Windows
+  11, 2026-12-24). Its documentation of `claude agents --json`, read that day, also names `sandbox
+  request` and `worker request`. TTAM takes the first for an approval, and a `worker request`, which
+  the documentation does not explain, only for a wait.
 - It writes a transcript's `user` record also for meta lines, local commands and their output, tool
   results and compaction summaries, so a `user` record shows no prompt.
 - It writes an `api-request` record as a request of the main thread or a subagent starts, where its

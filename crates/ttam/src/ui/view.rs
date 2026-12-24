@@ -12,7 +12,7 @@ use super::{
 use std::collections::{HashMap, HashSet};
 use ttam_core::model::{
     Activity, Agent, EndedSession, Liveness, ProcessKey, Provider, ResourceUsage, Snapshot,
-    TurnFailure,
+    TurnFailure, WaitingFor,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -493,6 +493,7 @@ pub(super) fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
             .map(tool_label)
             .unwrap_or_default(),
         agent.failure.map(TurnFailure::label).unwrap_or_default(),
+        agent.waiting_for.map(WaitingFor::label).unwrap_or_default(),
     ];
     matches_words(query, &labels)
 }
