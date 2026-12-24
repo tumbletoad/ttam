@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { agentsPane } from "../agents.js";
 import { topBar } from "../bar.js";
 import { creditBalance, groupUsages } from "../plan.js";
-import { ONE_CLUSTER_EACH, age, bytes, cpuText, outTokens, percent, shortPath, tokens, truncate, width } from "../cells.js";
+import { ONE_CLUSTER_EACH, age, bytes, cpuText, outTokens, percent, shortPath, takeWidth, tokens, truncate, width } from "../cells.js";
 import { CELLS, plain, setupOf, snapshotOf } from "./oracle.js";
 
 /** A pane's rows in the fixture's shape. @param {ReturnType<typeof agentsPane>} pane */
@@ -150,6 +150,14 @@ test("the page measures and cuts text where the terminal does", () => {
     assert.equal(width(text), cells, JSON.stringify(text));
     cuts.forEach((/** @type {string} */ cut, /** @type {number} */ at) => assert.equal(truncate(text, at), cut, `${JSON.stringify(text)} in ${at}`));
   }
+});
+
+test("PROJECT compares branch starts and folder ends in whole cells", () => {
+  assert.deepEqual(takeWidth("feature/menu", 9), { text: "feature/m", used: 9 });
+  assert.deepEqual(takeWidth("/demo/new name~", 9, true), { text: "new name~", used: 9 });
+  assert.deepEqual(takeWidth("main", 9, true), { text: "main", used: 4 });
+  assert.deepEqual(takeWidth("fe\u0301ature/menu", 9), { text: "fe\u0301ature/m", used: 9 });
+  assert.deepEqual(takeWidth("📂/service", 9, true), { text: "/service", used: 8 });
 });
 
 test("the page's columns are the terminal's, in its order", () => {
