@@ -3945,12 +3945,35 @@ struct Marks {
 /// search completes.
 #[derive(Default)]
 struct Staged {
-    /// Time of the last record if the child's opening sample cut it.
+    /// Activity inside the child's recent window that did not fit in
+    /// the first forward read. Usage is never replayed from here.
     last_at: Option<u64>,
+    tool: Option<(u64, String)>,
     /// Newest context reading by timestamp, then file order.
     context: Option<(Key, Reading)>,
     /// Newest model reading by timestamp, then file order.
     model: Option<StagedModel>,
+}
+
+impl Staged {
+    /// An undated attachment can fill the entire sample. Take activity from
+    /// the records the backwards search crosses in the usual recent window.
+    /// Ties go to the record we saw first, later in the file.
+    fn child_record(&mut self, line: &[u8]) -> Option<TranscriptRecord> {
+        let mut record = serde_json::from_slice::<TranscriptRecord>(line).ok()?;
+        let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
+        self.last_at = self.last_at.max(at);
+        let at = at.unwrap_or(0);
+        if record.kind == "assistant"
+            && !record.unrelated(StreamKind::Transcript)
+            && self.tool.as_ref().is_none_or(|(last, _)| at > *last)
+            && let Some(message) = record.message.as_mut()
+            && let Some(tool) = message.content.last_tool.take()
+        {
+            self.tool = Some((at, tool));
+        }
+        Some(record)
+    }
 }
 
 struct StagedModel {
@@ -4488,12 +4511,21 @@ impl Stream {
         let mut need_model = !self.model_current();
         let has_context = self.current_context().is_some();
         let mut found_context = has_context && self.sampled_boundary();
-        if found_context && !need_model {
+        // Only the opening sample of a child can borrow activity from
+        // this search. Never bring back a tool from before a later burst.
+        let activity_from = self
+            .baseline_end
+            .filter(|&end| matches!(self.kind, StreamKind::Transcript) && before <= end)
+            .map(|end| end.saturating_sub(RECENT_BYTES as u64));
+        let done = |examined, context: bool, model_needed: bool| {
+            context && !model_needed && activity_from.is_none_or(|start| examined <= start)
+        };
+        if done(before, found_context, need_model) {
             return true;
         }
         let mut floor = before.saturating_sub(BOOTSTRAP_SEARCH_BYTES);
-        // A complete sample only needs a marker check, not older calls.
-        // Share the history deadline, but reserve the decoder's byte budget
+        // When the sample has both readings, only a compaction can
+        // displace them. Share the deadline but reserve the decoder's byte budget
         // for samples missing a reading. Otherwise four ordinary long logs
         // can leave every later session without context in a one-shot.
         let boundary_only = !need_model && has_context;
@@ -4520,7 +4552,7 @@ impl Stream {
         // The newest piece of the next chunk continues an oversized record.
         let mut drop_last = false;
         let mut buffer = vec![0_u8; BOOTSTRAP_CHUNK];
-        while end > floor && (!found_context || need_model) {
+        while end > floor && !done(examined, found_context, need_model) {
             if budget.exhausted() {
                 warn(
                     out,
@@ -4574,22 +4606,17 @@ impl Stream {
                 if line.is_empty() || line.len() > MAX_RECORD {
                     continue;
                 }
-                // The sample can cut the last dated record, even when it
-                // ends in complete, undated lines. Recover that record's
-                // date only in the opening transcript, never after a burst.
-                let record = if matches!(self.kind, StreamKind::Transcript)
-                    && self.baseline_end.is_some_and(|end| before <= end)
-                    && line_start + line.len() as u64 + 1 == before
+                let record = if activity_from
+                    .is_some_and(|start| line_start + line.len() as u64 + 1 > start)
                 {
-                    let record = serde_json::from_slice::<TranscriptRecord>(line).ok();
-                    staged.last_at = record
-                        .as_ref()
-                        .and_then(|r| r.timestamp.as_ref()?.timestamp());
-                    record
+                    staged.child_record(line)
                 } else {
                     TranscriptRecord::bootstrap(line, boundary_only)
                 };
-                if let Some(record) = record {
+                if (!found_context || need_model)
+                    && let Some(record) = record
+                    && (!boundary_only || record.kind == "system")
+                {
                     self.bootstrap_record(
                         record,
                         seq,
@@ -4598,7 +4625,7 @@ impl Stream {
                         &mut need_model,
                     );
                 }
-                if found_context && !need_model {
+                if done(examined, found_context, need_model) {
                     break;
                 }
             }
@@ -4608,6 +4635,13 @@ impl Stream {
                 drop_last = true;
             }
             end = start;
+        }
+        // A tie goes to the later record, already read in the sample.
+        if let Some((at, tool)) = staged.tool
+            && (self.state.last_tool.is_none() || at > self.state.tool_at.unwrap_or(0))
+        {
+            self.state.last_tool = Some(tool);
+            self.state.tool_at = Some(at);
         }
         self.state.last_at = self.state.last_at.max(staged.last_at);
         self.newest_at = self.newest_at.max(staged.last_at);
@@ -5086,8 +5120,7 @@ impl TranscriptRecord {
         {
             return None;
         }
-        let record: Self = serde_json::from_str(line).ok()?;
-        (!boundary_only || record.kind == "system").then_some(record)
+        serde_json::from_str(line).ok()
     }
 
     fn compaction_tokens(&self) -> Option<u64> {
@@ -6436,33 +6469,99 @@ mod tests {
         }
     }
 
-    #[test]
-    fn finished_workflows_leave_room_for_the_active_transcripts() {
-        let f = Fixture::new();
-        let now = 1_700_000_000_000;
-        let old = now - 20 * 60_000;
-        for i in 0..8 {
-            let id = format!("k{i:04}");
-            f.native(&id, None, old, false);
-            let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
-            append(&path, &filler(now - 1000, 4000));
-        }
-        // Either journal fits. Reading both in full would leave too
-        // little of this pass for the active children.
-        let mut journal = LAUNCHED.to_owned();
+    fn four_finished_results(bytes: usize) -> String {
+        let mut journal = String::new();
         for id in ["a", "b", "c", "d"] {
             journal.push_str(&started(id));
-            journal.push_str(&result(id).replace("ignored", &"x".repeat(58_750)));
+            journal.push_str(&result(id).replace("ignored", &"x".repeat(bytes)));
         }
-        for run in ["run-a", "run-b"] {
-            f.unsummarized(run, &journal, &[]);
+        journal
+    }
+
+    #[test]
+    fn finished_workflows_leave_room_for_the_active_transcripts() {
+        let now = 1_700_000_000_000;
+        let old = now - 20 * 60_000;
+        // Either journal fits. Spending the full allowance on both would
+        // leave current work unread, even after an earlier quiet scan.
+        let results = four_finished_results(58_750);
+        for (size, warm) in [(4000, false), (20_000, false), (20_000, true)] {
+            let f = Fixture::new();
+            let logs = (0..8)
+                .map(|i| {
+                    let id = format!("k{i:04}");
+                    f.native(&id, None, old, false);
+                    f.session.join(format!("subagents/agent-{id}.jsonl"))
+                })
+                .collect::<Vec<_>>();
+            let journals = ["run-a", "run-b"].map(|run| f.unsummarized(run, LAUNCHED, &[]));
+            let mut collector = ClaudeCollector::new();
+            let procs = &[f.process];
+            if warm {
+                collector.collect_with(&f.home, procs, &[], now - 5000);
+            }
+            for journal in journals {
+                append(&journal, &results);
+            }
+            for log in logs {
+                append(&log, &filler(now - 1000, size));
+            }
+            let result = collector.collect_with(&f.home, procs, &[], now);
+            let children = result.agents.iter().filter(|a| a.child_id.is_some());
+            assert_eq!(children.clone().count(), 8);
+            for child in children {
+                assert_eq!(
+                    child.last_activity_ms,
+                    Some(now - 1000),
+                    "{size} warm={warm}"
+                );
+                assert_eq!(child.activity, Activity::Working);
+            }
         }
-        let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
-        let children = result.agents.iter().filter(|a| a.child_id.is_some());
-        assert_eq!(children.clone().count(), 8);
-        for child in children {
-            assert_eq!(child.last_activity_ms, Some(now - 1000));
-            assert_eq!(child.activity, Activity::Working);
+    }
+
+    #[test]
+    fn a_busy_first_scan_still_finds_the_childs_last_tool_before_an_undated_attachment() {
+        let now = 1_700_000_000_000;
+        let old = now - 20 * 60_000;
+        for (workflows, attachment) in [(true, 0), (true, 160), (false, 0), (false, 1200)] {
+            let f = Fixture::new();
+            if workflows {
+                let journal = format!("{LAUNCHED}{}", four_finished_results(60_000));
+                for run in ["run-a", "run-b"] {
+                    f.unsummarized(run, &journal, &[]);
+                }
+            } else {
+                for i in 0..8 {
+                    let id = format!("k{i:04}");
+                    f.native(&id, None, old, false);
+                    let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
+                    append(&path, &filler(now - 1000, 59_035));
+                }
+            }
+            f.native("k0008", None, old, false);
+            let log = f.session.join("subagents/agent-k0008.jsonl");
+            append(&log, &filler(old, 60_000));
+            append(&log, &filler(old, 56_000));
+            append(&log, &tool_call("call", now - 1000, "Read"));
+            if attachment > 0 {
+                let note =
+                    json!({"type":"attachment","attachment":{"content":"x".repeat(attachment)}});
+                append(&log, &format!("{note}\n"));
+            }
+            let mut collector = ClaudeCollector::new();
+            let procs = &[f.process];
+            for at in [now, now + 1000] {
+                let result = collector.collect_with(&f.home, procs, &[], at);
+                let child = result
+                    .agents
+                    .iter()
+                    .find(|a| a.child_id.as_deref() == Some("k0008"))
+                    .unwrap();
+                assert_eq!(child.last_activity_ms, Some(now - 1000));
+                assert_eq!(child.activity, Activity::Working);
+                assert_eq!(child.last_tool.as_deref(), Some("Read"));
+            }
         }
     }
 
@@ -6623,34 +6722,38 @@ mod tests {
 
     #[test]
     fn finishing_short_logs_leaves_a_sample_for_the_last_child() {
-        let f = Fixture::new();
-        let now = 1_700_000_000_000;
-        let old = now - 20 * 60_000;
-        // Eight whole logs would leave only 65 bytes of this pass.
-        // That would cut inside the last child's undated attachment,
-        // missing the working record immediately before it.
-        for i in 0..9 {
-            let id = format!("k{i:04}");
-            f.native(&id, None, old, false);
-            let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
-            if i < 8 {
-                append(&path, &filler(now - 1000, 59_058));
-            } else {
-                append(&path, &filler(old, 60_000));
-                append(&path, &filler(old, 56_000));
-                append(&path, &filler(now - 1000, 640));
-                let note = json!({"type":"attachment","attachment":{"content":"x".repeat(75)}});
-                append(&path, &format!("{note}\n"));
+        // Finishing all eight short transcripts would leave the last
+        // child just 65 bytes or none at all.
+        for (first, other) in [(59_058, 59_058), (59_067, 59_066)] {
+            let f = Fixture::new();
+            let now = 1_700_000_000_000;
+            let old = now - 20 * 60_000;
+            for i in 0..9 {
+                let id = format!("k{i:04}");
+                f.native(&id, None, old, false);
+                let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
+                if i < 8 {
+                    append(
+                        &path,
+                        &filler(now - 1000, if i == 0 { first } else { other }),
+                    );
+                } else {
+                    append(&path, &filler(old, 60_000));
+                    append(&path, &filler(old, 56_000));
+                    append(&path, &filler(now - 1000, 640));
+                    let note = json!({"type":"attachment","attachment":{"content":"x".repeat(75)}});
+                    append(&path, &format!("{note}\n"));
+                }
             }
+            let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
+            let last = result
+                .agents
+                .iter()
+                .find(|a| a.child_id.as_deref() == Some("k0008"))
+                .unwrap();
+            assert_eq!(last.last_activity_ms, Some(now - 1000));
+            assert_eq!(last.activity, Activity::Working);
         }
-        let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
-        let last = result
-            .agents
-            .iter()
-            .find(|a| a.child_id.as_deref() == Some("k0008"))
-            .unwrap();
-        assert_eq!(last.last_activity_ms, Some(now - 1000));
-        assert_eq!(last.activity, Activity::Working);
     }
 
     #[test]
@@ -9500,6 +9603,71 @@ mod tests {
     }
 
     #[test]
+    fn child_tools_stay_inside_the_opening_sample_window_even_after_compaction() {
+        for (tail, expected) in [(43_000, Some("Read")), (53_000, None)] {
+            let f = Fixture::new();
+            f.native("small", None, 2000, false);
+            let path = f.session.join("subagents/agent-small.jsonl");
+            append(&path, &filler(3000, 60_000));
+            append(&path, &tool_call("first", 5000, "Read"));
+            let note = json!({"type":"attachment","attachment":{"content":"x".repeat(tail)}});
+            append(&path, &format!("{note}\n"));
+            append(&path, &boundary(6000, 200));
+            append(&path, &call("final", 7000, "synthetic", 300));
+
+            let mut stream = Stream::new(StreamKind::Transcript);
+            let mut out = ProviderResult::default();
+            let mut budget = Budget {
+                remaining: 640,
+                ..Budget::default()
+            };
+            stream.update_scoped(&path, &mut budget, &mut roomy_startup(), &mut out);
+            assert_eq!(stream.data().last_tool.as_deref(), expected, "tail {tail}");
+            assert_eq!(stream.data().last_at, Some(7000));
+            assert_eq!(stream.data().usage.context_tokens, Some(1410));
+        }
+    }
+
+    #[test]
+    fn a_delayed_search_keeps_the_later_tool_on_a_timestamp_tie() {
+        for append_later in [false, true] {
+            let f = Fixture::new();
+            f.native("small", None, 2000, false);
+            let path = f.session.join("subagents/agent-small.jsonl");
+            append(&path, &filler(3000, 60_000));
+            append(&path, &filler(4000, 20_000));
+            append(&path, &tool_call("first", 6000, "Read"));
+            append(&path, &tool_call("second", 6000, "Edit"));
+            let note = json!({"type":"attachment","attachment":{"content":"x".repeat(1200)}});
+            append(&path, &format!("{note}\n"));
+
+            let mut stream = Stream::new(StreamKind::Transcript);
+            let mut out = ProviderResult::default();
+            let mut budget = Budget {
+                remaining: 512,
+                ..Budget::default()
+            };
+            stream.update_scoped(&path, &mut budget, &mut history_budget(0), &mut out);
+            assert!(stream.data().last_tool.is_none());
+            let expected = if append_later {
+                append(&path, &tool_call("third", 6000, "Write"));
+                "Write"
+            } else {
+                "Edit"
+            };
+            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+            assert_eq!(stream.data().last_tool.as_deref(), Some(expected));
+            assert_eq!(stream.data().last_at, Some(6000));
+            append(&path, &call("new", 7000, "synthetic", 100));
+            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+            assert_eq!(
+                stream.data().usage.output_since_start,
+                Some(if append_later { 20 } else { 10 })
+            );
+        }
+    }
+
+    #[test]
     fn fresh_large_record_is_not_discarded_as_bootstrap_history() {
         for record_size in [50 * 1024, MAX_RECORD] {
             let tmp = tempfile::tempdir().unwrap();
@@ -10201,6 +10369,13 @@ mod tests {
                 "content":[{"type":"text","text":"ignored"}],
                 "usage":{"input_tokens":input,"cache_read_input_tokens":1000,"cache_creation_input_tokens":100,"output_tokens":10}}})
         )
+    }
+
+    fn tool_call(id: &str, at: u64, tool: &str) -> String {
+        let mut record: serde_json::Value =
+            serde_json::from_str(&call(id, at, "synthetic", 300)).unwrap();
+        record["message"]["content"] = json!([{"type":"tool_use","name":tool,"input":{}}]);
+        format!("{record}\n")
     }
 
     fn boundary(at: u64, post: u64) -> String {
