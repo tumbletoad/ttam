@@ -2,11 +2,9 @@
 //! it TTAM reads.
 
 use crate::diagnostics::Diagnostics;
-use crate::model::{Usage, unix_ms};
+use crate::model::{ProcessKey, Usage, unix_ms};
 use crate::output::Written;
 use serde::Deserialize;
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -15,49 +13,59 @@ use std::time::Instant;
 const MAX_ROLLOUT_HEADER: usize = 64 * 1024;
 const MAX_ROLLOUT_TAIL: usize = 256 * 1024;
 const MAX_ROLLOUT_LINE: usize = 64 * 1024;
-/// How many output counts wait for a pass that counts them.
-const MAX_TOTALS: usize = 256;
 /// The first read of 25 sessions, or what a cycle finds new.
 pub(super) const ROLLOUT_BYTE_BUDGET: usize = 8 * 1024 * 1024;
 
 /// When a cumulative output count was recorded, and the count.
 type Total = (u64, u64);
 
+/// Adds up what a thread writes from the counts in its rollout, each as it is
+/// read.
 #[derive(Default)]
 pub(super) struct OutputCounter {
     /// The newest count.
-    pub(super) last: Option<Total>,
-    pub(super) observed: u64,
-    /// What of `observed` no pass told yet.
-    pub(super) written: Written,
+    last: Option<Total>,
+    /// Counts between `last` and the next one were not read.
+    gap: bool,
+    /// What no pass told yet, and when it was written.
+    tokens: u64,
+    written: Written,
+    /// The process whose row it counts for, and what that row wrote.
+    row: Option<(ProcessKey, u64)>,
 }
 
 impl OutputCounter {
-    /// Count what is new in the `totals` of the rollout. The first time that
-    /// is nothing.
-    pub(super) fn observe(&mut self, totals: &[Total]) {
-        let counts = self.last.is_some();
-        let known = totals.iter().position(|total| Some(*total) == self.last);
-        // Where they begin after the last count, nobody read some of those
-        // between the two.
-        let mut unread = known.is_none();
-        for &(at_ms, total) in &totals[known.map_or(0, |known| known + 1)..] {
-            let (last_ms, last) = self.last.unwrap_or((at_ms, total));
-            // An older record is a copy of what was counted before, and so is
-            // a lower count of the same moment. The newest never goes back.
-            if (at_ms, total) < (last_ms, last) {
-                continue;
-            }
-            self.last = Some((at_ms, total));
-            if counts {
-                // One that decreased began again (compaction/fork/reset).
-                let new = total.saturating_sub(last);
-                self.observed = self.observed.saturating_add(new);
-                let from_ms = if unread { last_ms } else { at_ms };
-                self.written.add_between(from_ms, at_ms, new);
-            }
-            unread = false;
+    fn read(&mut self, (at_ms, total): Total) {
+        let (last_ms, last) = self.last.unwrap_or((at_ms, total));
+        // An older record is a copy of what was counted before, and so is a
+        // lower count of the same moment. The newest never goes back.
+        if (at_ms, total) < (last_ms, last) {
+            return;
         }
+        self.last = Some((at_ms, total));
+        let gap = std::mem::take(&mut self.gap);
+        // One that decreased began again (compaction/fork/reset).
+        let new = total.saturating_sub(last);
+        self.tokens = self.tokens.saturating_add(new);
+        self.written
+            .add_between(if gap { last_ms } else { at_ms }, at_ms, new);
+    }
+
+    /// Count what is new for the row of `owner`. The first time that is
+    /// nothing. When it was written is told once the rollout is `whole`.
+    fn tell(&mut self, owner: ProcessKey, whole: bool) -> Option<Written> {
+        let new = std::mem::take(&mut self.tokens);
+        let before = self.since_start(owner);
+        if before.is_none() {
+            self.written = Written::default();
+        }
+        self.row = Some((owner, before.map_or(0, |told| told.saturating_add(new))));
+        whole.then(|| std::mem::take(&mut self.written))
+    }
+
+    /// What the row of `owner` wrote since it was first counted.
+    pub(super) fn since_start(&self, owner: ProcessKey) -> Option<u64> {
+        self.row.filter(|row| row.0 == owner).map(|row| row.1)
     }
 }
 
@@ -148,16 +156,13 @@ impl Tokens {
 #[derive(Default, Clone)]
 pub(super) struct RolloutReading {
     pub(super) usage: Usage,
-    /// The newest output counts that have a date, in the rollout's order.
-    pub(super) totals: Vec<Total>,
-    /// The rollout ends with a whole record.
-    pub(super) whole: bool,
     /// A turn started or ended in what was read: the thread had a prompt.
     pub(super) turn: bool,
 }
 
 impl RolloutReading {
-    fn observe_tokens(&mut self, info: Option<TokenInfo>, at: Option<u64>) {
+    /// Take a token reading, and give its output count if that has a date.
+    fn observe_tokens(&mut self, info: Option<TokenInfo>, at: Option<u64>) -> Option<Total> {
         // A capacity belongs to this exact latest-call measurement. Never reuse
         // capacity or context from a different token_count, including null info.
         self.usage.context_tokens = None;
@@ -165,9 +170,7 @@ impl RolloutReading {
         self.usage.context_capacity_source = None;
         self.usage.context_source = None;
         self.usage.context_observed_at_ms = None;
-        let Some(info) = info else {
-            return;
-        };
+        let info = info?;
         if let Some(last) = info.last_token_usage.filter(Tokens::valid)
             && at.is_some()
             && last.total_tokens.is_some()
@@ -182,32 +185,50 @@ impl RolloutReading {
                 Some("Codex token_count.info.last_token_usage.total_tokens (latest call)".into());
             self.usage.context_observed_at_ms = at;
         }
-        if let Some(tokens) = info.total_token_usage.filter(Tokens::valid) {
-            self.usage.input_tokens = tokens.input_tokens;
-            self.usage.output_tokens = tokens.output_tokens;
-            self.usage.cache_read_tokens = tokens.cached_input_tokens;
-            self.usage.cache_write_tokens = tokens.cache_write_input_tokens;
-            self.usage.stored_total_tokens = tokens.total_tokens;
-            self.usage.observed_at_ms = at;
-            self.totals.extend(at.zip(tokens.output_tokens));
-            self.usage.source =
-                Some("Codex token_count cumulative snapshot (historical; best effort)".into());
-        }
+        let tokens = info.total_token_usage.filter(Tokens::valid)?;
+        self.usage.input_tokens = tokens.input_tokens;
+        self.usage.output_tokens = tokens.output_tokens;
+        self.usage.cache_read_tokens = tokens.cached_input_tokens;
+        self.usage.cache_write_tokens = tokens.cache_write_input_tokens;
+        self.usage.stored_total_tokens = tokens.total_tokens;
+        self.usage.observed_at_ms = at;
+        self.usage.source =
+            Some("Codex token_count cumulative snapshot (historical; best effort)".into());
+        at.zip(tokens.output_tokens)
     }
 }
 
-/// One live session's verified rollout and what was read of it. The first read
-/// takes the identity header and a bounded tail, every later one only the
-/// records written since, so that the shared byte budget reaches every busy
-/// session. A changed path or file, or a shrunken file, starts over.
-pub(super) struct RolloutCache {
+/// What TTAM knows of the rollout of one live session.
+#[derive(Default)]
+pub(super) struct Rollout {
+    cache: Option<RolloutCache>,
+    pub(super) output: OutputCounter,
+}
+
+impl Rollout {
+    /// See [`OutputCounter::tell`].
+    pub(super) fn tell(&mut self, owner: ProcessKey) -> Option<Written> {
+        let whole = self.cache.as_ref().is_some_and(RolloutCache::whole);
+        self.output.tell(owner, whole)
+    }
+}
+
+/// A verified rollout and what was read of it. The first read takes the
+/// identity header and a bounded tail, every later one only the records written
+/// since, so that the shared byte budget reaches every busy session. A changed
+/// path or file, or a file that got shorter, starts over.
+struct RolloutCache {
     path: PathBuf,
     file: Option<u128>,
-    /// Where the next read begins.
+    /// The file's length when a pass last looked at it.
+    length: u64,
+    /// Its length when a pass last read it to the end.
+    read: u64,
+    /// Where the next read begins: after the last record that was whole.
     next: u64,
-    /// A record that began before the tail ends at or after `next`.
+    /// The record at `next` began before it.
     part: bool,
-    pub(super) reading: RolloutReading,
+    reading: RolloutReading,
 }
 
 /// A token that changes when the rollout path names a different file.
@@ -231,7 +252,7 @@ fn file_identity(metadata: &fs::Metadata) -> Option<u128> {
 /// Reads (or reuses) the bounded rollout reading for one session. The error
 /// is a short reason for notes; coverage diagnostics are recorded here.
 pub(super) fn read_rollout(
-    cache: &mut HashMap<String, RolloutCache>,
+    rollout: &mut Rollout,
     path: &Path,
     id: &str,
     budget: &mut usize,
@@ -240,6 +261,7 @@ pub(super) fn read_rollout(
 ) -> Result<RolloutReading, &'static str> {
     // The reads of the rollout before this one answered.
     crate::watch::progress();
+    let Rollout { cache, output } = rollout;
     let result = (|| -> std::io::Result<Result<RolloutReading, &'static str>> {
         // Reject devices, pipes and directories before opening a path supplied
         // by ownership discovery. Only regular metadata files are eligible.
@@ -256,15 +278,16 @@ pub(super) fn read_rollout(
         let length = metadata.len();
         let identity = file_identity(&metadata);
         // One that grew by more than a cycle may read starts over at its tail.
-        if cache.get(id).is_some_and(|c| {
-            c.path != path
-                || c.file != identity
-                || !(c.next..=c.next + ROLLOUT_BYTE_BUDGET as u64).contains(&length)
-        }) {
-            cache.remove(id);
-        }
+        cache.take_if(|known| {
+            let grown = known.length..=known.next + ROLLOUT_BYTE_BUDGET as u64;
+            known.path != path || known.file != identity || !grown.contains(&length)
+        });
         let tail = length.saturating_sub(MAX_ROLLOUT_TAIL as u64);
-        let new = match cache.get(id) {
+        if let Some(known) = cache {
+            known.length = length;
+        }
+        let new = match cache {
+            Some(known) if known.read == length => 0,
             Some(known) => length - known.next,
             None => length.min(MAX_ROLLOUT_HEADER as u64) + length - tail,
         };
@@ -277,34 +300,34 @@ pub(super) fn read_rollout(
                 "the rollout byte/time budget for this cycle was reached",
             ));
         }
-        let rollout = match cache.entry(id.to_owned()) {
-            Entry::Occupied(known) => known.into_mut(),
-            Entry::Vacant(unread) => {
+        let known = match cache {
+            Some(known) => known,
+            None => {
                 if let Err(reason) = read_header(&mut file, id, budget, diagnostics)? {
                     return Ok(Err(reason));
                 }
-                unread.insert(RolloutCache {
+                output.gap = true;
+                cache.insert(RolloutCache {
                     path: path.to_owned(),
                     file: identity,
+                    length,
+                    read: 0,
                     next: tail,
                     part: tail > 0,
                     reading: RolloutReading::default(),
                 })
             }
         };
-        if rollout.next < length
-            && !rollout.read_to(length, &mut file, budget, deadline, diagnostics)?
-        {
+        if new > 0 && !known.read_on(&mut file, output, budget, deadline, diagnostics)? {
             // What was not read yet can hold the newest reading.
             return Ok(Err("the time budget ended the rollout read early"));
         }
-        rollout.reading.whole = rollout.next == length;
-        Ok(Ok(rollout.reading.clone()))
+        Ok(Ok(known.reading.clone()))
     })();
     match result {
         Ok(read) => read,
         Err(_) => {
-            cache.remove(id);
+            *cache = None;
             diagnostics.warn(
                 "rollout-read",
                 "A Codex rollout could not be read; its telemetry remains unknown.",
@@ -355,14 +378,20 @@ fn read_header(
 }
 
 impl RolloutCache {
-    /// Folds the token readings and turn events up to `length` into the
-    /// reading. Cumulative counters replace prior snapshots, including
-    /// duplicate/forked historical records. False where the time ended before
-    /// the newest record: the next cycle goes on from there.
-    fn read_to(
+    /// It ended with a whole record.
+    fn whole(&self) -> bool {
+        self.next == self.length && !self.part
+    }
+
+    /// Folds the token readings and turn events up to the file's length into
+    /// the reading, and counts the output. Cumulative counters replace prior
+    /// snapshots, including duplicate/forked historical records. False where
+    /// the time ended before the newest record: the next cycle goes on from
+    /// there.
+    fn read_on(
         &mut self,
-        length: u64,
         file: &mut File,
+        output: &mut OutputCounter,
         budget: &mut usize,
         deadline: Instant,
         diagnostics: &mut Diagnostics,
@@ -370,7 +399,7 @@ impl RolloutCache {
         file.seek(SeekFrom::Start(self.next))?;
         let mut new = Vec::new();
         // Stop at the measured length; later appends belong to the next cycle.
-        file.take(length - self.next).read_to_end(&mut new)?;
+        file.take(self.length - self.next).read_to_end(&mut new)?;
         *budget = budget.saturating_sub(new.len());
         let reading = &mut self.reading;
         for line in new.split_inclusive(|byte| *byte == b'\n') {
@@ -381,11 +410,16 @@ impl RolloutCache {
                 );
                 return Ok(false);
             }
-            // The last record can still be written.
-            let Some(line) = line.strip_suffix(b"\n") else {
+            // The last record can still be written. Of one that is too long
+            // already, only the end matters.
+            if !line.ends_with(b"\n") {
+                if line.len() > MAX_ROLLOUT_LINE {
+                    self.next += line.len() as u64;
+                    self.part = true;
+                }
                 break;
-            };
-            self.next += line.len() as u64 + 1;
+            }
+            self.next += line.len() as u64;
             // Rollouts interleave large content records; only token readings and
             // turn events are needed, so others are not parsed at all.
             if std::mem::take(&mut self.part)
@@ -411,12 +445,14 @@ impl RolloutCache {
             // The turn-start guard is applied when the reading is used, so a
             // cached reading is checked against the current turn.
             let at = record.timestamp.as_deref().and_then(unix_ms);
-            if kind == Some("token_count") && at.is_some() {
-                reading.observe_tokens(record.payload.info, at);
+            if kind == Some("token_count")
+                && at.is_some()
+                && let Some(total) = reading.observe_tokens(record.payload.info, at)
+            {
+                output.read(total);
             }
         }
-        let old = reading.totals.len().saturating_sub(MAX_TOTALS);
-        reading.totals.drain(..old);
+        self.read = self.length;
         Ok(true)
     }
 }
