@@ -2,7 +2,7 @@
 
 use super::{
     ViewContext,
-    columns::{Col, ColumnPlan, CtxMode, StateMode, ctx_width, plan_columns},
+    columns::{CPU_SPARK, Col, ColumnPlan, CtxMode, StateMode, ctx_width, plan_columns},
     dashboard::{card_block, card_inner, key_note, noted},
     is_stale,
     plan::{
@@ -831,7 +831,7 @@ pub(super) fn host_line(
             Piece::Cpu,
             Col::Cpu,
             match resource {
-                Some(r) => cpu_segs(r, provider, t),
+                Some(r) => cpu_segs(r, provider, plan, t),
                 None => vec![seg("—", t.s(Role::Shade))],
             },
         );
@@ -916,19 +916,18 @@ pub(super) fn host_line(
     pieces
 }
 
-/// A process's CPU cell: its sparkline of known rates, right-aligned in
-/// seven cells, and its percentage, `—` while no rate is known.
-fn cpu_segs(r: &ResourceUsage, provider: Provider, t: Theme) -> Vec<Seg> {
-    let spark = sparkline(&r.cpu_history, 7, t.provider_detail(provider), t);
+/// The latest CPU readings, then the current rate or a dash.
+fn cpu_segs(r: &ResourceUsage, provider: Provider, plan: &ColumnPlan, t: Theme) -> Vec<Seg> {
+    let spark = sparkline(&r.cpu_history, CPU_SPARK, t.provider_detail(provider), t);
     let mut segs = Vec::new();
-    if spark.len() < 7 {
-        segs.push(seg(" ".repeat(7 - spark.len()), Style::default()));
+    if spark.len() < CPU_SPARK {
+        segs.push(seg(" ".repeat(CPU_SPARK - spark.len()), Style::default()));
     }
     segs.extend(spark);
-    segs.push(match r.cpu_percent {
-        Some(cpu) => seg(format!(" {:>4}", percent(cpu)), t.s(cpu_role(cpu))),
-        None => seg(format!(" {:>4}", "—"), t.s(Role::Shade)),
-    });
+    let rate = r.cpu_percent.map_or_else(|| "—".into(), percent);
+    let role = r.cpu_percent.map_or(Role::Shade, cpu_role);
+    let digits = plan.width(Col::Cpu).saturating_sub(CPU_SPARK + 1);
+    segs.push(seg(format!(" {rate:>digits$}"), t.s(role)));
     segs
 }
 
@@ -1116,7 +1115,7 @@ pub(super) fn cell(
             None => (shade_dash(), Align::Left),
         },
         Col::Cpu => match view.owned(row.index) {
-            Owned::Own(Some(r)) => (cpu_segs(r, agent.provider, t), Align::Right),
+            Owned::Own(Some(r)) => (cpu_segs(r, agent.provider, plan, t), Align::Right),
             Owned::Own(None) => (shade_dash(), Align::Right),
             Owned::Hosted(host) => (
                 vec![seg(format!("↳ {}", host.pid), t.s(Role::Dim))],
