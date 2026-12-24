@@ -714,6 +714,27 @@ fn short_pages_keep_the_choice_and_the_keys_that_change_it() {
     }
 }
 
+/// Drawn again without a key, the list has not moved. It begins at a setting,
+/// never within one.
+#[test]
+fn the_list_stands_still_between_two_keys() {
+    for (w, h) in [(80, 24), (60, 20), (120, 32)] {
+        let mut state = opened();
+        for code in [Down, Up] {
+            for _ in 1..DEFS.len() {
+                press(&mut state, code);
+                let page = render(&mut state, w, h);
+                assert_eq!(page, render(&mut state, w, h));
+                let list = page.split("Demo: ").nth(1).unwrap();
+                let blank = |line: &&str| line.trim_matches(['│', ' ']).is_empty();
+                let mut list = list.lines().skip_while(|line| !blank(line));
+                let first = list.find(|line| !blank(line)).unwrap();
+                assert!(!first.starts_with(" │       "), "{page}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_wrapped_setting_keeps_its_action_and_escape_at_five_rows() {
     let mut state = opened();
