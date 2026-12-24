@@ -49,19 +49,37 @@ const VALUE_OPTIONS: &[&str] = &[
     "allow",
     "allowed-tools",
     "allowedTools",
+    "api-key",
+    "append-system-prompt",
+    "auth-token",
+    "background-shell-timeout",
+    "background-wait-timeout",
     "cli-chat-proxy-base-url",
+    "client-identifier",
+    "compaction-detail",
+    "compaction-mode",
+    "conversation-history-file",
     "cwd",
     "debug-file",
     "deny",
     "disallowed-tools",
     "disallowedTools",
     "effort",
+    "exclude-tools",
     "grok-ws-origin",
     "grok-ws-url",
+    "harness",
+    "header",
+    "hunk-tracker-mode",
+    "image",
+    "installer",
     "json-schema",
     "leader-socket",
+    "load",
     "m",
     "max-turns",
+    "min-version",
+    "mode",
     "model",
     "output-format",
     "permission-mode",
@@ -74,15 +92,19 @@ const VALUE_OPTIONS: &[&str] = &[
     "s",
     "sandbox",
     "session-id",
+    "statsig-overrides",
+    "storage-mode",
     "system-prompt",
     "system-prompt-file",
     "system-prompt-override",
     "tools",
+    "workspace",
+    "worktree-base",
     "worktree-ref",
     "xai-api-base-url",
 ];
 /// Its options whose value is optional: they take the next argument unless
-/// it is an option.
+/// that begins with `-`.
 const OPTIONAL_VALUE: &[&str] = &["fork", "r", "resume", "w", "worktree"];
 
 pub fn mode(args: &[String]) -> Mode {
@@ -90,25 +112,34 @@ pub fn mode(args: &[String]) -> Mode {
         return Mode::Unknown;
     }
     let mut words = Vec::new();
+    // Whether the last argument was an option in neither list, which may take
+    // a value all the same, and whether a prompt may have begun in one's place.
+    let (mut unlisted, mut prompt) = (false, false);
     let mut args = args[1..].iter().peekable();
     while let Some(arg) = args.next() {
         if arg == "--" {
             break;
         }
+        let may_be_value = std::mem::take(&mut unlisted);
         match option(arg) {
             // A headless prompt: the words around `-p` are joined to it.
-            Some(("p" | "single", None)) => return Mode::Cli,
+            Some(("p" | "print" | "single", None)) => return Mode::Cli,
             Some((name, None)) if VALUE_OPTIONS.contains(&name) => {
                 if args.next().is_none() {
                     return Mode::Unclear;
                 }
             }
             Some((name, None)) if OPTIONAL_VALUE.contains(&name) => {
-                args.next_if(|next| option(next).is_none());
+                args.next_if(|next| !next.starts_with('-'));
             }
-            Some(_) => {}
+            Some((_, value)) => unlisted = value.is_none(),
             // The first words of a prompt.
-            None if words.is_empty() && !crate::platform::may_be_command(arg) => return Mode::Cli,
+            None if words.is_empty() && !crate::platform::may_be_command(arg) => {
+                if !may_be_value {
+                    return Mode::Cli;
+                }
+                prompt = true;
+            }
             None => words.push(arg.as_str()),
         }
         if words.len() == 2 {
@@ -117,7 +148,7 @@ pub fn mode(args: &[String]) -> Mode {
     }
     match words[..] {
         [] => Mode::Cli,
-        ["agent", "stdio"] => Mode::Acp,
+        ["agent", "stdio"] if !prompt => Mode::Acp,
         _ => Mode::Unclear,
     }
 }
@@ -747,9 +778,32 @@ mod tests {
             (&["grok", "fix the test"], Mode::Cli),
             (&["grok", "Why", "does", "it", "fail"], Mode::Cli),
             (&["grok", "--agent", "reviewer"], Mode::Cli),
+            (&["grok", "--mode", "plan"], Mode::Cli),
+            (&["grok", "-w", "--", "tidy"], Mode::Cli),
             (
                 &["grok", "--leader-socket", "/work/x", "agent", "stdio"],
                 Mode::Acp,
+            ),
+            (
+                &["grok", "--header", "Name: value", "agent", "stdio"],
+                Mode::Acp,
+            ),
+            (
+                &[
+                    "grok",
+                    "--append-system-prompt",
+                    "Be brief.",
+                    "agent",
+                    "stdio",
+                ],
+                Mode::Acp,
+            ),
+            // An option in neither list: text after it is a prompt or its value.
+            (&["grok", "--always-approve", "fix the test"], Mode::Cli),
+            (&["grok", "--always-approve", "agent", "stdio"], Mode::Acp),
+            (
+                &["grok", "--later", "Some value", "agent", "stdio"],
+                Mode::Unclear,
             ),
             (&["grok", "--model=agent"], Mode::Cli),
             (&["grok", "agent", "stdio"], Mode::Acp),
@@ -770,6 +824,7 @@ mod tests {
             ),
             (&["grok", "-p", "say", "hi"], Mode::Cli),
             (&["grok", "say", "-p", "hi"], Mode::Cli),
+            (&["grok", "say", "--print", "hi"], Mode::Cli),
             (&["grok", "--cwd"], Mode::Unclear),
             (&["grok", "agent", "headless"], Mode::Unclear),
             (&["grok", "models"], Mode::Unclear),
