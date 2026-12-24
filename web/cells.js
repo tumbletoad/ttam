@@ -318,7 +318,7 @@ export const f32 = (value) => Math.fround(value);
 export function percent(value) {
   const v = Math.max(f32(value), 0);
   if (v > 0 && v < 0.05) return "<0.1";
-  return v < 100 ? fixed(v, 1) : fixed(v, 0);
+  return v < 99.95 ? fixed(v, 1) : fixed(v, 0);
 }
 
 /** @param {number | null} cpu An f32. */
