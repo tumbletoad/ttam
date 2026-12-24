@@ -13,9 +13,8 @@ mod transcript;
 use super::database::Unread;
 use super::is_uuid as conversation_id;
 use crate::model::{
-    Activity, Agent, Conversation, Diagnostic, Home, Liveness, Missed, OwnershipResult,
-    ProcessInfo, ProcessKey, Prompt, Provider, ProviderResult, RowKind, SessionOwner, Usage,
-    Verdict, VerdictStatus,
+    Activity, Agent, Conversation, Diagnostic, Home, Missed, OwnershipResult, ProcessInfo,
+    ProcessKey, Prompt, Provider, ProviderResult, SessionOwner, Verdict, VerdictStatus,
 };
 use databases::{Step, Summary, activity, newest_step, summaries};
 use files::Files;
@@ -219,29 +218,11 @@ impl Pass<'_> {
     fn row(&mut self, owner: &SessionOwner, process: &ProcessInfo, rows: &mut Rows) -> Agent {
         let id = owner.session_id.as_str();
         let home_id = self.home.id(Provider::Antigravity);
-        let conversation = Conversation::new(Provider::Antigravity, home_id.clone(), id);
+        let conversation = Conversation::new(Provider::Antigravity, home_id, id);
         let summary = self.summaries.and_then(|rows| rows.get(id));
         let (surface, surface_source) = surface(process, self.processes);
         let mut agent = Agent {
-            id: crate::wire::row_id(&conversation, owner.owner, None),
-            parent_id: None,
-            kind: RowKind::Session,
-            provider: Provider::Antigravity,
-            home_id,
             profile: self.home.label.clone(),
-            conversation,
-            child_id: None,
-            liveness: Liveness::Confirmed,
-            name: String::new(),
-            owner: owner.owner,
-            shared_with: None,
-            activity: Activity::Unknown,
-            activity_source: String::new(),
-            failure: None,
-            waiting_for: None,
-            error_id: None,
-            activity_since_ms: None,
-            timeline: Vec::new(),
             evidence: owner.evidence.clone(),
             // An ACP server's folder is its host's, not its sessions'.
             project: summary
@@ -253,20 +234,10 @@ impl Pass<'_> {
                         .map(crate::wire::display_path)
                 })
                 .map(|p| crate::wire::strip_verbatim(&p)),
-            branch: None,
-            worktree_of: None,
             surface,
             surface_source,
-            model: None,
-            effort: None,
-            version: None,
             agent_type: summary.and_then(|s| s.agent.as_deref().and_then(text)),
-            last_activity_ms: None,
-            last_tool: None,
-            started_at_ms: None,
-            usage: Usage::default(),
-            notes: Vec::new(),
-            prompt: Prompt::Seen,
+            ..Agent::session(conversation, owner.owner)
         };
         if self.summaries.is_some() && summary.is_none() {
             agent

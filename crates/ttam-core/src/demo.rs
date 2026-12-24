@@ -668,24 +668,18 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             } else {
                 RowKind::Session
             },
-            home_id: conversation.home_id.clone(),
-            conversation,
             child_id: child.then(|| format!("a{:016x}", fnv(row.id))),
-            provider: row.provider,
             profile: row.profile.into(),
             name: row.name.into(),
             parent_id: row.parent.map(str::to_owned),
-            owner: key(row.pid),
             activity: row.activity,
             activity_source: row.activity_source.into(),
             failure: (row.activity == Activity::Failed).then_some(TurnFailure::UsageLimit),
-            error_id: None,
             waiting_for: (row.activity == Activity::Waiting).then_some(match row.last {
                 Some(_) => WaitingFor::Approval,
                 None => WaitingFor::Question,
             }),
             activity_since_ms: row.since.map(ago),
-            timeline: Vec::new(),
             evidence: demo_evidence(row).into(),
             project: Some(row.project.into()),
             branch: demo_branch(row.project),
@@ -708,7 +702,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             started_at_ms: row.up.map(ago),
             usage,
             notes,
-            prompt: crate::model::Prompt::Seen,
+            ..Agent::session(conversation, key(row.pid))
         });
     }
     for (pid, cpu, rss, history) in [
@@ -1225,38 +1219,17 @@ pub fn with_providers_at(now: u64) -> Snapshot {
     let cli = key(9310);
     s.agents.push(Agent {
         id: "cursor-billing".into(),
-        parent_id: None,
-        kind: RowKind::Session,
-        provider: Provider::Cursor,
-        home_id: cursor.id.clone(),
         profile: cursor.label.clone(),
-        conversation,
-        child_id: None,
-        liveness: Liveness::Confirmed,
         name: "Tidy the billing exports".into(),
-        owner: cli,
-        shared_with: None,
-        activity: Activity::Unknown,
         activity_source: crate::providers::cursor::TURN_OPEN.into(),
-        failure: None,
-        error_id: None,
-        waiting_for: None,
-        activity_since_ms: None,
-        timeline: Vec::new(),
         evidence: "open chat store and exact process start identity (synthetic)".into(),
         project: Some("~/Dev/billing".into()),
         branch: demo_branch("~/Dev/billing"),
-        worktree_of: None,
         surface: Some("cli".into()),
         surface_source: Some(
             "Cursor CLI process with a chat: no subcommand, or agent, ls or resume".into(),
         ),
         model: Some("cursor-composer-2".into()),
-        effort: None,
-        version: None,
-        agent_type: None,
-        last_activity_ms: None,
-        last_tool: None,
         started_at_ms: Some(ago(25 * MIN)),
         usage: Usage {
             context_tokens: Some(41_200),
@@ -1268,7 +1241,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
             ..Usage::default()
         },
         notes: vec!["Synthetic demo row.".into()],
-        prompt: crate::model::Prompt::Seen,
+        ..Agent::session(conversation, cli)
     });
     s.resources.push(ResourceUsage {
         owner: cli,
@@ -1324,42 +1297,26 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         sign_in: None,
     });
     let tui = key(9410);
+    let conversation = Conversation::new(
+        Provider::Grok,
+        grok.id.clone(),
+        "01a20000-demo-7c1e-9a7b-000000009410",
+    );
     s.agents.push(Agent {
         id: "grok-release-notes".into(),
-        parent_id: None,
-        kind: RowKind::Session,
-        provider: Provider::Grok,
-        home_id: grok.id.clone(),
         profile: grok.label.clone(),
-        conversation: Conversation::new(
-            Provider::Grok,
-            grok.id.clone(),
-            "01a20000-demo-7c1e-9a7b-000000009410",
-        ),
-        child_id: None,
-        liveness: Liveness::Confirmed,
         name: "Draft the release notes".into(),
-        owner: tui,
-        shared_with: None,
         activity: Activity::Working,
         activity_source: "events.jsonl: a turn is under way".into(),
-        failure: None,
-        error_id: None,
-        waiting_for: None,
         activity_since_ms: Some(ago(2 * MIN)),
-        timeline: Vec::new(),
         evidence: "open session events file and exact process start identity (synthetic)".into(),
         project: Some("~/Dev/atlas".into()),
         branch: demo_branch("~/Dev/atlas"),
-        worktree_of: None,
         surface: Some("cli".into()),
         surface_source: Some("grok process without a subcommand".into()),
         model: Some("grok-build".into()),
         effort: Some("high".into()),
-        version: None,
-        agent_type: None,
         last_activity_ms: Some(ago(1_000)),
-        last_tool: None,
         started_at_ms: Some(ago(12 * MIN)),
         usage: Usage {
             context_tokens: Some(23_900),
@@ -1371,7 +1328,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
             ..Usage::default()
         },
         notes: vec!["Synthetic demo row.".into()],
-        prompt: crate::model::Prompt::Seen,
+        ..Agent::session(conversation, tui)
     });
     s.resources.push(ResourceUsage {
         owner: tui,

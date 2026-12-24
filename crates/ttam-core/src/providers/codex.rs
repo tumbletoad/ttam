@@ -10,7 +10,7 @@ mod rollout;
 
 use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, Prompt, Provider, ProviderResult,
-    RowKind, SessionOwner, Usage, Verdict, VerdictStatus,
+    SessionOwner, Usage, Verdict, VerdictStatus,
 };
 pub(crate) use databases::TURN_STATUS;
 use databases::{
@@ -205,41 +205,12 @@ impl CodexCollector {
             let conversation =
                 Conversation::new(Provider::Codex, home_id.clone(), owner.session_id.clone());
             let mut agent = Agent {
-                liveness: crate::model::Liveness::Confirmed,
-                id: crate::wire::row_id(&conversation, owner.owner, None),
-                kind: RowKind::Session,
-                home_id: home_id.clone(),
-                conversation,
-                child_id: None,
-                provider: Provider::Codex,
                 profile: home.label.clone(),
-                name: String::new(),
-                parent_id: None,
-                owner: owner.owner,
-                activity: Activity::Unknown,
                 activity_source: "exact live owner; turn state unavailable".into(),
-                failure: None,
-                error_id: None,
-                waiting_for: None,
-                activity_since_ms: None,
-                timeline: Vec::new(),
                 evidence: owner.evidence.clone(),
                 project: process.cwd.as_deref().map(crate::wire::display_path),
-                branch: None,
-                worktree_of: None,
-                surface: None,
-                surface_source: None,
-                model: None,
-                effort: None,
-                version: None,
-                agent_type: None,
-                shared_with: None,
-                last_activity_ms: None,
-                last_tool: None,
                 started_at_ms: (process.started_at_ms > 0).then_some(process.started_at_ms),
-                usage: Usage::default(),
-                notes: Vec::new(),
-                prompt: Prompt::Seen,
+                ..Agent::session(conversation, owner.owner)
             };
             // What the databases hold on the thread was read before the
             // deadline, so it counts also past it.

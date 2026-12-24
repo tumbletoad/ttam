@@ -293,18 +293,8 @@ impl FakeCli {
         let pid = child.id();
         let started = crate::platform::creation_token(pid).unwrap().unwrap();
         let info = ProcessInfo {
-            key: ProcessKey { pid, started },
-            parent_pid: None,
-            launcher: None,
-            executable: "/tools/claude".into(),
-            args: vec![],
-            cwd: None,
-            started_at_ms: 0,
-            start_uncertainty_ms: 0,
-            cpu_percent: None,
-            rss_bytes: 0,
-            suspended: false,
             provider_home: home.map(|home| crate::model::ProcessHome::Resolved(home.path.clone())),
+            ..ProcessInfo::new(ProcessKey { pid, started }, "/tools/claude", vec![])
         };
         Self(child, info)
     }
@@ -1643,23 +1633,14 @@ fn a_snapshot_is_dated_when_its_pass_finishes() {
     let mut settings = synthetic_settings(vec![]);
     settings.homes[Provider::Codex] = vec![home];
     let mut collector = Collector::new(settings, Admission::Queued);
-    let codex = ProcessInfo {
-        key: ProcessKey {
+    let codex = ProcessInfo::new(
+        ProcessKey {
             pid: 4_100_001,
             started: 1,
         },
-        parent_pid: None,
-        launcher: None,
-        executable: "C:\\tools\\codex.exe".into(),
-        args: vec![],
-        cwd: None,
-        started_at_ms: 0,
-        start_uncertainty_ms: 0,
-        cpu_percent: None,
-        rss_bytes: 0,
-        suspended: false,
-        provider_home: None,
-    };
+        "C:\\tools\\codex.exe",
+        vec![],
+    );
     let before = now_ms();
     let snapshot = collector.collect_from(
         ProcessSnapshot {
@@ -1759,24 +1740,18 @@ fn homes_beside_temp(tmp: &tempfile::TempDir) -> (std::path::PathBuf, std::path:
 /// its environment does not tell with `None`.
 fn codex_in(home: Option<&Home>) -> ProcessInfo {
     ProcessInfo {
-        key: ProcessKey {
-            pid: 4_100_002,
-            started: 1,
-        },
-        parent_pid: None,
-        launcher: None,
-        executable: "/usr/bin/node".into(),
-        args: vec![
-            "node".into(),
-            "/usr/lib/node_modules/@openai/codex/bin/codex.js".into(),
-        ],
-        cwd: None,
-        started_at_ms: 0,
-        start_uncertainty_ms: 0,
-        cpu_percent: None,
-        rss_bytes: 0,
-        suspended: false,
         provider_home: home.map(|home| crate::model::ProcessHome::Resolved(home.path.clone())),
+        ..ProcessInfo::new(
+            ProcessKey {
+                pid: 4_100_002,
+                started: 1,
+            },
+            "/usr/bin/node",
+            vec![
+                "node".into(),
+                "/usr/lib/node_modules/@openai/codex/bin/codex.js".into(),
+            ],
+        )
     }
 }
 
@@ -2620,21 +2595,15 @@ fn every_provider_names_the_home_it_could_not_look_at() {
     .map(|(n, (provider, executable, args))| {
         settings.homes[provider] = vec![home(provider)];
         ProcessInfo {
-            key: ProcessKey {
-                pid: 4_100_000 + n as u32,
-                started: 1,
-            },
-            parent_pid: None,
-            launcher: None,
-            executable: executable.into(),
-            args: args.into_iter().map(Into::into).collect(),
-            cwd: None,
-            started_at_ms: 0,
-            start_uncertainty_ms: 0,
-            cpu_percent: None,
-            rss_bytes: 0,
-            suspended: false,
             provider_home: Some(crate::model::ProcessHome::Resolved(home(provider).path)),
+            ..ProcessInfo::new(
+                ProcessKey {
+                    pid: 4_100_000 + n as u32,
+                    started: 1,
+                },
+                executable,
+                args.into_iter().map(Into::into).collect(),
+            )
         }
     })
     .collect();

@@ -62,6 +62,25 @@ impl ProcessHome {
 }
 
 impl ProcessInfo {
+    /// The process `key` by its executable and arguments, of which nothing
+    /// more is known.
+    pub fn new(key: ProcessKey, executable: impl Into<PathBuf>, args: Vec<String>) -> Self {
+        Self {
+            key,
+            parent_pid: None,
+            launcher: None,
+            executable: executable.into(),
+            args,
+            cwd: None,
+            started_at_ms: 0,
+            start_uncertainty_ms: 0,
+            cpu_percent: None,
+            rss_bytes: 0,
+            suspended: false,
+            provider_home: None,
+        }
+    }
+
     /// The path of [`Self::provider_home`], resolved or not.
     pub fn home(&self) -> Option<&std::path::Path> {
         self.provider_home.as_ref().map(ProcessHome::path)
@@ -361,6 +380,50 @@ pub struct Agent {
     /// two errors can have one date. Internal as well.
     #[serde(skip)]
     pub error_id: Option<String>,
+}
+
+impl Agent {
+    /// The row of the session that the verified process `owner` runs, of which
+    /// nothing more is known yet.
+    pub fn session(conversation: Conversation, owner: ProcessKey) -> Self {
+        Self {
+            id: crate::wire::row_id(&conversation, owner, None),
+            parent_id: None,
+            kind: RowKind::Session,
+            provider: conversation.provider,
+            home_id: conversation.home_id.clone(),
+            profile: String::new(),
+            conversation,
+            child_id: None,
+            liveness: Liveness::Confirmed,
+            name: String::new(),
+            owner,
+            shared_with: None,
+            activity: Activity::Unknown,
+            activity_source: String::new(),
+            failure: None,
+            waiting_for: None,
+            activity_since_ms: None,
+            timeline: Vec::new(),
+            evidence: String::new(),
+            project: None,
+            branch: None,
+            worktree_of: None,
+            surface: None,
+            surface_source: None,
+            model: None,
+            effort: None,
+            version: None,
+            agent_type: None,
+            last_activity_ms: None,
+            last_tool: None,
+            started_at_ms: None,
+            usage: Usage::default(),
+            notes: Vec::new(),
+            prompt: Prompt::Seen,
+            error_id: None,
+        }
+    }
 }
 
 /// A time that a row spent in one state, until the next one begins or now.
