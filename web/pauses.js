@@ -33,7 +33,7 @@ function pausesOf(table, end, demo) {
     const { index } = line.row;
     if (table.parentsOnly.has(index)) continue;
     const agent = /** @type {Agent} */ (table.snapshot.agents[index]);
-    for (const { shown, since, from, to, next } of stretchesOf(agent, end)) {
+    for (const { shown, since, from, to, next } of stretchesOf(agent.timeline, end)) {
       if (shown !== "waiting" && shown !== "suspended") continue;
       // The demo makes each time anew at the same age on each pass.
       const key = `${agent.row_id} ${demo ? end - since : since}`;

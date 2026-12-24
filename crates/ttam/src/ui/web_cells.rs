@@ -1,6 +1,6 @@
 //! The web page's oracle: what the terminal view writes in the top bar, in
 //! every cell of the agents table, in PLAN's blocks, and in DETAILS, TIMELINE,
-//! PAUSES, RESOURCES, EVENTS, HELPERS and COVERAGE, and around its confirmation to end a
+//! PAUSES, PROJECTS, RESOURCES, EVENTS, HELPERS and COVERAGE, and around its confirmation to end a
 //! session, for the demo and for invented variants, drawn by the terminal's own functions
 //! at a width where nothing is cut, and CONTEXT and LAST in their narrowest
 //! forms. The page's tests format the same snapshots and must write the same
@@ -13,7 +13,7 @@ use super::{
     dashboard::card_title,
     export, pauses,
     plan::{self, Account, GroupUsage, accounts, credit_balance},
-    resources,
+    projects, resources,
     session::detail_sections,
     stale_after,
     summary::summary,
@@ -247,9 +247,14 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
             "short": timeline_value(&view, 20, t),
         },
         "pauses": pauses_value(&view, &ctx),
+        "projects": {
+            "worked": list_value(projects::whole(&view, projects::Order::Worked, &ctx), t),
+            "wrote": list_value(projects::whole(&view, projects::Order::Wrote, &ctx), t),
+            "waited": list_value(projects::whole(&view, projects::Order::Waited, &ctx), t),
+        },
         "resources": {
-            "cpu": resources_value(&view, resources::Order::Cpu, &ctx),
-            "mem": resources_value(&view, resources::Order::Memory, &ctx),
+            "cpu": list_value(resources::whole(&view, resources::Order::Cpu, &ctx), t),
+            "mem": list_value(resources::whole(&view, resources::Order::Memory, &ctx), t),
         },
         "cards": cards_value(snapshot, &ctx, case.at_ms),
     })
@@ -400,10 +405,8 @@ fn pauses_value(view: &View<'_>, ctx: &ViewContext) -> Value {
     })
 }
 
-/// RESOURCES in one order: what its heading adds, and the list.
-fn resources_value(view: &View<'_>, order: resources::Order, ctx: &ViewContext) -> Value {
-    let t = ctx.theme;
-    let whole = resources::whole(view, order, ctx);
+/// PROJECTS or RESOURCES in one order: what its heading adds, and the list.
+fn list_value(whole: resources::Whole, t: Theme) -> Value {
     let row = |cells: &Vec<Vec<Seg>>| cells.iter().map(|segs| segs_value(segs, t)).collect();
     json!({
         "sums": segs_value(&whole.sums, t),
@@ -476,6 +479,108 @@ fn paused() -> Snapshot {
     s.agents[1].project = None;
     s.agents[2].worktree_of = Some(format!("{HOME}/Projects/api"));
     s.agents[2].branch = None;
+    s
+}
+
+/// Sessions of one folder in two spellings and in a worktree, of a folder
+/// below it and of none; with equal times, an hour not known, no tokens
+/// counted, a subagent in another home and two that name each other parent.
+/// Others ended, in two of these folders, in one that has none left and in
+/// none, before the hour that is shown and after.
+fn worked() -> Snapshot {
+    use Activity::{Idle, Unknown, Waiting, Working};
+    use ttam_core::model::{EndedSession, Stretch};
+    type Session = (
+        Option<&'static str>,
+        &'static [(u64, Activity)],
+        Option<(u64, u64)>,
+    );
+    // Its folder, its states since so many minutes, and the tokens it wrote in
+    // how many of them.
+    let sessions: [Session; 11] = [
+        (
+            Some("C:\\src\\app"),
+            &[(50, Working), (20, Idle)],
+            Some((9_000, 40)),
+        ),
+        (Some("c:/src/app/"), &[(30, Waiting), (25, Working)], None),
+        (Some("/w/fix"), &[(60, Idle)], Some((0, 60))),
+        (
+            Some("/src/b"),
+            &[(20, Working), (10, Idle)],
+            Some((1_000, 20)),
+        ),
+        (
+            Some("/src/a"),
+            &[(20, Working), (10, Idle)],
+            Some((1_000, 20)),
+        ),
+        (
+            Some("/src/c"),
+            &[(20, Working), (10, Waiting)],
+            Some((1_000, 20)),
+        ),
+        (Some("/src/idle"), &[(60, Idle)], None),
+        (Some("/src/unknown"), &[(60, Unknown)], Some((9_500, 5))),
+        (None, &[(60, Unknown)], None),
+        (None, &[(60, Unknown), (1, Working)], None),
+        (Some("/src/app/docs"), &[(10, Working)], Some((100, 9))),
+    ];
+    // The same of those that ended so many minutes ago, the latest first.
+    let ended: [(u64, Session); 6] = [
+        (3, (Some("/src/gone"), &[(4, Working)], Some((70, 59)))),
+        (
+            7,
+            (
+                Some("C:\\src\\app"),
+                &[(65, Idle), (61, Working), (9, Waiting)],
+                Some((3_000, 60)),
+            ),
+        ),
+        (8, (Some("/w/gone"), &[(30, Working), (20, Idle)], None)),
+        (12, (None, &[(70, Unknown)], None)),
+        (12, (Some("/src/c"), &[(12, Working)], Some((0, 12)))),
+        (60, (Some("/src/over"), &[(80, Working)], None)),
+    ];
+    let mut s = snapshot_at(NOW);
+    s.agents.truncate(sessions.len());
+    let homes = [s.agents[0].home_id.clone(), "another".into()];
+    let ago = |minutes: u64| NOW - minutes * 60_000;
+    let stretch = |&(minutes, activity): &(u64, Activity)| Stretch {
+        activity,
+        since_ms: ago(minutes),
+    };
+    let session = |(at, (last, (folder, states, wrote))): (usize, (u64, Session))| EndedSession {
+        row_id: format!("ended {at}"),
+        provider: Provider::Claude,
+        home_id: homes[0].clone(),
+        name: format!("ended {at}"),
+        project: folder.map(Into::into),
+        worktree_of: (folder == Some("/w/gone")).then(|| "/src/gone".into()),
+        last_seen_ms: ago(last),
+        timeline: states.iter().map(stretch).collect(),
+        output_last_hour: wrote.map(|(tokens, _)| tokens),
+        output_counted_since_ms: wrote.map(|(_, minutes)| ago(minutes)),
+    };
+    for (agent, (folder, states, wrote)) in s.agents.iter_mut().zip(sessions) {
+        agent.project = folder.map(Into::into);
+        agent.worktree_of = None;
+        agent.home_id.clone_from(&homes[0]);
+        agent.parent_id = None;
+        agent.timeline = states.iter().map(stretch).collect();
+        let last = agent.timeline.last().unwrap();
+        (agent.activity, agent.activity_since_ms) = (last.activity, Some(last.since_ms));
+        agent.usage.output_last_hour = wrote.map(|(tokens, _)| tokens);
+        agent.usage.output_counted_since_ms = wrote.map(|(_, minutes)| ago(minutes));
+    }
+    s.agents[2].worktree_of = Some("/src/a".into());
+    // Below a session of its own home, and below one of another.
+    s.agents[6].parent_id = Some(s.agents[3].id.clone());
+    s.agents[7].home_id.clone_from(&homes[1]);
+    s.agents[7].parent_id = Some(s.agents[3].id.clone());
+    s.agents[8].parent_id = Some(s.agents[9].id.clone());
+    s.agents[9].parent_id = Some(s.agents[8].id.clone());
+    s.ended_sessions = ended.into_iter().enumerate().map(session).collect();
     s
 }
 
@@ -1686,6 +1791,7 @@ fn snapshots() -> Vec<(&'static str, Snapshot)> {
         // A Cursor CLI session among the other providers' rows.
         ("more providers", ttam_core::demo::with_providers_at(NOW)),
         ("pauses", paused()),
+        ("projects", worked()),
     ];
     for (_, s) in &mut named {
         s.helpers.clear();
@@ -1761,6 +1867,7 @@ fn cases() -> Vec<Case> {
         case("cli row", "cli row", NOW, 0),
         case("more providers", "more providers", NOW, 0),
         case("pauses", "pauses", NOW, 0),
+        case("projects", "projects", NOW, 0),
         case("providers", "providers", NOW, 0),
         case("usage states", "usage states", NOW, 0),
         case("resolved", "resolved", NOW, 0),

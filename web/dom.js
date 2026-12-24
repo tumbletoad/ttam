@@ -6,7 +6,6 @@
 import { providerRole } from "./agents.js";
 import { tabStop } from "./selection.js";
 import { COLUMNS as PAUSE_COLUMNS } from "./pauses.js";
-import { columnsOf } from "./resources.js";
 import { STRIPS, axis } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -113,6 +112,10 @@ function setHidden(node, hidden) {
  * @property {HTMLElement} pausesTitle
  * @property {HTMLElement} pausesHead
  * @property {HTMLElement} pauses
+ * @property {HTMLElement} projectsPane
+ * @property {HTMLElement} projectsTitle
+ * @property {HTMLElement} projectsHead
+ * @property {HTMLElement} projects
  * @property {HTMLElement} resourcesPane
  * @property {HTMLElement} resourcesTitle
  * @property {HTMLElement} resourcesHead
@@ -249,12 +252,9 @@ export function createDom(doc, at) {
   let pausesHead = new Map();
   /** @type {Shown} */
   let pauses = new Map();
-  /** @type {Shown} */
-  let resourcesTitle = new Map();
-  /** @type {Shown} */
-  let resourcesHead = new Map();
-  /** @type {Shown} */
-  let resources = new Map();
+  /** @returns {{ title: Shown, head: Shown, rows: Shown }} */
+  const nothing = () => ({ title: new Map(), head: new Map(), rows: new Map() });
+  const lists = { projects: nothing(), resources: nothing() };
   /** @type {Shown} */
   let helpersTitle = new Map();
   /** @type {Shown} */
@@ -761,15 +761,16 @@ export function createDom(doc, at) {
     pauses = sync(at.pauses, pauses, children);
   }
 
-  /** @param {Text["resources"]} text */
-  function writeResources(text) {
-    setHidden(at.resourcesPane, text === null);
-    resourcesTitle = titled(at.resourcesTitle, resourcesTitle, text?.title ?? []);
-    resourcesHead = titled(at.resourcesHead, resourcesHead, text?.head ?? []);
-    const columns = text === null ? [] : columnsOf(text.order);
+  /** A list that its headings sort. @param {keyof typeof lists} name @param {import("./resources.js").List | null} text */
+  function writeList(name, text) {
+    const shown = lists[name];
+    setHidden(at[/** @type {const} */ (`${name}Pane`)], text === null);
+    shown.title = titled(at[/** @type {const} */ (`${name}Title`)], shown.title, text?.title ?? []);
+    shown.head = titled(at[/** @type {const} */ (`${name}Head`)], shown.head, text?.head ?? []);
+    const columns = text?.columns ?? [];
     /** @param {readonly HTMLElement[]} cells */
     const row = (cells) => {
-      const node = element("tr", "process");
+      const node = element("tr", "");
       node.replaceChildren(...cells);
       return node;
     };
@@ -781,11 +782,11 @@ export function createDom(doc, at) {
         row(
           columns.map(({ id, align }, index) => {
             const segs = cells[index] ?? [];
-            if (id !== "name") return holding("td", `cell u-${id} a-${align}`, segs);
+            if (id !== "name" && id !== "folder") return holding("td", `cell u-${id} a-${align}`, segs);
             const node = element("th", `cell u-${id} a-${align}`);
             node.setAttribute("scope", "row");
-            node.replaceChildren(holding("span", "u-lines", segs));
-            // The browser cuts a long name: the title keeps it whole.
+            node.replaceChildren(holding("span", id === "name" ? "u-lines" : "path", segs));
+            // The browser cuts a long name or path: the title keeps it whole.
             node.title = textOf(whole);
             return node;
           }),
@@ -795,26 +796,27 @@ export function createDom(doc, at) {
       const { order } = text;
       const make = () =>
         row(
-          columns.map(({ id, label, align }) => {
+          columns.map(({ id, label, align, sorts }) => {
             const node = element("th", `cell u-${id} a-${align}`);
             node.setAttribute("scope", "col");
-            if (id === "cpu" || id === "mem") {
+            if (sorts) {
               const sorted = id === order;
               if (sorted) node.setAttribute("aria-sort", "descending");
               const button = holding("button", "", sorted ? [[label, "accent", "bold"], ["↓", "accent", "bold", "drawn"]] : [[label, "subtle", "bold"]]);
-              button.id = `resources ${id}`;
+              button.id = `${name} ${id}`;
               button.dataset["order"] = id;
               node.replaceChildren(button);
             } else if (id === "share") {
               // A narrow pane says only SHARE, which stands beside its column.
-              node.replaceChildren(holding("span", "u-of", [[label.slice(0, 4), "subtle", "bold"]]), span([label.slice(4), "subtle", "bold"]));
+              const of = label.indexOf(" ") + 1;
+              node.replaceChildren(holding("span", "u-of", [[label.slice(0, of), "subtle", "bold"]]), span([label.slice(of), "subtle", "bold"]));
             } else node.replaceChildren(span([label, "subtle", "bold"]));
             return node;
           }),
         );
       children.unshift({ key: "head", said: order, make });
     }
-    resources = sync(at.resources, resources, children);
+    shown.rows = sync(at[name], shown.rows, children);
   }
 
   /** @param {Text} text */
@@ -914,7 +916,8 @@ export function createDom(doc, at) {
       writeCards(text);
       writeTimeline(text.timeline);
       writePauses(text.pauses);
-      writeResources(text.resources);
+      writeList("projects", text.projects);
+      writeList("resources", text.resources);
       writeHelp(text.help);
     },
     /** The element of an agent row, to give it the keyboard's focus. @param {string} id */

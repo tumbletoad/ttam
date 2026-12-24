@@ -397,19 +397,41 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs, filter = "") {
     }
   }
 
-  return { snapshot, providers, shown, silent, isRoot, hostRoots, resources, surface, lines, filtered: words.length > 0, found, parentsOnly, alike, owned };
+  return { snapshot, providers, shown, silent, parentOf, isRoot, hostRoots, resources, surface, lines, filtered: words.length > 0, found, parentsOnly, alike, owned };
 }
 
 /** The cells that a folder and a branch each have at least where PROJECT shows both (app.css). */
 const SURE = 9;
 
 /** A path by which two folders are compared: Windows takes both separators, and a drive in either case. @param {string} path */
-const plainPath = (path) => path.replaceAll("\\", "/").replace(/\/+$/u, "").replace(/^[a-z]:/u, (drive) => drive.toUpperCase());
+export const plainPath = (path) => path.replaceAll("\\", "/").replace(/\/+$/u, "").replace(/^[a-z]:/u, (drive) => drive.toUpperCase());
 
 /** What is sure to show of a folder, which keeps its end, and of its branch. @param {string} folder @param {string} branch */
 const sureOf = (folder, branch) => JSON.stringify([takeWidth(plainPath(folder), SURE, true).text, takeWidth(clean(branch), SURE).text]);
 
 /** @typedef {ReturnType<typeof tableOf>} Table */
+
+/** The agent at the top above each one, in its own home. @param {Table} table @returns {number[]} */
+export function rootsOf({ snapshot: { agents }, parentOf }) {
+  /** @type {(number | undefined)[]} */
+  const roots = agents.map(() => undefined);
+  return agents.map(({ home_id: home }, index) => {
+    /** @type {number[]} */
+    const path = [];
+    let at = index;
+    while (roots[at] === undefined) {
+      // Its own until its top is known, which ends a cycle.
+      roots[at] = at;
+      path.push(at);
+      const parent = parentOf(at);
+      if (parent === undefined || agents[parent]?.home_id !== home) break;
+      at = parent;
+    }
+    const root = roots[at] ?? at;
+    for (const below of path) roots[below] = root;
+    return root;
+  });
+}
 
 /** The top bar's counts. @param {Table} table */
 export function countsOf(table) {
