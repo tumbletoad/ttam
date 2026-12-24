@@ -3,7 +3,7 @@
 // HELPERS and COVERAGE, as the terminal view writes them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentsPane } from "../agents.js";
+import { agentsPane, keyOf } from "../agents.js";
 import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "../cards.js";
 import { COLUMNS, pausesPane } from "../pauses.js";
 import { planPane } from "../plan.js";
@@ -115,6 +115,24 @@ for (const at of CELLS.cases) {
     }
   });
 
+  test(`a host lists every agent on that process and links only direct matches: ${at.name}`, () => {
+    const { pane, setup, snapshot } = paneOf(at);
+    const list = (/** @type {string | null} */ key) => resourcesPane(pane.table, setup.home, at.now_ms, "cpu", true, key);
+    for (const { key, host } of list(null)?.rows ?? []) {
+      const expected = snapshot.agents.filter((agent) => keyOf(agent.owner) === key);
+      if (expected.length === 0) {
+        assert.equal(host, null);
+        continue;
+      }
+      assert.equal(host, expected[0]?.owner.pid);
+      const agents = list(key);
+      assert.equal(agents?.showing?.key, key);
+      assert.equal(agents.rows.length, expected.length);
+      const matches = expected.map((a) => a.row_id).filter((id) => pane.rows.some((r) => r.kind === "agent" && r.found && r.row_id === id));
+      assert.deepEqual(agents.rows.flatMap(({ row_id }) => row_id ?? []).sort(), matches.sort());
+    }
+  });
+
   test(`PROJECTS and RESOURCES say what the terminal's say: ${at.name}`, () => {
     const { setup, pane } = paneOf(at);
     const text = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => segs.map(([said]) => said).join("");
@@ -160,6 +178,22 @@ for (const at of CELLS.cases) {
     );
   });
 }
+
+test("HOST names a single request, keeping the aggregate and unfamiliar requests generic", () => {
+  const { snapshot, setup } = paneOf(CELLS.cases[0]);
+  const end = snapshot.captured_at_ms;
+  const pid = 41230;
+  const requests = ["approval", "question", "dialog", "future"];
+  const agents = snapshot.agents.map((agent) => agent.owner.pid === pid
+    ? { ...agent, activity: "waiting", waiting_for: requests.shift() ?? null, activity_since_ms: end - 60_000 } : agent);
+  const { table } = agentsPane({ ...snapshot, agents }, setup, end, false);
+  const host = resourcesPane(table, setup.home, end, "cpu", true)?.rows.find((row) => row.host === pid);
+  assert.ok(host);
+  const children = resourcesPane(table, setup.home, end, "cpu", true, host.key);
+  const labels = children?.rows.map((row) => row.cells[0]?.map(([text]) => text).join("").replace(/ +/g, " "));
+  assert.deepEqual(labels?.sort(), ["◆ answer 1m", "◆ approve 1m", "◆ dialog 1m", "◆ waiting 1m"]);
+  assert.ok(host.cells.some((parts) => parts.some(([text]) => text.includes("waiting"))));
+});
 
 test("TIMELINE spells out brief work and waits for screen readers", () => {
   const at = CELLS.cases.find((/** @type {{name: string}} */ entry) => entry.name === "pauses");

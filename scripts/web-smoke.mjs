@@ -1422,6 +1422,39 @@ async function changed(tab, dir) {
       await click(tab, "#all-projects");
       check((await evaluate(tab, folder)) === first, "All projects returns to the chosen folder");
       await click(tab, '#projects [data-order="waited"]');
+    } else {
+      await press(tab, "ArrowDown");
+      const host = "document.activeElement?.dataset.host";
+      const first = await evaluate(tab, host);
+      check(first?.startsWith("41230:"), "ArrowDown picks the host using the most memory");
+      await press(tab, "Enter");
+      check((await evaluate(tab, "document.activeElement.id")) === "all-resources", "the host has a way back");
+      await resize(tab, 390, 240);
+      await press(tab, "ArrowDown");
+      await press(tab, "ArrowDown");
+      const agent = await evaluate(tab, "document.activeElement?.dataset.row");
+      check(!!agent && (await evaluate(tab, 'document.querySelectorAll("#resources button[data-row]").length')) === 4, "the host lists its agents, including its subagents");
+      const rank = "document.activeElement.closest('tr').rowIndex";
+      const beforeResume = await evaluate(tab, rank);
+      const inSight = `(() => {
+        const at = document.activeElement;
+        const { top, bottom } = at.getBoundingClientRect();
+        return at.dataset.row === "claude-ttam-ui-scout" && top > -1 && bottom < innerHeight + 1;
+      })()`;
+      await evaluate(tab, 'document.activeElement.scrollIntoView({ block: "end" })');
+      check(await evaluate(tab, inSight), "the scout has focus at the bottom of the window");
+      const resumed = (/** @type {any} */ s) => {
+        s.agents.find((/** @type {any} */ a) => a.row_id === "claude-ttam-ui-general").last_activity_ms = s.captured_at_ms;
+      };
+      await rewritten(tab, resumed, async () => {
+        check((await evaluate(tab, rank)) === beforeResume + 1 && (await evaluate(tab, inSight)), "the scout stays in view when a worker resumes ahead of it");
+      });
+      await press(tab, "Enter");
+      check((await evaluate(tab, FOCUSED)) === agent, "Enter selects that agent");
+      await press(tab, "R");
+      check((await evaluate(tab, "document.activeElement?.dataset.row")) === agent, "R returns to the agent on the host");
+      await press(tab, "Escape");
+      check((await evaluate(tab, host)) === first, "Escape goes back to the same host");
     }
     for (const [width, height, columns, cells] of list.sizes) {
       await resize(tab, width, height);

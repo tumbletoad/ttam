@@ -134,8 +134,8 @@ function setHidden(node, hidden) {
  * @property {HTMLElement} help
  */
 
-/** @param {string} key */
-export const projectId = (key) => `project-${encodeURIComponent(key)}`;
+/** @param {string} list @param {string} key */
+export const listId = (list, key) => `${list}-${encodeURIComponent(key)}`;
 
 /**
  * @param {Pick<Document, "createElement" | "activeElement">} doc
@@ -201,7 +201,7 @@ export function createDom(doc, at) {
     node.replaceChildren(...segs.map((seg) => span(seg)));
     return node;
   };
-  /** What a row of EVENTS, TIMELINE, PAUSES or PROJECTS names, as the button that leads to its session. Tab stops at the `first` one. @param {string} id @param {string} row @param {readonly Seg[]} name @param {boolean} first */
+  /** What a row of EVENTS, TIMELINE, PAUSES, PROJECTS or RESOURCES names, as the button that leads to its session. Tab stops at the `first` one. @param {string} id @param {string} row @param {readonly Seg[]} name @param {boolean} first */
   const leading = (id, row, name, first) => {
     const button = holding("button", "leads", name);
     button.id = id;
@@ -825,8 +825,8 @@ export function createDom(doc, at) {
     pauses = sync(at.pauses, pauses, children);
   }
 
-  /** A list that its headings sort. @param {keyof typeof lists} name @param {import("./resources.js").List | null} text @param {{ key: string, name: Seg } | null} [project] */
-  function writeList(name, text, project = null) {
+  /** A list that its headings sort. @param {keyof typeof lists} name @param {import("./resources.js").List | null} text @param {{ key: string, name: Seg } | null} [showing] */
+  function writeList(name, text, showing = null) {
     const shown = lists[name];
     setHidden(at[/** @type {const} */ (`${name}Pane`)], text === null);
     shown.title = titled(at[/** @type {const} */ (`${name}Title`)], shown.title, text?.title ?? []);
@@ -838,11 +838,12 @@ export function createDom(doc, at) {
       node.replaceChildren(...cells);
       return node;
     };
-    const first = project === null ? 0 : text?.rows.findIndex(({ row_id }) => row_id != null);
+    // A helper or a filtered agent has no button. Tab stops at the first one that does.
+    const first = name === "projects" && !showing ? 0 : text?.rows.findIndex(({ row_id, host }) => row_id != null || host != null);
     /** @type {Child[]} */
-    const children = (text?.rows ?? []).map(({ key, row_id, cells, whole, prefix }, atRow) => ({
+    const children = (text?.rows ?? []).map(({ key, row_id, cells, whole, prefix, host }, atRow) => ({
       key,
-      said: JSON.stringify([text?.order, cells, whole, prefix, row_id, name === "projects" && atRow === first]),
+      said: JSON.stringify([text?.order, cells, whole, prefix, row_id, host, atRow === first]),
       make: () =>
         row(
           columns.map(({ id, align }, index) => {
@@ -850,15 +851,15 @@ export function createDom(doc, at) {
             if (id !== "name" && id !== "folder") return holding("td", `cell u-${id} a-${align}`, segs);
             const node = element("th", `cell u-${id} a-${align}`);
             node.setAttribute("scope", "row");
-            if (id === "folder") {
-              const pick = holding("button", "path leads", segs);
-              pick.id = projectId(key);
-              pick.dataset["folder"] = key;
-              pick.setAttribute("tabindex", atRow === 0 ? "0" : "-1");
-              pick.setAttribute("aria-label", `Show sessions in ${textOf(whole)}`);
+            if (id === "folder" || host != null) {
+              const pick = holding("button", host == null ? "path leads" : "u-lines leads", segs);
+              pick.id = listId(name, key);
+              pick.dataset[host == null ? "folder" : "host"] = key;
+              pick.setAttribute("tabindex", atRow === first ? "0" : "-1");
+              pick.setAttribute("aria-label", host == null ? `Show sessions in ${textOf(whole)}` : `Show agents on host ${host}, ${textOf(whole)}`);
               node.replaceChildren(pick);
             } else if (row_id != null) {
-              const pick = leading(projectId(key), row_id, segs, atRow === first);
+              const pick = leading(listId(name, key), row_id, segs, atRow === first);
               pick.className += " u-lines";
               node.replaceChildren(pick);
             } else {
@@ -895,15 +896,15 @@ export function createDom(doc, at) {
           }),
         );
       children.unshift({ key: "head", said: JSON.stringify([order, columns]), make });
-      if (project) {
+      if (showing) {
         const back = () => {
-          const caption = element("caption", "project-trail");
-          const all = holding("button", "", [["‹ All projects", "accent", "bold"]]);
-          all.id = "all-projects";
-          caption.replaceChildren(all, holding("span", "path", [project.name]));
+          const caption = element("caption", "list-trail");
+          const all = holding("button", "", [[name === "projects" ? "‹ All projects" : "‹ All processes", "accent", "bold"]]);
+          all.id = `all-${name}`;
+          caption.replaceChildren(all, holding("span", "path", [showing.name]));
           return caption;
         };
-        children.unshift({ key: "project", said: JSON.stringify(project), make: back });
+        children.unshift({ key: "trail", said: JSON.stringify(showing), make: back });
       }
     }
     shown.rows = sync(at[name], shown.rows, children);
@@ -993,7 +994,7 @@ export function createDom(doc, at) {
       writeTimeline(text.timeline);
       writePauses(text.pauses);
       writeList("projects", text.projects, text.projects?.showing);
-      writeList("resources", text.resources);
+      writeList("resources", text.resources, text.resources?.showing);
       writeHelp(text.help);
     },
     /** The element of an agent row, to give it the keyboard's focus. @param {string} id */

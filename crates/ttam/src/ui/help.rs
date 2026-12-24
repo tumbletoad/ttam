@@ -143,7 +143,7 @@ pub(super) fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session. End shows its last hour".into()),
         Pair("← →", "in full DETAILS, compare the previous or next matching session".into()),
-        Pair("R", "hosts and helpers by CPU. Tab for memory. R or Esc returns".into()),
+        Pair("R", "hosts and helpers by CPU. Tab for memory. ↑↓ then Enter for a host’s agents, again to select a match. Esc goes back".into()),
         Pair("P", "projects in the last hour. ↑↓ then Enter for sessions, again to select a match in AGENTS. Tab or Shift+Tab to sort".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
         Pair("e", "show or hide EVENTS".into()),

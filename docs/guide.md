@@ -332,7 +332,14 @@ leads nowhere while AGENTS does not have the session, because it ended or the fi
 
 Press `R` to see the busiest hosts and helpers, even when AGENTS is filtered. A host is a
 process running one or more agents. A shared server appears once with its thread count.
-Tab switches between CPU and resident memory. Press `R` or Esc to return to the same selection.
+Tab switches between CPU and resident memory and keeps the same process picked. Home
+takes you to the top of the list. Press `R` to return to the same selection in AGENTS.
+
+Pick a host with ↑ or ↓ and press Enter to see each agent on it, including subagents that
+run in the same process. The state shown for the host comes first. CPU and memory belong to
+the whole process. Pick an agent and press Enter to select it in AGENTS. Names that do
+not match your filter are dim and cannot be selected. Esc goes back to the processes,
+then closes RESOURCES.
 
 SHARE follows the column marked ↓. It shows how much each process contributes to that total,
 including helpers. The dashboard summary counts hosts only. A dash in SHARE means the total
@@ -352,7 +359,8 @@ readings since the last collection gap. The charts share a scale, newest reading
 The history skips missing readings and is available for hosts only.
 
 On the browser page RESOURCES says what the processes use together, and `R` opens the list. A click
-on CPU or MEM in its first line sorts it.
+on CPU or MEM in its first line sorts it. Click a host for its agents, then a matching agent
+to see its details. You can also use ↑ and ↓ then Enter. Esc goes back.
 
 ### Projects
 
@@ -408,7 +416,7 @@ an open confirmation takes the key.
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first. ↑ or ↓ then Enter to select a session. Tab switches between events and pauses |
-| `R` | processes by CPU or memory, Tab to switch |
+| `R` | processes by CPU or memory, Tab to switch. ↑ or ↓ then Enter for sessions on a host and again to select a match |
 | `P` | [projects](#projects) in the last hour. Tab or Shift+Tab to sort, ↑ or ↓ then Enter for sessions and again to select a match |
 | `C` | the current stalled read, if any, then all coverage notes, gaps first |
 | `U` | usage details |

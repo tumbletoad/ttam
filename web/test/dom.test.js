@@ -140,13 +140,13 @@ function page(change = () => {}) {
   const dom = createDom(/** @type {any} */ (doc), /** @type {any} */ (at));
   const setup = readSetup(SETUP);
   assert.ok(setup.ok);
-  /** @param {number} now @param {number} [generation] @param {import("../selection.js").Selection} [selection] @param {ReadonlySet<string>} [open] @param {Partial<import("../view.js").Orders>} [order] @param {string | null} [project] */
-  const show = (now, generation = 1, selection = NOTHING, open = new Set(), order = {}, project = null) => {
+  /** @param {number} now @param {number} [generation] @param {import("../selection.js").Selection} [selection] @param {ReadonlySet<string>} [open] @param {Partial<import("../view.js").Orders>} [order] @param {string | null} [project] @param {string | null} [host] @param {string} [filter] */
+  const show = (now, generation = 1, selection = NOTHING, open = new Set(), order = {}, project = null, host = null, filter = "") => {
     const body = JSON.parse(snapshotBody({ captured_at_ms: START_MS, generation }));
     change(body.snapshot);
     const line = readSnapshotAnswer(JSON.stringify(body));
     assert.ok(line.ok);
-    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, { timeline: true, pauses: true, resources: true, projects: true, project, order: { projects: "worked", resources: "cpu", ...order } }), selection, open);
+    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, { timeline: true, pauses: true, resources: true, projects: true, project, host, filter, order: { projects: "worked", resources: "cpu", ...order } }), selection, open);
   };
   const blank = () => dom.render(present({ state: "connecting", line: null, setup: setup.value, now_ms: START_MS }, () => 0), NOTHING);
   return { log, at: /** @type {Record<string, Element>} */ (at), show, blank, dom, setup: setup.value };
@@ -1011,6 +1011,45 @@ test("PROJECTS opens the sessions of a folder and returns to the overview when i
   assert.equal(at.projects.children.length, 2);
   assert.equal(at.projects.children[0]?.children.at(-1)?.textContent, "PROJECT");
   assert.equal(at.projects.children[1]?.children.at(-1)?.textContent, "/other");
+});
+
+test("RESOURCES opens the agents on one host and leaves PID reuse in the process list", () => {
+  let reused = false;
+  const { at, show } = page((snapshot) => {
+    snapshot.helpers[0].cpu_percent = 125;
+    if (reused) {
+      for (const { owner } of [...snapshot.resources, ...snapshot.agents]) {
+        if (owner.pid === 7700) owner.started = "9999999999999999";
+      }
+    }
+  });
+  const button = (/** @type {number} */ atRow) => at.resources.children[atRow]?.children.at(-1)?.children[0];
+  show(START_MS);
+  assert.equal(button(1)?.tag, "span", "a helper has no agents");
+  assert.equal(button(2)?.attributes["tabindex"], "0");
+  const shared = at.resources.children.find((line) => line.textContent.includes("3 threads"))?.children.at(-1)?.children[0];
+  const host = shared?.dataset["host"];
+  assert.ok(host && shared?.attributes["aria-label"]?.includes("host 7700"));
+  assert.equal(shared.attributes["tabindex"], "-1");
+  const open = (/** @type {number} */ generation) => show(START_MS, generation, NOTHING, new Set(), {}, null, host, "bluetooth");
+  open(2);
+  const [caption, headings, shell, unknown, idle] = at.resources.children;
+  assert.equal(caption?.children[0]?.id, "all-resources");
+  assert.match(caption?.textContent ?? "", /HOST 7700 · 1 match · CPU 1\.2% · MEM 340M/);
+  assert.deepEqual(headings?.children.map((cell) => cell.textContent), ["STATE", "AGENT"]);
+  assert.match(shell?.textContent ?? "", /shell.*Release checklist/);
+  assert.match(unknown?.textContent ?? "", /unknown.*Old migration plan/);
+  assert.match(idle?.textContent ?? "", /idle.*Debug Bluetooth pairing/);
+  assert.equal(button(2)?.tag, "span");
+  assert.equal(button(3)?.tag, "span");
+  assert.equal(button(4)?.attributes["tabindex"], "0");
+  assert.equal(button(4)?.dataset["row"], "codex-work-bluetooth");
+  assert.deepEqual(at.resources.children, [caption, headings, shell, unknown, idle]);
+  reused = true;
+  open(3);
+  assert.equal(at.resources.children[0]?.tag, "tr");
+  assert.equal(at.resources.children.length, 16);
+  assert.ok(at.resources.children.every((line) => line.children.at(-1)?.children[0]?.dataset["host"] !== host));
 });
 
 test("RESOURCES names its columns, says which one sorts it, and keeps the lines that say the same", () => {
