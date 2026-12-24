@@ -870,6 +870,68 @@ fn pause_preview_follows_the_demo_through_refresh_resize_and_tab() {
 }
 
 #[test]
+fn pauses_distinguish_the_past_request_from_the_current_one() {
+    use ttam_core::model::{Stretch, WaitingFor};
+    let mut s = overflow_at(NOW, 1);
+    let agent = &mut s.agents[0];
+    agent.name = "試料kit".into(); // seven cells
+    agent.activity = Activity::Waiting;
+    agent.waiting_for = Some(WaitingFor::Question);
+    agent.timeline = vec![
+        Stretch {
+            waiting_for: Some(WaitingFor::Approval),
+            ..Stretch::new(Activity::Waiting, NOW - 20 * 60_000)
+        },
+        Stretch::new(Activity::Working, NOW - 10 * 60_000),
+        Stretch {
+            waiting_for: agent.waiting_for,
+            ..Stretch::new(Activity::Waiting, NOW - 60_000)
+        },
+    ];
+
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('W'));
+    for width in [20, 31, 32, 37, 38, 60, 100] {
+        let frame = text(&render(&s, &mut state, width, 12));
+        let (_, panel) = frame.split_once("PAUSES").expect(&frame);
+        let rows: Vec<_> = panel.lines().filter(|l| l.contains("kit")).collect();
+        assert_eq!(rows.len(), 2, "{frame}");
+        for (row, label) in rows.iter().zip(["◆ approve", "◆ answer"]) {
+            assert!(row.replace(' ', "").contains("試料kit"), "{row}");
+            assert!(row.contains('◆'), "{row}");
+            assert_eq!(row.contains(label), width >= 32, "{row}");
+            if width >= 60 {
+                let (_, now) = row.split_once("kit").unwrap();
+                assert!(now.trim_start().starts_with("answer"), "{row}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pause_label_never_takes_the_last_letter_of_a_name_that_fits() {
+    use ttam_core::model::{Stretch, WaitingFor};
+    let mut s = overflow_at(NOW, 1);
+    let agent = &mut s.agents[0];
+    agent.name = "compiler".into();
+    agent.activity = Activity::Waiting;
+    agent.waiting_for = Some(WaitingFor::Approval);
+    agent.timeline = vec![Stretch {
+        waiting_for: agent.waiting_for,
+        ..Stretch::new(Activity::Waiting, NOW - 60_000)
+    }];
+
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('W'));
+    for width in 32..=40 {
+        let frame = text(&render(&s, &mut state, width, 12));
+        let (_, panel) = frame.split_once("PAUSES").expect(&frame);
+        assert!(panel.contains("compiler"), "{frame}");
+        assert_eq!(panel.contains("◆ approve"), width >= 33, "{frame}");
+    }
+}
+
+#[test]
 fn the_picked_wait_keeps_its_place_when_the_request_becomes_known() {
     use ttam_core::model::{Stretch, WaitingFor};
     let mut s = overflow_at(NOW, 1);

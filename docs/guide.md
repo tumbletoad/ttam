@@ -272,8 +272,10 @@ includes a collection that takes longer than ten seconds.
 
 Press `W` to see individual pauses in that hour, longest first. Two five-minute waits
 have separate lines even if the agent has gone back to work. `◆` means waiting for you.
-Where space allows, the same words as in STATE say what the agent asked of you
-at the last scan of that wait. `waiting` alone means the reason was unknown.
+Where space allows, PAUSE says what the agent asked of you at the last scan of that wait.
+AT SCAN gives the session's state at the latest scan. A session that needed approval then
+may need an answer now. Both columns use the words in STATE. `waiting` alone means the
+reason was unknown.
 `✗` means an error ended the turn and the session stood still. `‖` means the process
 was suspended. The list includes subagents still in AGENTS and the
 [ended sessions](#projects) that TTAM keeps for the hour. `▼` marks an ended session.
