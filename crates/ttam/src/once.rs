@@ -10,7 +10,10 @@ use std::io::Write;
 use std::sync::Arc;
 use ttam_core::collector::Collector;
 use ttam_core::live_usage::Admission;
-use ttam_core::model::{HomeInfo, Liveness, Provider, Severity, Snapshot, Verdict, VerdictStatus};
+use ttam_core::model::{
+    Diagnostic, HomeInfo, Liveness, Provider, Severity, Snapshot, Verdict, VerdictStatus,
+    clean_text,
+};
 use ttam_core::usage::UsageReport;
 use ttam_core::watch::{GIVE_UP, Watch, collecting, one_shot};
 
@@ -124,7 +127,7 @@ pub fn print(snapshot: &Snapshot, report: &Report, out: &mut dyn Write) -> Resul
                     Severity::Warning => "WARN",
                     Severity::Error => "ERROR",
                 };
-                writeln!(out, "[{severity}] {}: {}", d.source, d.message)?;
+                writeln!(out, "[{severity}] {}", note(d))?;
             }
         }
         Report::Text | Report::Explain { .. } => {
@@ -132,6 +135,10 @@ pub fn print(snapshot: &Snapshot, report: &Report, out: &mut dyn Write) -> Resul
         }
     }
     Ok(())
+}
+
+fn note(d: &Diagnostic) -> String {
+    clean_text(&format!("{}: {}", d.source, d.message))
 }
 
 /// `ttam usage`: read the accounts, with the configuration `load` reads and
@@ -172,7 +179,7 @@ pub fn print_usage(report: &UsageReport, json: bool, out: &mut dyn Write) -> Res
             .iter()
             .filter(|d| d.severity != Severity::Info)
         {
-            eprintln!("ttam: {}: {}", d.source, d.message);
+            eprintln!("ttam: {}", note(d));
         }
     }
     out.flush()?;
@@ -331,9 +338,10 @@ pub fn explain_text(
             Severity::Warning => "WARN",
             Severity::Error => "ERROR",
         };
-        let _ = writeln!(out, "  [{severity}] {}: {}", d.source, d.message);
+        let _ = writeln!(out, "  [{severity}] {}", note(d));
     }
-    Ok(out)
+    // A verdict names what an agent or a folder is called.
+    Ok(out.lines().map(|line| clean_text(line) + "\n").collect())
 }
 
 fn pids_or_once(pids: &[u32]) -> Vec<Option<u32>> {
@@ -540,6 +548,22 @@ mod tests {
         assert!(text.contains("process ×3  pids 20, 21, 22"));
         assert!(text.contains("Codex\n  no candidates observed"));
         assert!(text.contains("Claude: no home found"));
+    }
+
+    #[test]
+    fn no_name_or_note_in_a_report_steers_the_terminal() {
+        let hostile = "a\u{1b}]0;b\u{7}\r\u{202e}c";
+        let mut snapshot = Snapshot::empty();
+        let gap = Diagnostic::warning(hostile, hostile);
+        snapshot.diagnostics.push(gap);
+        let shown = VerdictStatus::Shown;
+        let verdict = Verdict::new(Provider::Claude, hostile, shown, hostile).detail(hostile);
+        let mut doctor = Vec::new();
+        print(&snapshot, &Report::Doctor, &mut doctor).unwrap();
+        let explained = explain_text(&snapshot, &[verdict], None).unwrap();
+        for (text, names) in [(String::from_utf8(doctor).unwrap(), 2), (explained, 5)] {
+            assert_eq!(text.matches("a ]0;b  c").count(), names, "{text:?}");
+        }
     }
 
     /// A snapshot of a pass that listed `homes` and saw nothing else.
