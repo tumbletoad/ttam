@@ -19,7 +19,11 @@ use ratatui::{
     text::{Line, Span},
     widgets::Widget,
 };
-use ttam_core::model::Liveness;
+use ttam_core::model::{Agent, Liveness, RowAction};
+
+pub(super) fn offers_end(agent: &Agent) -> bool {
+    agent.actions.contains(&RowAction::End)
+}
 
 pub(super) struct Field {
     pub(super) label: &'static str,
@@ -54,8 +58,9 @@ pub(super) fn detail_sections(
     index: usize,
     ctx: &ViewContext,
     at_ms: u64,
-    value_width: Option<usize>,
+    value_widths: Option<(usize, usize)>,
 ) -> Vec<Section> {
+    let (identity_width, usage_width) = value_widths.unzip();
     let s = view.s;
     let agent = &s.agents[index];
     let ago = |at: u64| format!("{} ago", age(at_ms.saturating_sub(at)));
@@ -72,15 +77,20 @@ pub(super) fn detail_sections(
         Role::Text,
     ));
     let threads = view.host(agent.owner).threads;
-    let pid = match view.owned(index) {
+    let mut pid = match view.owned(index) {
         Owned::Own(_) => agent.owner.pid.to_string(),
         Owned::Hosted(host) => format!(
-            "{} · host shared by {}",
+            "{} · shared by {}",
             host.pid,
             plural(threads, "thread", "threads")
         ),
-        Owned::InParent => format!("{} · inside the parent process", agent.owner.pid),
+        Owned::InParent => format!("{} · in parent process", agent.owner.pid),
     };
+    // Never truncate the refusal into a hint that the action is available.
+    const CANNOT_END: &str = " · cannot end";
+    if !offers_end(agent) && identity_width.is_none_or(|w| tw(&pid) + tw(CANNOT_END) <= w) {
+        pid.push_str(CANNOT_END);
+    }
     identity.push(field("pid", pid, Role::Text));
     identity.push(field(
         "session",
@@ -228,7 +238,7 @@ pub(super) fn detail_sections(
         usage.context_capacity.filter(|&c| c > 0),
     ) {
         (Some(used), Some(capacity)) => {
-            let (reading, limit) = context_details(used, capacity, value_width);
+            let (reading, limit) = context_details(used, capacity, usage_width);
             (reading, Some(limit))
         }
         (Some(used), None) => (format!("{} · window unknown", tokens(used)), None),
@@ -374,8 +384,9 @@ impl DetailsCard {
         };
         let cells = width.saturating_sub(gap * (count - 1));
         let col_w = |index: usize| cells / count + usize::from(index < cells % count);
-        let value_width = col_w(count - 1).saturating_sub(LABEL_W);
-        let sections = detail_sections(view, index, ctx, at_ms, Some(value_width));
+        let identity = col_w(0).saturating_sub(LABEL_W);
+        let usage = col_w(count - 1).saturating_sub(LABEL_W);
+        let sections = detail_sections(view, index, ctx, at_ms, Some((identity, usage)));
         let section_lines = |section: &Section, w: usize| {
             let mut lines = vec![Line::from(fit(
                 vec![seg(section.title, t.bold(Role::Subtle))],

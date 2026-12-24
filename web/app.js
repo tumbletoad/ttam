@@ -82,7 +82,6 @@ const endNote = element("end-note");
 const endFacts = element("end-facts");
 const endCancel = button("end-cancel");
 const endWait = element("end-wait");
-endOpen.textContent = end.LABELS.end;
 endForce.textContent = end.LABELS.force;
 endCancel.textContent = end.LABELS.cancel;
 
@@ -139,7 +138,10 @@ function render() {
   const seen = (row !== null || list !== null) && inView();
   draw.render(text, selection, open);
   endActions.hidden = !view.actions || text.details === null;
-  endForce.hidden = view.setup === null || !view.setup.graceful;
+  const canEnd = text.details?.canEnd === true;
+  write(endOpen, canEnd ? end.LABELS.end : end.LABELS.check);
+  endForce.hidden = !canEnd || !view.setup?.graceful;
+  if (focus === endForce && endForce.hidden && !endActions.hidden) endOpen.focus({ preventScroll: true });
   const snapshot = view.line?.snapshot;
   act(view.actions ? end.rows(ending, snapshot?.agents.map((agent) => agent.row_id) ?? [], snapshot?.homes ?? []) : end.withdrawn(ending));
   performance.measure("render", { start: began });
@@ -447,6 +449,7 @@ function act(step) {
   if (step.dialog === "close") {
     if (dialog.open) dialog.close();
     if (opener.checkVisibility()) opener.focus();
+    else if (opener === endForce && endOpen.checkVisibility()) endOpen.focus();
   }
   const dwell = step.dwell;
   if (dwell !== undefined) setTimeout(() => act(end.dwelt(ending, dwell)), end.DWELL_MS);

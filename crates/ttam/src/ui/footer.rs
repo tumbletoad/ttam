@@ -2,6 +2,7 @@
 
 use super::{
     ViewContext,
+    session::offers_end,
     state::{Panel, UiState},
     summary::bar_margin,
     text::{Align, Seg, clean, cut_middle, plural, put, seg, truncate, tw, width_of},
@@ -176,9 +177,17 @@ pub(super) fn draw_footer(
         if !state.filter.is_empty() || state.selected_id.is_some() {
             keys.push(("Esc".into(), "clear".into(), 7));
         }
-        if state.selected_id.is_some() {
+        if let Some(id) = &state.selected_id {
             keys.push(("Enter".into(), "open".into(), 2));
-            keys.push(("x".into(), "kill".into(), 1));
+            let offered = state.lineage.get().is_some()
+                && view
+                    .s
+                    .agents
+                    .iter()
+                    .find(|a| &a.id == id)
+                    .is_some_and(offers_end);
+            let label = if offered { "kill" } else { "check kill" };
+            keys.push(("x".into(), label.into(), 1));
         }
         if !compact {
             keys.push(("p e h c".into(), "panes".into(), 3));

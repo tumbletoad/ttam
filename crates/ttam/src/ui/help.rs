@@ -162,7 +162,7 @@ pub(super) fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("U", "usage details: every window with its scope, reset and read time, sources and notes".into()),
         Pair("t", "show or hide the timeline: what each session did in the last hour, how long it worked and how long it waited for you. The table leaves out columns to make room".into()),
         Pair("s", "settings: every option with its file key, edited in place and saved to the configuration file at once".into()),
-        Pair("x", "end the selected session's process. A dialog shows what ends. Only y confirms, any other key cancels. Unix sends SIGTERM. Windows always ends the process forcibly".into()),
+        Pair("x", "end the selected session's process or see why TTAM refuses. Only y confirms, any other key cancels. Unix sends SIGTERM. Windows always ends the process forcibly".into()),
         Pair("X", "the same with SIGKILL on Unix".into()),
         Pair("?", "this help".into()),
         Pair("q Ctrl-C", "quit".into()),

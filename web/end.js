@@ -50,6 +50,7 @@ export const ending = (pid) => `ending pid ${pid}…`;
 /** The page's own controls. */
 export const LABELS = {
   end: "End session…",
+  check: "Check if TTAM can end it…",
   force: "Force end…",
   cancel: "Cancel",
   confirm: "End process",
@@ -155,7 +156,7 @@ const why = (reason) => REFUSALS[reason] ?? reason;
 export const busy = (state) => state.kind !== "idle";
 
 /**
- * A press of "End session…" or "Force end…" for the chosen row.
+ * Check the chosen row again even if its last reading had no End action.
  * @param {State} state @param {Target} target @returns {Step}
  */
 export function press(state, target) {

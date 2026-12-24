@@ -7,7 +7,7 @@ import { agentsPane } from "./agents.js";
 import { topBar, waitingText } from "./bar.js";
 import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines, newestEvents } from "./cards.js";
 import { clock, seg } from "./cells.js";
-import { detailSections, detailsTitle } from "./details.js";
+import { detailSections, detailsTitle, offersEnd } from "./details.js";
 import { helpSections } from "./help.js";
 import { pausesPane } from "./pauses.js";
 import { groupUsages, planPane } from "./plan.js";
@@ -25,7 +25,7 @@ import { timelinePane } from "./timeline.js";
  * @typedef {{ title: Seg[], lines: { key: string, row_id: string | null, segs: Seg[] }[], empty: Seg | null }} EventsText `row_id` is the row of AGENTS that a line leads to, or null.
  * @typedef {{ title: Seg[], lines: Seg[][] }} HelpersText
  * @typedef {{ title: Seg[], lines: ReturnType<typeof coverageLines> }} CoverageText
- * @typedef {{ rowId: string, title: Seg[], sections: ReturnType<typeof detailSections> }} DetailsText
+ * @typedef {{ rowId: string, canEnd: boolean, title: Seg[], sections: ReturnType<typeof detailSections> }} DetailsText
  * @typedef {{ title: Seg[], sections: ReturnType<typeof helpSections> }} HelpText
  */
 
@@ -119,7 +119,7 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
     bar: topBar(pane.table, setup, now_ms, offsetMinutes, view.waiting ?? null),
     pane,
     plan,
-    details: chosen === undefined ? null : { rowId: chosen.row_id, title: detailsTitle(chosen), sections: detailSections(pane.table, index, setup, now_ms) },
+    details: chosen === undefined ? null : { rowId: chosen.row_id, canEnd: view.state === "live" && offersEnd(chosen), title: detailsTitle(chosen), sections: detailSections(pane.table, index, setup, now_ms) },
     events: collected ? { title: cardTitle("EVENTS", null), lines: eventsOf(snapshot, setup, now_ms, ids), empty: snapshot.events.length === 0 ? seg("No starts or exits since TTAM opened.", "shade") : null } : null,
     timeline: timelinePane(pane.table, asked.timeline === true),
     pauses: pausesPane(pane.table, setup, asked.pauses === true),

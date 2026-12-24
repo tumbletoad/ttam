@@ -260,6 +260,57 @@ fn shift_x_forces_and_windows_always_forces() {
 }
 
 #[test]
+fn the_end_hint_tracks_the_selected_session_but_is_never_permission() {
+    let mut s = demo();
+    let mut state = kill_state(&s, "Debug Bluetooth pairing");
+    let frame = lines(&render(&s, &mut state, 160, 72));
+    assert!(frame.last().unwrap().contains("x  check kill"), "{frame:?}");
+    assert!(
+        frame
+            .iter()
+            .any(|line| line.contains("7700 · shared by 3 threads · cannot end"))
+    );
+    let narrow = text(&render(&s, &mut state, 154, 72));
+    assert!(
+        narrow.contains("7700 · shared by 3 threads") && !narrow.contains("threads · can"),
+        "{narrow}"
+    );
+    key(&mut state, &s, KeyCode::Enter);
+    let details = text(&render(&s, &mut state, 100, 24));
+    assert!(
+        details.contains("7700 · shared by 3 threads · cannot end"),
+        "{details}"
+    );
+    key(&mut state, &s, KeyCode::Esc);
+
+    // A displayed offer cannot bypass the check for other threads on the host.
+    let shared = s
+        .agents
+        .iter_mut()
+        .find(|a| a.name == "Debug Bluetooth pairing")
+        .unwrap();
+    shared.actions = &[ttam_core::model::RowAction::End];
+    key(&mut state, &s, KeyCode::Char('x'));
+    assert!(state.kill.is_none());
+    assert!(state.message.unwrap().0.contains("hosts 3 sessions"));
+
+    // Nor does a missing hint prevent checking a session that can now end.
+    let mut state = kill_state(&s, "Garden planner");
+    key(&mut state, &s, KeyCode::Enter);
+    assert!(!text(&render(&s, &mut state, 100, 24)).contains(" · cannot end"));
+    key(&mut state, &s, KeyCode::Esc);
+    s.agents
+        .iter_mut()
+        .find(|a| a.name == "Garden planner")
+        .unwrap()
+        .actions = &[];
+    key(&mut state, &s, KeyCode::Char('x'));
+    assert!(state.kill.is_some());
+    key(&mut state, &s, KeyCode::Esc);
+    assert!(state.kill.is_none());
+}
+
+#[test]
 fn rows_that_cannot_be_killed_show_why_instead_of_a_dialog() {
     let s = demo();
     for (name, why) in [
@@ -309,6 +360,8 @@ fn a_lineage_whose_thread_cannot_start_leaves_x_refused() {
     let s = demo();
     let mut state = kill_state(&s, "Garden planner");
     state.lineage = monitor_lineage(false, crate::confirm::tests::cannot_start);
+    let frame = lines(&render(&s, &mut state, 160, 44));
+    assert!(frame.last().unwrap().contains("x  check kill"), "{frame:?}");
     key(&mut state, &s, KeyCode::Char('x'));
     assert!(state.kill.is_none());
     assert_eq!(

@@ -505,7 +505,7 @@ test("a chosen row is marked, Tab lands on it, and DETAILS shows it until it is 
     ["IDENTITY", "ACTIVITY", "RESOURCES AND USAGE", "LAST HOUR"],
   );
   const pid = at.details.children[0]?.children[1]?.children.find((field) => field.children[0]?.textContent === "pid");
-  assert.equal(pid?.children[1]?.textContent, "7700 · host shared by 3 threads");
+  assert.equal(pid?.children[1]?.textContent, "7700 · shared by 3 threads · cannot end");
   show(START_MS, 1, { focus: "codex-work-bluetooth", chosen: null });
   assert.equal(at.detailsPane.hidden, true);
   assert.equal(byRowId(at.agents).get("codex-work-bluetooth")?.dataset["chosen"], undefined);

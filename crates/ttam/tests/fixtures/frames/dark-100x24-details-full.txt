@@ -2,7 +2,7 @@
  ╭ DETAILS · Debug Bluetooth pairing ─────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                                                                       │ 
  │ liveness  verified · exact live process identity                                               │ 
- │ pid       7700 · host shared by 3 threads                                                      │ 
+ │ pid       7700 · shared by 3 threads · cannot end                                              │ 
  │ session   31b8e9f4…                                                                            │ 
  │ version   0.167.0                                                                              │ 
  │ surface   CLI · Codex thread row originator "codex-tui"                                        │ 
