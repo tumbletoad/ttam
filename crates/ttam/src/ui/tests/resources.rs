@@ -9,6 +9,244 @@ fn resources_text(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> String {
 }
 
 #[test]
+fn resources_show_the_agents_behind_a_shared_host_and_follow_their_identity() {
+    use KeyCode::*;
+    let mut s = demo();
+    let mut state = UiState::new();
+    select(&mut state, &s, "Garden planner");
+    for code in [Char('R'), Home, Down, Down, Down, Down] {
+        key(&mut state, &s, code);
+    }
+    let before = resources_text(&s, &mut state, 120, 44);
+    assert!(
+        before
+            .lines()
+            .any(|line| line.contains('›') && line.contains("3 threads")),
+        "{before}"
+    );
+    key(&mut state, &s, Tab);
+    let sorted = resources_text(&s, &mut state, 120, 44);
+    assert!(
+        sorted.contains("MEM↓")
+            && sorted
+                .lines()
+                .any(|line| line.contains('›') && line.contains("3 threads")),
+        "{sorted}"
+    );
+    key(&mut state, &s, BackTab);
+    // Both the host and the session change rank between keys.
+    s.resources
+        .iter_mut()
+        .find(|r| r.owner.pid == 7700)
+        .unwrap()
+        .cpu_percent = Some(99.0);
+    key(&mut state, &s, Enter);
+    let list = text(&render(&s, &mut state, 100, 24));
+    let host = list.split_once("HOST 7700").unwrap().1;
+    assert!(host.contains("CPU 99.0% · MEM 340M"), "{host}");
+    assert_eq!(host.matches("340M").count(), 1);
+    assert!(
+        host.contains("Release checklist")
+            && host.contains("Old migration plan")
+            && host.contains("Debug Bluetooth pairing")
+            && !host.contains("API documentation"),
+        "{host}"
+    );
+    key(&mut state, &s, Down);
+    s.agents
+        .iter_mut()
+        .find(|a| a.name == "Debug Bluetooth pairing")
+        .unwrap()
+        .activity = Activity::Waiting;
+    let changed = text(&render(&s, &mut state, 100, 24));
+    let host = changed.split_once("HOST 7700").unwrap().1;
+    assert!(
+        host.find("Debug Bluetooth pairing").unwrap() < host.find("Release checklist").unwrap(),
+        "{host}"
+    );
+    assert!(
+        host.lines()
+            .any(|line| line.contains('›') && line.contains("Release checklist")),
+        "{host}"
+    );
+    key(&mut state, &s, Enter);
+    assert_eq!(state.panel, Panel::None);
+    assert_eq!(state.selected_id.as_deref(), Some("codex-work-release"));
+    key(&mut state, &s, Enter);
+    assert_eq!(state.panel, Panel::Details);
+}
+
+#[test]
+fn the_host_names_each_request_but_the_whole_process_only_says_waiting() {
+    use ttam_core::model::WaitingFor::{Approval, Dialog, Question};
+    let mut s = demo();
+    let mut members = s.agents.iter_mut().filter(|a| a.owner.pid == 41230);
+    for request in [Some(Approval), Some(Question), Some(Dialog), None] {
+        let a = members.next().unwrap();
+        a.activity = Activity::Waiting;
+        a.activity_since_ms = Some(NOW - 60_000);
+        a.waiting_for = request;
+    }
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    let processes = resources_text(&s, &mut state, 160, 40);
+    assert!(
+        processes
+            .lines()
+            .any(|l| l.contains("41230") && l.contains("◆ waiting")),
+        "{processes}"
+    );
+    key(&mut state, &s, KeyCode::Home);
+    key(&mut state, &s, KeyCode::Enter);
+    for w in [24, 100] {
+        let list = text(&render(&s, &mut state, w, 24));
+        let (_, host) = list.split_once("HOST 41230").expect(&list);
+        for word in ["approve", "answer", "dialog", "waiting"] {
+            let line = host
+                .lines()
+                .find(|line| line.contains(&format!("◆ {word}")))
+                .expect(host);
+            assert!(w < 100 || line.contains("1m"), "{line}");
+        }
+    }
+}
+
+#[test]
+fn resources_only_jump_to_a_matching_agent_still_on_the_process() {
+    use KeyCode::*;
+    let mut s = demo();
+    let mut state = UiState::new();
+    state.filter = "scan fixtures".into();
+    for code in [Char('R'), Enter, Down, Enter, Enter] {
+        key(&mut state, &s, code);
+    }
+    let list = text(&render(&s, &mut state, 120, 44));
+    let host = list.split_once("HOST 41230").unwrap().1;
+    assert!(
+        host.starts_with(" · 1 match · CPU 23.4% · MEM 412M"),
+        "{host}"
+    );
+    for name in [
+        "ttam-ui",
+        "Check resize behaviour",
+        "Audit renderer parity",
+        "scan fixtures",
+    ] {
+        assert!(host.contains(name), "{host}");
+    }
+    key(&mut state, &s, Down);
+    let parent = text(&render(&s, &mut state, 120, 44));
+    assert!(
+        !parent.lines().last().unwrap().contains("Enter"),
+        "{parent}"
+    );
+    key(&mut state, &s, Enter);
+    assert_eq!(text(&render(&s, &mut state, 120, 44)), parent);
+    key(&mut state, &s, Down);
+    let selected = text(&render(&s, &mut state, 120, 44));
+    assert!(
+        selected
+            .lines()
+            .last()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|pair| pair == ["Enter", "agent"]),
+        "{selected}"
+    );
+    let other = s.agents.iter().find(|a| a.name == "notes").unwrap().owner;
+    let scout = s
+        .agents
+        .iter_mut()
+        .find(|a| a.name == "scan fixtures")
+        .unwrap();
+    let owner = std::mem::replace(&mut scout.owner, other);
+    key(&mut state, &s, Enter);
+    let moved = text(&render(&s, &mut state, 120, 44));
+    assert!(
+        !moved.split_once("HOST 41230").unwrap().1.contains('›'),
+        "{moved}"
+    );
+    s.agents
+        .iter_mut()
+        .find(|a| a.name == "scan fixtures")
+        .unwrap()
+        .owner = owner;
+    key(&mut state, &s, Enter);
+    assert!(state.resources.inside());
+    key(&mut state, &s, Down);
+    key(&mut state, &s, Down);
+    key(&mut state, &s, Enter);
+    assert_eq!(state.panel, Panel::None);
+    assert_eq!(state.filter, "scan fixtures");
+    assert_eq!(state.selected_id.as_deref(), Some("claude-ttam-ui-scout"));
+}
+
+#[test]
+fn resources_leave_helpers_alone_and_drop_a_host_when_its_pid_is_reused() {
+    use KeyCode::*;
+    let mut s = demo();
+    let mut state = UiState::new();
+    s.helpers[0].cpu_percent = Some(200.0);
+    for code in [Char('R'), Home, Enter] {
+        key(&mut state, &s, code);
+    }
+    let helper = resources_text(&s, &mut state, 100, 24);
+    assert!(
+        !helper.contains("Enter")
+            && helper
+                .lines()
+                .any(|line| line.contains('›') && line.contains("helper")),
+        "{helper}"
+    );
+    key(&mut state, &s, Down);
+    key(&mut state, &s, Enter);
+    key(&mut state, &s, Down);
+    assert!(text(&render(&s, &mut state, 100, 24)).contains("HOST 41230"));
+    for owner in s
+        .resources
+        .iter_mut()
+        .map(|r| &mut r.owner)
+        .chain(s.agents.iter_mut().map(|a| &mut a.owner))
+    {
+        if owner.pid == 41230 {
+            owner.started += 1;
+        }
+    }
+    key(&mut state, &s, Enter);
+    let lost = resources_text(&s, &mut state, 100, 24);
+    assert!(!lost.contains('›') && !lost.contains("Enter"), "{lost}");
+    key(&mut state, &s, Enter);
+    assert_eq!(resources_text(&s, &mut state, 100, 24), lost);
+}
+
+#[test]
+fn resources_can_enter_and_leave_a_host_in_one_row() {
+    use KeyCode::*;
+    let s = demo();
+    let mut state = UiState::new();
+    select(&mut state, &s, "Garden planner");
+    key(&mut state, &s, Char('R'));
+    let _ = render(&s, &mut state, 20, 5);
+    key(&mut state, &s, Home);
+    let before = resources_text(&s, &mut state, 20, 5);
+    assert!(before.contains("Enter open"), "{before}");
+    key(&mut state, &s, Enter);
+    key(&mut state, &s, End);
+    let last = text(&render(&s, &mut state, 20, 5));
+    assert!(
+        last.contains("HOST 41230") && last.contains("4/4") && last.contains("Enter agent"),
+        "{last}"
+    );
+    key(&mut state, &s, Esc);
+    assert_eq!(resources_text(&s, &mut state, 20, 5), before);
+    key(&mut state, &s, Esc);
+    assert_eq!(state.panel, Panel::None);
+    assert_eq!(state.selected_id.as_deref(), Some("codex-personal-garden"));
+}
+
+#[test]
 fn resources_rank_each_process_once_and_keep_the_dashboard_selection() {
     let mut s = demo();
     s.helpers[0].cpu_percent = Some(125.0);
@@ -449,7 +687,7 @@ fn resources_share_counts_helpers_and_peak_uses_only_recent_known_rates() {
 }
 
 #[test]
-fn resources_keep_headings_visible_and_sort_from_the_top() {
+fn resources_keep_headings_and_the_picked_process_visible_when_sorting() {
     let s = demo();
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('R'));
@@ -465,6 +703,16 @@ fn resources_keep_headings_visible_and_sort_from_the_top() {
         "{bottom}"
     );
     key(&mut state, &s, KeyCode::Tab);
+    let by_mem = resources_text(&s, &mut state, 60, 9);
+    for panel in [&bottom, &by_mem] {
+        assert!(
+            panel
+                .lines()
+                .any(|line| line.contains('›') && line.contains("7690")),
+            "{panel}"
+        );
+    }
+    key(&mut state, &s, KeyCode::Home);
     let top = resources_text(&s, &mut state, 60, 9);
     assert!(top.contains("41230") && top.contains("412M"), "{top}");
     key(&mut state, &s, KeyCode::Esc);
@@ -486,9 +734,17 @@ fn resources_page_over_processes_without_counting_the_header() {
     let second = page(&mut state, "4–7 of 15");
     assert!(first.contains("5520") && second.contains("5520"));
     key(&mut state, &s, KeyCode::PageUp);
-    assert_eq!(page(&mut state, "1–4 of 15"), first);
+    let back = page(&mut state, "1–4 of 15");
+    assert!(back.contains('›'), "{back}");
+    // The returned page now has a pick and its Enter hint.
+    assert!(back.lines().last().unwrap().contains("Enter agents"));
+    let rows = |panel: &str| panel.trim_end().rsplit_once('\n').unwrap().0.to_owned();
+    assert_eq!(rows(&back.replace('›', " ")), rows(&first));
     key(&mut state, &s, KeyCode::End);
     key(&mut state, &s, KeyCode::Tab);
+    let last = page(&mut state, "12–15 of 15");
+    assert!(last.contains("MEM↓"), "{last}");
+    key(&mut state, &s, KeyCode::Home);
     let by_mem = page(&mut state, "1–4 of 15");
     assert!(by_mem.contains("MEM↓"), "{by_mem}");
     key(&mut state, &s, KeyCode::End);
