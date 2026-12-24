@@ -525,7 +525,7 @@
         },
         "output": {
           "anyOf": [{ "$ref": "#/$defs/AccountOutput" }, { "type": "null" }],
-          "description": "What the agents of the home wrote in the last hour while it was signed in to this account, as output_last_hour of Usage counts it. A home found signed in to another account starts over with the next minute, and has null until then. null also while no session of the home is counted, while its sign-in cannot be read or names no account, and in a usage report."
+          "description": "What the agents of the home wrote in the last hour while it was signed in to this account, as output_last_hour of Usage counts it. When TTAM finds another account there, or one where it could tell none before, it starts over with the next minute and is null until then. When a sign-in cannot be read for a while and then names the same account as before, what was written meanwhile can be on it. null also while no session of the home is counted, while its sign-in cannot be read or names no account, and in a usage report."
         }
       }
     },

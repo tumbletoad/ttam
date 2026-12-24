@@ -255,9 +255,8 @@ struct Watch {
     interrupted: bool,
     /// A check of this pass told the account.
     told: bool,
-    /// When a check last failed before one had read any sign-in, or 0: nobody
-    /// can tell which account was in use until then.
-    untold_ms: u64,
+    /// Checks failed, and none has read a sign-in yet.
+    untold: bool,
     /// The Claude home's own settings.
     settings: claude_settings::Settings,
 }
@@ -267,6 +266,9 @@ struct Known {
     account: Account,
     generation: Generation,
     since_ms: u64,
+    /// From when on what the home writes is counted on the account: `since_ms`,
+    /// or when it was read for the first sign-in after checks that failed.
+    writes_ms: u64,
 }
 
 impl SignIns {
@@ -354,9 +356,7 @@ impl SignIns {
         let watch = self.homes.entry((provider, home_key(&home.path)));
         let watch = watch.or_default();
         watch.told = matches!(found, SignIn::Known { .. });
-        if watch.known.is_none() {
-            watch.untold_ms = now_ms();
-        }
+        watch.untold |= !watch.told && watch.known.is_none();
         found
     }
 
@@ -459,6 +459,8 @@ impl SignIns {
             Some(known) if known.account == account && !watch.lost => known,
             previous => {
                 *generations += 1;
+                let another = previous.is_some() || watch.lost || watch.interrupted;
+                let since = |read: bool| if read { at_ms } else { 0 };
                 Known {
                     account,
                     generation: Generation {
@@ -468,10 +470,8 @@ impl SignIns {
                     // A switch is dated when a check finds it: a record that
                     // names no account and was written before may be the
                     // previous account's.
-                    since_ms: match previous {
-                        None if !watch.lost && !watch.interrupted => 0,
-                        _ => at_ms,
-                    },
+                    since_ms: since(another),
+                    writes_ms: since(another || watch.untold),
                 }
             }
         };
@@ -482,7 +482,7 @@ impl SignIns {
             lost: false,
             interrupted: false,
             told: false,
-            untold_ms: watch.untold_ms,
+            untold: false,
             settings: std::mem::take(&mut watch.settings),
         };
         SignIn::Known {
@@ -500,14 +500,13 @@ impl SignIns {
     }
 
     /// Since when `home` is signed in to its account, if a check of this pass
-    /// told which one that is: since it was found in the place of another
-    /// sign-in, or for the first one since the checks before it that failed,
-    /// and 0 where neither was.
+    /// told which one that is: since a check found it in the place of another
+    /// sign-in or after checks that could not tell any, and 0 where neither
+    /// was.
     pub(crate) fn signed_in_since(&self, provider: Provider, home: &Home) -> Option<u64> {
         let watch = self.homes.get(&(provider, home_key(&home.path)))?;
         let known = watch.known.filter(|_| watch.told)?;
-        let since_ms = known.since_ms.max(watch.untold_ms);
-        matches!(known.account, Account::Named(_)).then_some(since_ms)
+        matches!(known.account, Account::Named(_)).then_some(known.writes_ms)
     }
 
     /// Name in each of `rows` the first of `homes` of its provider that is
@@ -1007,11 +1006,18 @@ pub(crate) mod tests {
         assert_eq!(first.signed_in_since(Provider::Codex, &home), None);
 
         let mut untold = SignIns::new(None, None);
-        let failed_ms = now_ms();
         assert_eq!(signed_in(&mut untold, half_written), None);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let found_ms = now_ms();
         let since_ms = signed_in(&mut untold, one);
-        assert!(since_ms >= Some(failed_ms), "{since_ms:?}, {failed_ms}");
+        assert!(since_ms >= Some(found_ms), "{since_ms:?}, {found_ms}");
         assert_eq!(signed_in(&mut untold, one), since_ms);
+        // A saved reading from before is still of this account.
+        let found = untold.check(Provider::Codex, &home);
+        assert!(
+            matches!(found, SignIn::Known { since_ms: 0, .. }),
+            "{found:?}"
+        );
     }
 
     #[test]
