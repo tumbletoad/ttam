@@ -699,6 +699,26 @@ fn the_details_notice_only_offers_enter_while_it_opens_the_session() {
 }
 
 #[test]
+fn the_first_selection_in_a_filter_offers_details_once_enter_can_open_them() {
+    let s = demo();
+    let mut state = UiState::new();
+    let c = ctx(Palette::Dark, false);
+    let footer = |state: &mut UiState, at| {
+        lines(&render_with(&s, state, &c, 80, 24, at))
+            .pop()
+            .unwrap()
+    };
+    key(&mut state, &s, KeyCode::Char('/'));
+    key(&mut state, &s, KeyCode::Down);
+    assert!(footer(&mut state, NOW).contains("keep"));
+    assert!(!footer(&mut state, NOW + 6_000).contains("Enter opens"));
+    key(&mut state, &s, KeyCode::Enter);
+    assert!(footer(&mut state, NOW + 6_100).contains("Enter opens"));
+    assert!(footer(&mut state, NOW + 11_099).contains("Enter opens"));
+    assert!(!footer(&mut state, NOW + 11_100).contains("Enter opens"));
+}
+
+#[test]
 fn narrow_summaries_keep_stale_in_words_and_counts_whole() {
     let s = crowded();
     let context = ctx(Palette::Mono, false);

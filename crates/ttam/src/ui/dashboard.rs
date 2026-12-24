@@ -91,7 +91,10 @@ pub(super) fn draw(
         draw_help(buf, body, state, ctx);
         state.usage_drawn = false;
     } else {
-        let fit_check = state.fit_check.take();
+        // A first selection while typing cannot offer Enter until the filter lets it open DETAILS.
+        let fit_check = state
+            .fit_check
+            .take_if(|pane| *pane != Pane::Details || !state.searching);
         if fit_check.is_some() {
             state.pane_hint = None;
         }
