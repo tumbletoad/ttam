@@ -563,10 +563,11 @@ reads `/proc/<pid>/fd` as for the other providers.
 - A subagent is a session of its own, in the same process: a folder beside its session's, whose
   `events.jsonl` the process holds from the subagent's start until it ends, also when the turn that
   started it is over. Its `summary.json` has `session_kind: "subagent"` and names no parent. The
-  parent's folder has `subagents/<id>/meta.json`, with `parent_session_id`, `subagent_type`,
-  `description` and `status`, 0.1 s before the subagent's own folder. A subagent of a subagent is
-  recorded there too, with the same parent (Grok CLI 1.0.116, Windows, 2026-12-24, `grok -p` and the
-  TUI; two in parallel, one in the background, and one that started another).
+  parent's folder has `subagents/<id>/meta.json`, with `parent_session_id`, `child_session_id`,
+  `subagent_type`, `description`, `status` and the whole `prompt`, 0.1 s before the subagent's own
+  folder. A subagent of a subagent is recorded there too, with the same parent (Grok CLI 1.0.116,
+  Windows, 2026-12-24, `grok -p` and the TUI; two in parallel, one in the background, and one that
+  started another).
 - `active_sessions.json` lists `{session_id, pid, cwd, opened_at}`. Only the TUI writes it, without
   the process's start time, and a forced stop or a closed console leaves the row until the next TUI
   launch rewrites the file. The ACP sessions T3 Code started left no row.
