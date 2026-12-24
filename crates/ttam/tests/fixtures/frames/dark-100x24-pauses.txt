@@ -10,12 +10,12 @@
  │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │ 
  │ ⠏ working  4m      └─ scout · scan fixtures         ━━━━━   18k   9% +900      1s  Grep        │ 
  │ ◆ waiting 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │ 
- │ ◆ waiting 28m   dev-72                              ↳ shared 3812               —              │ 
- ╰────────────────────────────────────────────────────────────────────────────────── 1–9 of 21 ↓ ─╯ 
- ╭ PAUSES · last hour · Tab events · 4 waits, 1 stop · longest first ─────────────────────────────╮ 
+ ╰────────────────────────────────────────────────────────────────────────────────── 1–8 of 21 ↓ ─╯ 
+ ╭ PAUSES · last hour · Tab events · 4 waits, 1 error, 1 stop · longest first ────────────────────╮ 
  │ any session waiting 36m · two or more at once 14m · peak 2        −1h ▁▁▄▄▄▁▁▁▁▄██▄▄▄▄████ now │ 
  │  TIME↓  PAUSE            END  AGENT               AT SCAN    APP     HOST PID  PROJECT         │ 
  │     1h  ‖ suspended     open  notes               suspended  Claude      5120  ~/notes         │ 
+ │    50m  ✗ failed        open  Garden planner      failed     Codex       9001  garden main     │ 
  │    28m  ◆ waiting       open  dev-72              waiting    Claude      6001  ~/Dev           │ 
  │    12m  ◆ waiting       open  sdk-docs-6f         waiting    Claude      5520  reference main  │ 
  │     5m  ◆ waiting    26m ago  ttam-ui             working    Claude     41230  ttam …/wide-la… │ 

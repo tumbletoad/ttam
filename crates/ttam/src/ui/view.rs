@@ -103,6 +103,16 @@ impl Shown {
             Self::Unknown => Role::Shade,
         }
     }
+    /// What one time in this state and several are called, where the session
+    /// stands still in it until someone does something.
+    pub(super) fn pause(self) -> Option<[&'static str; 2]> {
+        match self {
+            Self::Waiting => Some(["wait", "waits"]),
+            Self::Failed => Some(["error", "errors"]),
+            Self::Suspended => Some(["stop", "stops"]),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -438,7 +438,7 @@ fn list_value(whole: resources::Whole, t: Theme) -> Value {
 /// that a gap ended, shorter than a second, several at once, and three alike
 /// in length and end; and a row whose hour TTAM knows nothing of.
 fn paused() -> Snapshot {
-    use Activity::{Idle, Suspended, Unknown, Waiting, Working};
+    use Activity::{Failed, Idle, Suspended, Unknown, Waiting, Working};
     use ttam_core::model::Stretch;
     let mut s = snapshot_at(NOW);
     // Milliseconds before the scan.
@@ -479,6 +479,13 @@ fn paused() -> Snapshot {
             (1_150, Working),
             (800, Waiting),
             (300, Suspended),
+        ],
+        &[
+            (800_000, Failed),
+            (650_000, Working),
+            (500_000, Failed),
+            (300_000, Unknown),
+            (0, Failed),
         ],
         &[],
     ];
