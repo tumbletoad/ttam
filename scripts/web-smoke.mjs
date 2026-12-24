@@ -1215,6 +1215,19 @@ async function changed(tab, dir) {
     if (dir !== undefined) await capture(tab, join(dir, "web-dark-1440x900-sign-in.png"));
   });
 
+  await resize(tab, 390, 360);
+  await evaluate(tab, `document.querySelector("#plan .b-head").focus()`);
+  const visibleFilter = `(() => {
+    const field = document.getElementById("filter");
+    const box = field.getBoundingClientRect();
+    return document.activeElement === field && box.top >= -1 && box.bottom <= innerHeight + 1;
+  })()`;
+  await rewritten(tab, (s) => { s.account_usage = []; }, async () => {
+    check(await evaluate(tab, `!document.querySelector("#plan .b-head") && ${visibleFilter}`), "when PLAN empties the filter has the focus in view");
+  });
+  check(await evaluate(tab, `document.querySelectorAll("#plan .b-head").length === 4 && ${visibleFilter}`), "returning PLAN readings keep the focused filter in view");
+  await evaluate(tab, "document.activeElement.blur(); window.scrollTo(0, 0)");
+
   const items = `[...document.querySelectorAll("#bar .item")].filter((e) => e.checkVisibility()).map((e) => e.dataset.key).join(" ")`;
   const lines = `new Set([...document.querySelectorAll("#bar .item")].filter((e) => e.checkVisibility()).map((e) => Math.round(e.getBoundingClientRect().top))).size`;
   await resize(tab, 1440, 900);
