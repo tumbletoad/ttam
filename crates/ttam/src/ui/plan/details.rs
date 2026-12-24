@@ -293,10 +293,7 @@ pub(in crate::ui) fn usage_detail_lines(
     let mut lines = Vec::new();
     if s.account_usage.is_empty() {
         lines.push(Line::from(fit(
-            vec![seg(
-                "No usage readings. Passive mode reads provider caches only.",
-                t.s(Role::Dim),
-            )],
+            vec![seg("No usage readings.", t.s(Role::Dim))],
             width,
             Align::Left,
         )));
@@ -358,8 +355,10 @@ pub(in crate::ui) fn format_usage_with(
     offset: &dyn Fn(u64) -> i32,
 ) -> String {
     if entries.is_empty() {
-        let providers = ttam_core::providers::joined(|spec| spec.label, "or");
-        return format!("No {providers} home was found.\n");
+        // The settings can leave out a home that is there.
+        return "No usage readings: no home was found whose account is read with these settings.\n\
+                `ttam usage --help` says how each account is read.\n"
+            .into();
     }
     let entries = settled(entries);
     let t = Theme::new(Palette::Mono);
@@ -569,10 +568,8 @@ mod tests {
         assert!(east.contains("resets in 2d18h (Nov 14 04:30)"), "{east}");
         assert_eq!(
             format_usage_with(&[], &[], NOW, &|_| 0),
-            format!(
-                "No {} home was found.\n",
-                ttam_core::providers::joined(|spec| spec.label, "or")
-            )
+            "No usage readings: no home was found whose account is read with these settings.\n\
+             `ttam usage --help` says how each account is read.\n"
         );
     }
 

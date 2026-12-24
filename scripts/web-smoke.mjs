@@ -1306,7 +1306,7 @@ async function changed(tab, dir) {
   await tab.send("Emulation.setEmulatedMedia", { features: [] });
 
   // PAUSES says how long anyone waited while it is closed. Open, it cuts only
-  // a name or a project, and a phone keeps the time, the end and the name.
+  // a name or a project. A phone keeps the word beside each mark.
   const pauses = `document.getElementById("pauses").checkVisibility()`;
   const waited = await evaluate(tab, `document.getElementById("pauses-head").textContent`);
   check(!(await evaluate(tab, pauses)) && waited.startsWith("any session waiting "), `PAUSES is closed and says how long anyone waited (${waited})`);
@@ -1330,9 +1330,14 @@ async function changed(tab, dir) {
       const bars = [...document.querySelectorAll(".wait-minutes > span")].map((cell) => cell.getBoundingClientRect());
       const peaks = bars.length === 60 && bars.every((bar) => bar.width > 0) && bars.at(-1).height > bars[0].height && chart.left >= panel.left && chart.right <= panel.right;
       const ch = document.getElementById("pauses").getBoundingClientRect().width;
-      return { peaks, columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut, name: head.find((cell) => id(cell) === "agent").getBoundingClientRect().width / ch };
+      const labelled = [head, ...rows].every((row) => {
+        const word = row.find((cell) => id(cell) === "kind")?.lastElementChild;
+        return word?.textContent.trim().length > 1 && word.getBoundingClientRect().width > 1;
+      });
+      return { peaks, labelled, columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut, name: head.find((cell) => id(cell) === "agent").getBoundingClientRect().width / ch };
     })()`);
     check(shown.peaks, `${width}px: PAUSES shows all sixty minutes and the latest peak`);
+    check(shown.labelled, `${width}px: PAUSES shows the heading and a word beside each mark`);
     check(shown.columns === columns && shown.rows > 0 && shown.same, `${width}px: PAUSES has the columns there is room for (${shown.columns}; ${shown.rows} rows)`);
     check(shown.cut.length === 0 && shown.name > 0.15, `${width}px: PAUSES cuts none but a name or the start of a project (${shown.cut.join(", ")}; the name has ${Math.round(shown.name * 100)}%)`);
     if (dir !== undefined) {
