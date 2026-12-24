@@ -9,7 +9,7 @@ use super::{
     project::{self, Folders},
     resources::{self, Joint},
     state::{Scroll, UiState},
-    text::{Align, Seg, clean, cut_middle, fit, plural, put_line, seg, short_path, tw, width_of},
+    text::{Align, Seg, cut_middle, fit, line_of, plural, put_line, seg, short_path, tw, width_of},
     theme::{Role, Theme},
     timeline::Together,
     tree,
@@ -612,7 +612,7 @@ impl Table {
                             t.s(Role::Dim),
                         ));
                     }
-                    name.push(seg(clean(session.name.trim()), t.s(Role::Bright)));
+                    name.push(seg(line_of(session.name), t.s(Role::Bright)));
                     return name;
                 }
                 match p.folder {

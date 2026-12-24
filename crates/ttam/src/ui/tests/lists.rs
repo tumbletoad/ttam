@@ -342,6 +342,47 @@ fn shift_w_opens_pauses_without_a_current_wait() {
 }
 
 #[test]
+fn pauses_tell_projects_apart_even_when_the_other_session_is_offscreen() {
+    use ttam_core::model::Stretch;
+
+    let mut s = demo();
+    s.agents.truncate(1);
+    let agent = &mut s.agents[0];
+    agent.project = Some("/work/team/east/toolkit".into());
+    agent.worktree_of = None;
+    agent.branch = None;
+    agent.timeline = (1..=12)
+        .rev()
+        .flat_map(|minute| {
+            let at = NOW - minute * 60_000;
+            [
+                Stretch::new(Activity::Waiting, at),
+                Stretch::new(Activity::Working, at + 30_000),
+            ]
+        })
+        .collect();
+    s.ended_sessions.truncate(1);
+    let past = &mut s.ended_sessions[0];
+    past.project = Some("/work/team/west/toolkit".into());
+    past.last_seen_ms = NOW - 5_000;
+    past.timeline = vec![Stretch::new(Activity::Waiting, NOW - 10_000)];
+
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('W'));
+    let first = text(&render(&s, &mut state, 100, 12));
+    assert!(
+        first.contains("east/toolkit") && !first.contains("west/toolkit"),
+        "{first}"
+    );
+    key(&mut state, &s, KeyCode::End);
+    let last = text(&render(&s, &mut state, 100, 12));
+    assert!(
+        last.contains("east/toolkit") && last.contains("west/toolkit"),
+        "{last}"
+    );
+}
+
+#[test]
 fn ended_pauses_contribute_only_through_the_last_sighting() {
     use Activity::{Failed, Suspended, Waiting, Working};
     use ttam_core::model::Stretch;

@@ -1,7 +1,7 @@
 // EVENTS, HELPERS and COVERAGE as the terminal writes each of their lines
 // (crates/ttam/src/ui/cards.rs, event_segs, helper_segs and coverage_items), before it fits a
 // line to its card.
-import { age, ageCells, blank, bytes, clean, fixed, plural, seg, shortEffort, shortModel, trim } from "./cells.js";
+import { age, ageCells, blank, bytes, clean, fixed, plural, said, seg, shortEffort, shortModel, trim } from "./cells.js";
 import { homeName, providerOf, providerRole } from "./agents.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -31,8 +31,7 @@ export function eventLines(snapshot, providers, atMs) {
   const cells = ageCells(events.map((event) => atMs - event.at_ms));
   return events.map((event) => {
     const known = event.kind === "started" || event.kind === "ended" || event.kind === "state";
-    const labelled = known && trim(event.label) !== "";
-    const label = labelled ? clean(trim(event.label)) : clean(event.message);
+    const name = known ? said(event.label) : null;
     /** @type {[string, string, string | null]} */
     let [mark, role, verb] = ["?", "shade", null];
     if (event.kind === "started") [mark, role, verb] = ["▲", "green", "started"];
@@ -49,11 +48,12 @@ export function eventLines(snapshot, providers, atMs) {
     if (event.provider !== null) segs.push(seg(providerOf(providers, event.provider).label, providerRole(event.provider)), seg(" · ", "dim"));
     if (event.model !== null) {
       segs.push(seg(shortModel(event.model), "accent"));
-      if (event.effort !== null && trim(event.effort) !== "") segs.push(seg("·", "dim"), seg(shortEffort(event.effort), "accent"));
+      const effort = shortEffort(event.effort);
+      if (effort !== null) segs.push(seg("·", "dim"), seg(effort, "accent"));
       segs.push(seg(" · ", "dim"));
     }
-    segs.push(seg(label, "text"));
-    if (labelled && verb !== null) segs.push(seg(` ${verb}`, "subtle"));
+    segs.push(seg(name ?? clean(event.message), "text"));
+    if (name !== null && verb !== null) segs.push(seg(` ${verb}`, "subtle"));
     return segs;
   });
 }

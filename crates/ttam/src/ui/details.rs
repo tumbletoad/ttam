@@ -7,7 +7,7 @@ use super::{
     panels::{ScrollTitle, draw_scroll_panel, panel_rects, panel_table_width},
     session::{detail_sections, wrapped_field},
     state::{PanelScroll, Scroll, UiState},
-    text::{Seg, clean, seg, truncate, tw, width_of},
+    text::{Seg, line_of, seg, truncate, tw, width_of},
     theme::{Role, Theme},
     timeline,
     view::View,
@@ -226,7 +226,7 @@ pub(super) fn draw(
         return;
     };
     let heading = Heading {
-        name: truncate(&clean(&view.s.agents[agent.index].name), 40),
+        name: truncate(&line_of(&view.s.agents[agent.index].name), 40),
         position: position + 1,
         total: view.match_count(),
         filtered: !state.filter.trim().is_empty(),

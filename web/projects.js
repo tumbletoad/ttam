@@ -4,7 +4,7 @@
 // columns a narrow pane leaves out.
 import { byCodePoint, plainPath, providerOf, providerRole, rootsOf } from "./agents.js";
 import { cardTitle } from "./cards.js";
-import { clean, plural, seg, shortPath } from "./cells.js";
+import { lineOf, plural, seg, shortPath } from "./cells.js";
 import { joined, markSegs, shareSegs, stateAt, stateSegs } from "./resources.js";
 import { addEnded, addHour, countedIn, together, totalsOf } from "./timeline.js";
 
@@ -138,7 +138,7 @@ export function projectsPane(table, home, atMs, order = "worked", open = true, p
   if (!open) return pane;
   const rows = projects.sort(byAmount(order)).map(({ key, row_id, session, folder, sessions, ended, endedAgo, spent, state }) => {
     const { worked, waited, wrote } = totalsOf(spent);
-    const name = [session ? seg(clean(session.name.trim()), "bright") : path(folder)];
+    const name = [session ? seg(lineOf(session.name), "bright") : path(folder)];
     /** @type {Record<string, Seg[]>} */
     const cells = {
       worked: [worked],
