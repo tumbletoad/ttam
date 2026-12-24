@@ -108,12 +108,18 @@ pub(super) fn draw_footer(
         keys.push(("↑↓".into(), "select".into(), 3));
         right.push(seg(view.filter_count(width, width), t.s(Role::Dim)));
     } else if state.panel != Panel::None {
-        let picking = state.panel == Panel::Pauses && state.pauses.has_rows;
+        let projects = matches!(state.panel, Panel::Projects(_))
+            && !state.projects.sessions()
+            && state.projects.has_rows;
+        let picking = state.panel == Panel::Pauses && state.pauses.has_rows || projects;
         keys.push(("q".into(), "quit".into(), u8::MAX));
         if picking {
             can_shorten_exits = true;
             keys.push(("↑↓".into(), "pick".into(), 9));
-            if state.pauses.session().is_some() {
+            if projects && state.projects.picked() {
+                let action = if width < 24 { "open" } else { "sessions" };
+                keys.push(("Enter".into(), action.into(), 10));
+            } else if !projects && state.pauses.session().is_some() {
                 keys.push(("Enter".into(), "agent".into(), 10));
             }
         } else {

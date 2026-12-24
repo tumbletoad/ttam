@@ -320,7 +320,11 @@ repository, and a folder below another one has its own line.
 Projects start in order of time worked. Press Shift+Tab to see where sessions spent the most time
 waiting for you, even if they have since resumed. Tab cycles through WORKED, WROTE and WAITED.
 SHARE follows the column marked ↓. A project with 15 of the 30 minutes spent waiting has a 50%
-wait share. Press `P` or Esc to return.
+wait share.
+
+Pick a project with ↑ or ↓ and press Enter to see which sessions contributed. Each share is now
+of that project's total. Tab and Shift+Tab sort the sessions the same way. Esc goes back to the
+project list. Press `P` to close either list.
 
 AGENTS says what the project's agents do now, as in [resources](#resources). The times and tokens
 are those of the [timeline](#timeline), and here a session that ended in the hour still counts, up
@@ -328,8 +332,8 @@ to when TTAM last saw it. `2 +1` in SESSIONS is two sessions and one that ended.
 ended, AGENTS says how long ago TTAM last saw one of them. TTAM keeps at most a hundred ended
 sessions: past that it drops those it saw longest ago.
 
-On the browser page PROJECTS says what all sessions did together, and `P` opens the list. A click on
-WORKED, WROTE or WAITED in its first line sorts it.
+On the browser page, press `P` to open PROJECTS. Click a project or pick one with ↑ or ↓ and
+press Enter. WORKED, WROTE and WAITED sort either list. Click All projects or press Esc to go back.
 
 ### Layout
 
@@ -358,7 +362,7 @@ an open confirmation takes the key.
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first. Tab switches between events and pauses |
 | `R` | processes by CPU or memory, Tab to switch |
-| `P` | [projects](#projects) by work, output or time waiting in the last hour, Tab or Shift+Tab to switch |
+| `P` | [projects](#projects) in the last hour. Tab or Shift+Tab to sort, ↑ or ↓ then Enter for sessions |
 | `C` | the current stalled read, if any, then all coverage notes, gaps first |
 | `U` | usage details |
 | `t` | show or hide the [timeline](#timeline): what each session did in the last hour |

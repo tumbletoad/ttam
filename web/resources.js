@@ -16,7 +16,7 @@ import { blank, bytes, clean, cpuText, f32, plural, seg, surfaceText, wholePerce
 /** @typedef {{ state: State, agent: Agent | null }} Host `agent` is the first that no other agent of the process started. */
 /** @typedef {{ owner: ProcessKey, cpu: number | null, mem: number, host: Host | null, helper: Helper | null, history: readonly number[] }} Process */
 /** @typedef {{ id: string, label: string, align: "left" | "right", sorts?: boolean }} Column Whether its heading sorts the list. */
-/** A list that its headings sort: `head` sums it up, also while it is closed and has no rows, and `whole` is the last cell where nothing is cut. @typedef {{ title: Seg[], head: Seg[], order: string, columns: readonly Column[], rows: readonly { key: string, cells: Seg[][], whole: Seg[] }[] }} List */
+/** A list that its headings sort: `head` sums it up, also while it is closed and has no rows, and `whole` is the last cell where nothing is cut. Its optional `prefix` stands in for a hidden column. @typedef {{ title: Seg[], head: Seg[], order: string, columns: readonly Column[], rows: readonly { key: string, cells: Seg[][], whole: Seg[], prefix?: Seg | undefined }[] }} List */
 
 /** Hosts whose agents have been idle for this long are added up in the head. */
 const LONG_IDLE_MS = 3_600_000;

@@ -161,6 +161,7 @@ pub(super) struct UiState {
     pub(super) panel_scroll: PanelScroll,
     pub(super) details: details::Reading,
     pub(super) pauses: pauses::Cursor,
+    pub(super) projects: projects::Cursor,
     /// Whether the table shows what its rows did in the last hour.
     pub(super) timeline: bool,
     /// First visible table row (group rows count).
@@ -561,6 +562,13 @@ impl UiState {
         self.details = details::Reading::default();
         if !matches!(
             (self.panel, panel),
+            (Panel::Projects(_), Panel::Projects(_))
+        ) || !self.projects.sessions()
+        {
+            self.projects = projects::Cursor::default();
+        }
+        if !matches!(
+            (self.panel, panel),
             (Panel::Events, Panel::Pauses) | (Panel::Pauses, Panel::Events)
         ) {
             self.panel_scroll = PanelScroll::default();
@@ -763,6 +771,13 @@ impl UiState {
                         self.panel = Panel::None;
                     }
                 }
+                KeyCode::Enter | KeyCode::Esc
+                    if matches!(self.panel, Panel::Projects(_))
+                        && (key.code == KeyCode::Enter || self.projects.sessions()) =>
+                {
+                    self.projects.enter();
+                    self.panel_scroll = PanelScroll::default();
+                }
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
                 KeyCode::Left | KeyCode::Right if self.panel == Panel::Details => {
                     // A time-dependent filter can lose its selection between frames.
@@ -799,6 +814,15 @@ impl UiState {
                     });
                 }
                 KeyCode::Char('u') => self.request_refresh(keys),
+                code if matches!(self.panel, Panel::Projects(_)) && !self.projects.sessions() => {
+                    let Some(step) = Scroll::from_key(code) else {
+                        return InputResult::Ignored;
+                    };
+                    let view = View::build(snapshot, &self.filter, at_ms);
+                    if let Panel::Projects(order) = self.panel {
+                        self.projects.step(&view, self.visible.size, order, step);
+                    }
+                }
                 code if self.panel == Panel::Pauses => {
                     let Some(step) = Scroll::from_key(code) else {
                         return InputResult::Ignored;

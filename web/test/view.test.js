@@ -120,6 +120,20 @@ test("a closed list has its sums and no lines to keep up", () => {
   assert.deepEqual(lists(true).map((list) => list?.rows.length), [11, 15]);
 });
 
+test("PROJECTS shows the chosen project's sessions even behind a filter, and closes to the overall sums", () => {
+  const view = { state: /** @type {const} */ ("live"), line: line({ captured_at_ms: START_MS }), setup: setup(), now_ms: START_MS };
+  const filter = "absent-match";
+  const all = present(view, UTC, NOTHING, false, { projects: true, filter });
+  const project = all.projects?.rows[0]?.key;
+  assert.ok(project);
+  const reading = present(view, UTC, NOTHING, false, { projects: true, filter, project });
+  assert.equal(reading.projects?.showing?.key, project);
+  assert.equal(reading.projects?.rows.length, 2);
+  assert.deepEqual(reading.ids, []);
+  const closed = present(view, UTC, NOTHING, false, { projects: false, filter, project });
+  assert.deepEqual(closed.projects, { ...all.projects, rows: [] });
+});
+
 test("a filter leaves its matches to choose, and TIMELINE and PAUSES say that they follow it", () => {
   const held = (/** @type {object} */ change) => line({ captured_at_ms: START_MS }, (snapshot) => {
     Object.assign(snapshot.agents.find((/** @type {any} */ agent) => agent.row_id === "claude-ttam-ui-explore"), { activity: "waiting", surface: "tui", ...change });

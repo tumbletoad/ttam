@@ -3,10 +3,18 @@ use ttam_core::model::{EndedSession, Stretch};
 
 const MIN: u64 = 60_000;
 
-/// The panel's lines, each with its words one space apart.
 fn panel(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> Vec<String> {
+    shown(s, state, w, h, "PROJECTS")
+}
+
+fn sessions(s: &Snapshot, state: &mut UiState) -> Vec<String> {
+    shown(s, state, 120, 44, "SESSIONS ·")
+}
+
+/// The panel's lines, each with its words one space apart.
+fn shown(s: &Snapshot, state: &mut UiState, w: u16, h: u16, title: &str) -> Vec<String> {
     let frame = text(&render(s, state, w, h));
-    let (_, panel) = frame.split_once("PROJECTS").expect(&frame);
+    let (_, panel) = frame.split_once(title).expect(&frame);
     let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
     panel.lines().map(words).collect()
 }
@@ -263,15 +271,30 @@ fn projects_claim_nothing_of_what_is_not_known() {
 #[test]
 fn projects_know_a_windows_folder_by_each_spelling() {
     let idle: &[(Activity, u64)] = &[(Activity::Idle, 60)];
-    let s = placed(&[
+    let mut s = placed(&[
         ("ttam-ui", Some(r"C:\src\app"), idle, None),
-        ("API documentation", Some("c:/src/app/"), idle, None),
+        ("API documentation", Some("c:/src/app/"), idle, Some(100)),
     ]);
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('P'));
     let shown = panel(&s, &mut state, 120, 44);
     assert!(shown[0].starts_with("· 1 project ·"), "{shown:?}");
     assert!(shown[2].contains("○ idle 1h 2 "), "{shown:?}");
+    let app = s
+        .agents
+        .iter_mut()
+        .find(|agent| agent.name == "ttam-ui")
+        .unwrap();
+    app.timeline = stretches(&[(Activity::Working, 6), (Activity::Idle, 5)]);
+    app.activity_since_ms = Some(NOW - 5 * MIN);
+    key(&mut state, &s, KeyCode::Down);
+    key(&mut state, &s, KeyCode::Enter);
+    let work = sessions(&s, &mut state);
+    assert!(work[2].ends_with("ttam-ui │"), "{work:?}");
+    key(&mut state, &s, KeyCode::Tab);
+    let output = sessions(&s, &mut state);
+    assert!(output[2].ends_with("API documentation │"), "{output:?}");
+    assert_eq!(output[0], work[0]);
 }
 
 /// A subagent belongs to its session's project, wherever it works itself. Its
@@ -301,6 +324,19 @@ fn projects_count_a_subagent_with_its_session() {
         "│ 20m ━━━━━━━━━━ 100% 3.0k 0 ⠹ working 9m 1 /src/app │"
     );
     assert!(!shown.iter().any(|line| line.contains("elsewhere")));
+    key(&mut state, &s, KeyCode::Down);
+    key(&mut state, &s, KeyCode::Enter);
+    let detail = sessions(&s, &mut state);
+    assert!(
+        detail[2].contains("20m ━━━━━━━━━━ 100% 3.0k 0 ⠹ working 9m")
+            && detail[2].ends_with("ttam-ui │"),
+        "{detail:?}"
+    );
+    assert_eq!(
+        detail.iter().filter(|row| row.contains("ttam-ui")).count(),
+        1
+    );
+    key(&mut state, &s, KeyCode::Esc);
     let home = |agent: &&Agent| agent.home_id != child.home_id;
     child.home_id = demo().agents.iter().find(home).unwrap().home_id.clone();
     s.agents[1] = child;
@@ -355,6 +391,167 @@ fn projects_keep_the_sessions_that_ended_in_the_hour() {
         "│ 15m ━━━━━━━━━━ 37% 500 0 ▼ ended 12m +2 /src/gone │",
     ];
     assert_eq!(shown[2..4], rows, "{shown:?}");
+    key(&mut state, &s, KeyCode::Down);
+    key(&mut state, &s, KeyCode::Enter);
+    let rows = sessions(&s, &mut state);
+    assert!(
+        rows[0].starts_with("/src/app · worked 26m · waited 4m · wrote 4.0k in 50m"),
+        "{rows:?}"
+    );
+    assert!(rows[1].contains("AGENTS PROVIDER SESSION"), "{rows:?}");
+    assert!(
+        rows[2].contains("16m ━━━━━━━━━━ 62% 1.0k 4m ▼ ended 30m") && rows[2].ends_with("three │"),
+        "{rows:?}"
+    );
+    assert!(
+        rows[3].contains("10m ━━━━━━━━━━ 38% 3.0k 0 ○ idle 10m") && rows[3].ends_with("ttam-ui │"),
+        "{rows:?}"
+    );
+    key(&mut state, &s, KeyCode::Tab);
+    let wrote = sessions(&s, &mut state);
+    assert!(
+        wrote[2].contains("3.0k ━━━━━━━━━━ 75%") && wrote[3].contains("1.0k ━━━━━━━━━━ 25%"),
+        "{wrote:?}"
+    );
+    key(&mut state, &s, KeyCode::Tab);
+    let waited = sessions(&s, &mut state);
+    assert!(
+        waited[2].contains("4m ━━━━━━━━━━ 100%") && waited[2].ends_with("three │"),
+        "{waited:?}"
+    );
+    key(&mut state, &s, KeyCode::Esc);
+    let back = panel(&s, &mut state, 120, 44);
+    assert!(
+        back[1].contains("WAITED↓") && back[2].contains('›') && back[2].contains("/src/app"),
+        "{back:?}"
+    );
+    key(&mut state, &s, KeyCode::End);
+    key(&mut state, &s, KeyCode::Enter);
+    let gone = sessions(&s, &mut state);
+    assert!(gone[0].starts_with("/src/gone · worked 15m"), "{gone:?}");
+    assert!(
+        gone[2].contains("▼ ended 12m") && gone[3].contains("▼ ended 14m"),
+        "{gone:?}"
+    );
+}
+
+#[test]
+fn projects_keep_the_chosen_folder_when_the_order_changes_and_drop_it_when_it_leaves() {
+    use Activity::*;
+    use KeyCode::*;
+    let a = (
+        "ttam-ui",
+        Some(r"C:\src\app"),
+        &[(Working, 15)][..],
+        Some(1_000),
+    );
+    let b = (
+        "API documentation",
+        Some("/other"),
+        &[(Waiting, 10)][..],
+        Some(2_000),
+    );
+    let c = (
+        "Garden planner",
+        Some("/elsewhere"),
+        &[(Working, 45)][..],
+        Some(3_000),
+    );
+    let s = placed(&[a, b]);
+    let mut state = UiState::new();
+    state.filter = "documentation".into();
+    for code in [Char('P'), Down] {
+        key(&mut state, &s, code);
+    }
+    let a = (a.0, Some("c:/src/app/"), a.2, a.3);
+    let more = placed(&[a, b, c]);
+    let folders = panel(&more, &mut state, 120, 44);
+    assert!(
+        folders[3].contains('›') && folders[3].contains("src/app"),
+        "{folders:?}"
+    );
+    key(&mut state, &more, Enter);
+    let detail = sessions(&more, &mut state);
+    assert!(detail[2].ends_with("ttam-ui │"), "{detail:?}");
+    assert!(
+        !detail
+            .iter()
+            .any(|line| line.contains("Garden") || line.contains("documentation"))
+    );
+    key(&mut state, &more, Esc);
+    assert_eq!(panel(&more, &mut state, 120, 44), folders);
+
+    // The row is gone by the time Enter arrives. No other folder gets its place.
+    let fewer = placed(&[b, c]);
+    key(&mut state, &fewer, Enter);
+    let shown = panel(&fewer, &mut state, 120, 44);
+    assert!(
+        !shown
+            .iter()
+            .any(|row| row.contains('›') || row.contains("Enter sessions"))
+    );
+    key(&mut state, &fewer, Down);
+    key(&mut state, &fewer, Enter);
+    assert!(sessions(&fewer, &mut state)[2].ends_with("Garden planner │"));
+    let shown = panel(&s, &mut state, 120, 44);
+    assert!(!shown.iter().any(|row| row.contains('›')));
+    assert_eq!(state.filter, "documentation");
+}
+
+#[test]
+fn projects_open_the_group_without_a_folder_and_leave_the_agents_view_alone() {
+    use Activity::*;
+    use KeyCode::*;
+    let s = placed(&[
+        ("ttam-ui", Some("/src/app"), &[(Working, 20)], Some(1_000)),
+        ("notes", None, &[(Idle, 60)], None),
+    ]);
+    let mut state = UiState::new();
+    state.filter = "ttam".into();
+    let before = text(&render(&s, &mut state, 120, 44));
+    for code in [Char('P'), End, Enter] {
+        key(&mut state, &s, code);
+    }
+    let shown = sessions(&s, &mut state);
+    assert!(
+        shown[0].starts_with("no folder recorded · worked 0"),
+        "{shown:?}"
+    );
+    assert!(
+        shown[2].contains("0 — — 0 ○ idle 1h") && shown[2].ends_with("notes │"),
+        "{shown:?}"
+    );
+    key(&mut state, &s, Char('P'));
+    assert_eq!(text(&render(&s, &mut state, 120, 44)), before);
+    key(&mut state, &s, Char('P'));
+    let shown = panel(&s, &mut state, 120, 44);
+    assert!(!shown.iter().any(|row| row.contains('›')));
+}
+
+#[test]
+fn projects_keep_the_pick_and_the_way_in_and_out_on_one_line() {
+    use KeyCode::*;
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, Char('P'));
+    let _ = render(&s, &mut state, 20, 5);
+    key(&mut state, &s, Down);
+    let shown = panel(&s, &mut state, 20, 5);
+    assert!(shown[2].starts_with("› 53m"), "{shown:?}");
+    assert!(shown[3].contains("Enter open"), "{shown:?}");
+    key(&mut state, &s, Enter);
+    let wider = text(&render(&s, &mut state, 40, 12));
+    assert!(wider.contains("atlas · Tab"), "{wider}");
+    let first = text(&render(&s, &mut state, 20, 5));
+    assert!(
+        first.contains("atlas 1/2") && first.contains("38m") && first.contains("Esc back"),
+        "{first}"
+    );
+    key(&mut state, &s, End);
+    let last = text(&render(&s, &mut state, 20, 5));
+    assert!(last.contains("2/2") && last.contains("15m ended"), "{last}");
+    key(&mut state, &s, Esc);
+    assert_eq!(panel(&s, &mut state, 20, 5), shown);
 }
 
 #[test]

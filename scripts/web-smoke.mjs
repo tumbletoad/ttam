@@ -1309,6 +1309,43 @@ async function changed(tab, dir) {
     await press(tab, "Escape");
     check(heads === `${sorted} ${sorted}` && moved && !(await evaluate(tab, drawn)), `${sorted} sorts ${title} and keeps the focus, and Escape closes it (${heads}, ${moved})`);
     await press(tab, list.key);
+    if (list.id === "projects") {
+      // Read the sessions behind a project. Reordering the list changes its
+      // rank but Escape still returns to that folder.
+      await click(tab, '#projects [data-order="worked"]');
+      await press(tab, "ArrowDown");
+      const folder = `document.activeElement?.dataset.folder`;
+      const first = await evaluate(tab, folder);
+      check(first?.endsWith("/atlas"), "ArrowDown picks the first project");
+      await press(tab, "Enter");
+      const sessions = `document.querySelector("#projects caption")?.textContent.endsWith("/atlas") && document.querySelectorAll("#projects .u-name[scope=row]").length === 2`;
+      check((await evaluate(tab, sessions)) && (await evaluate(tab, "document.activeElement.id")) === "all-projects", "Enter shows a project's live and ended sessions with a way back");
+      await click(tab, '#projects [data-order="wrote"]');
+      for (const [width, height] of list.sizes) {
+        await resize(tab, width, height);
+        const intact = await evaluate(tab, `(() => {
+          const ended = document.querySelector("#projects .u-prefix");
+          const visible = (el) => el.checkVisibility();
+          const cells = [...document.querySelectorAll("#projects td")].filter(visible);
+          return document.documentElement.scrollWidth <= document.documentElement.clientWidth
+            && cells.every((cell) => cell.scrollWidth <= cell.clientWidth + 1)
+            && visible(ended) !== visible(document.querySelector("#projects td.u-agents"))
+            && document.querySelector("#projects [aria-sort]").textContent === "WROTE↓";
+        })()`);
+        check(intact, `${width}px: amounts fit and the ended session keeps its label`);
+        if (dir !== undefined) {
+          await evaluate(tab, `document.getElementById("projects-pane").scrollIntoView()`);
+          await capture(tab, join(dir, `web-dark-${width}x${height}-project-sessions.png`));
+        }
+      }
+      await press(tab, "Escape");
+      check((await evaluate(tab, folder)) === first, "Escape returns to the same project after sorting");
+      await click(tab, '#projects tr:has([data-folder$="/atlas"]) .u-worked');
+      check(await evaluate(tab, sessions), "a click on the amount opens the same sessions");
+      await click(tab, "#all-projects");
+      check((await evaluate(tab, folder)) === first, "All projects returns to the chosen folder");
+      await click(tab, '#projects [data-order="waited"]');
+    }
     for (const [width, height, columns, cells] of list.sizes) {
       await resize(tab, width, height);
       const shown = await evaluate(tab, `(() => {
