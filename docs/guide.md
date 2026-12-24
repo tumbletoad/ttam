@@ -541,7 +541,8 @@ Known limits:
 
 - Before the first turn ends the context and its window are unknown, and during a turn they are
   those at the end of the turn before.
-- Output since start and the last tool are not read.
+- Output since start is not read. A long answer can push the last tool out of the part of the
+  session's events that TTAM reads.
 - One Grok process can hold several sessions, such as after `/new`; each is a row, and the
   process's CPU and memory count once. TTAM does not end a Grok session; quit it in Grok, such as
   with `/quit`.
