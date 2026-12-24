@@ -43,7 +43,7 @@ impl<'a> Pass<'a> {
             .state
             .and_then(|path| read_state(&path, &ids, deadline, &mut diagnostics).ok_or(UNREAD));
         if files.history == Err(databases::NOT_FOUND) {
-            diagnostics.info("history-absent", "This Codex home has no database of turns, so TTAM cannot tell if its sessions are working.");
+            diagnostics.info("history-absent", "TTAM cannot tell if sessions are working: this Codex home has no database of turns.");
         }
         let history = files
             .history

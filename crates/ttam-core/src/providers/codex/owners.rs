@@ -38,7 +38,7 @@ pub(super) fn admit<'a>(
             None => {
                 diagnostics.warn(
                     "owner-process",
-                    "A process that held a Codex session was gone before the session was read, so the session was left out.",
+                    "A Codex session was left out: the process that held it was gone before TTAM read it.",
                 );
                 "owner no longer matches a live process creation identity"
             }

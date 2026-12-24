@@ -159,7 +159,7 @@ fn stale_in_progress_rows_and_open_spawn_edges_create_no_agents() {
         result.agents[0]
             .notes
             .iter()
-            .any(|n| n.contains("collected live"))
+            .any(|n| n.contains("not among the live sessions"))
     );
 }
 
@@ -678,10 +678,12 @@ fn ownership_requires_exact_process_creation_identity() {
         &[owner],
     );
     assert!(result.agents.is_empty());
-    assert!(result.diagnostics.iter().any(|d| {
-        d.message
-            .contains("process that held a Codex session was gone")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("the process that held it was gone"))
+    );
 }
 
 /// A home without the state and history databases, as an older Codex

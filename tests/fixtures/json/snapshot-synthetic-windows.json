@@ -604,7 +604,7 @@
         "Role: explorer",
         "Model provider: openai",
         "History mode: paginated",
-        "Native context unknown: the newest token_count predates the latest persisted turn start, so the current turn has no completed model call yet. Stored tokens_used is cumulative and never shown as context."
+        "Context unknown: its rollout has no context size from its latest turn yet."
       ]
     },
     {
@@ -942,17 +942,7 @@
     {
       "severity": "info",
       "source": "codex:codex",
-      "message": "Codex native turn/item tables expose no supported context token columns; only freshness-checked rollout telemetry can supply context."
-    },
-    {
-      "severity": "info",
-      "source": "codex:codex",
-      "message": "Codex native turn/item metadata has no supported pending-approval field; persisted inProgress does not distinguish working from approval waits."
-    },
-    {
-      "severity": "info",
-      "source": "codex:codex",
-      "message": "Native Codex context is unavailable without a fresh session-matched rollout token_count covering the latest persisted turn; startup snapshots and stored totals are excluded."
+      "message": "The context of a Codex session is unknown: its rollout has no context size from its latest turn yet."
     },
     {
       "severity": "info",

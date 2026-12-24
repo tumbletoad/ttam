@@ -15,7 +15,8 @@ const MAX_ROLLOUT_TAIL: usize = 256 * 1024;
 const MAX_ROLLOUT_LINE: usize = 64 * 1024;
 /// The first read of 25 sessions, or what a cycle finds new.
 pub(super) const ROLLOUT_BYTE_BUDGET: usize = 8 * 1024 * 1024;
-const BUDGET_SPENT: &str = "This scan reached its limit for reading Codex rollouts, so the context of some sessions can be unknown.";
+const BUDGET_SPENT: &str =
+    "Some sessions can lack a context: this scan reached its limit for reading Codex rollouts.";
 
 /// When a cumulative output count was recorded, and the count.
 type Total = (u64, u64);
@@ -330,7 +331,7 @@ pub(super) fn read_rollout(
             *cache = None;
             diagnostics.warn(
                 "rollout-read",
-                "The rollout of a Codex session could not be read, so its context is unknown.",
+                "The rollout of a Codex session could not be read.",
             );
             Err("the rollout could not be read")
         }

@@ -71,12 +71,7 @@ fn native_context_requires_latest_turn_start_and_reading_timestamp() {
         assert_eq!(agent.activity, Activity::Idle);
         assert_eq!(agent.usage.context_tokens, None);
         assert_eq!(agent.usage.output_tokens, None);
-        assert!(
-            agent
-                .notes
-                .iter()
-                .any(|n| n.contains("Native context unknown"))
-        );
+        assert!(agent.notes.iter().any(|n| n.contains("Context unknown")));
     }
     fs::write(
         &path,
@@ -518,7 +513,11 @@ fn cached_reading_is_rechecked_against_each_new_turn_and_explains_unknown() {
     );
     let details = &waiting.verdicts[0].details;
     assert!(details.iter().any(|d| d == "context unknown"));
-    assert!(details.iter().any(|d| d.contains("predates the latest")));
+    assert!(
+        details
+            .iter()
+            .any(|d| d.contains("no context size from its latest turn yet"))
+    );
     // The turn's first completed call lands in the rollout.
     append(&path, &token_line("2026-11-11T06:11:45.000Z", 47000, 2100));
     let fresh = collect(&mut collector);

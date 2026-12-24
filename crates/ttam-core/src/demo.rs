@@ -252,7 +252,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
         ),
         Diagnostic::warning(
             "codex:codex-work",
-            "Codex has no turn on record for a live session, so TTAM cannot tell if it is working.",
+            "TTAM cannot tell if a session is working: Codex has no turn on record for it.",
         ),
         Diagnostic::info(
             "account_usage",

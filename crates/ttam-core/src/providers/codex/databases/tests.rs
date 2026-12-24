@@ -246,13 +246,13 @@ fn unsupported_schema_still_keeps_live_identity_and_available_metadata() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("cannot look up tool calls"))
+            .any(|d| d.message.starts_with("Sessions lack a latest tool"))
     );
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("lacks some of the details"))
+            .any(|d| d.message.starts_with("Sessions can lack some details"))
     );
 }
 
@@ -663,7 +663,7 @@ fn a_recheck_that_gives_no_answer_leaves_every_thread_unknown() {
         !result
             .diagnostics
             .iter()
-            .any(|d| d.message.starts_with("A database of this Codex home")),
+            .any(|d| d.message.contains("a database of this Codex home")),
         "{:?}",
         result.diagnostics
     );

@@ -76,7 +76,7 @@ pub(super) fn link(threads: &mut [Thread], diagnostics: &mut Diagnostics) -> Unl
                 );
                 diagnostics.warn(
                     "parent-cycle",
-                    "The parent that Codex names for a session cannot be right, so the session shows without one.",
+                    "A session shows without its parent: the one that Codex names cannot be right.",
                 );
                 unlinked.unobserved.push(agent.id.clone());
             }

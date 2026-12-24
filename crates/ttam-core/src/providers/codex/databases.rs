@@ -22,10 +22,10 @@ pub(super) const NOT_FOUND: &str = "none was found";
 const NOT_LISTED: &str = "the home's files were not all listed";
 
 /// The note on a home whose sessions were not all read in time.
-pub(super) const TIME_UP: &str = "The time for reading this Codex home ran out, so the model, state and context of some of its sessions can be unknown.";
+pub(super) const TIME_UP: &str = "Some sessions can lack a model, state or context: the time for reading this Codex home ran out.";
 
 /// The note on a home of which TTAM did not look at every file.
-const UNLISTED: &str = "TTAM could not look at every file of this Codex home, so it read none of its databases. The model, state and context of its sessions can be unknown.";
+const UNLISTED: &str = "Sessions can lack a model, state and context: TTAM could not look at every file of this Codex home, so it read none of its databases.";
 
 /// The newest version of each database, or why there is none to read.
 pub(super) struct DatabaseFiles {
@@ -50,7 +50,7 @@ pub(super) fn discover_databases(home: &Path, diagnostics: &mut Diagnostics) -> 
         if count >= MAX_HOME_ENTRIES {
             diagnostics.warn(
                 "home-cap",
-                format!("This Codex home holds more than {MAX_HOME_ENTRIES} files and folders, so TTAM read none of its databases. The model, state and context of its sessions can be unknown."),
+                format!("Sessions can lack a model, state and context: this Codex home holds more than {MAX_HOME_ENTRIES} files and folders, so TTAM read none of its databases."),
             );
             return partial;
         }
@@ -134,9 +134,8 @@ fn read_database<T>(
                 Unread::Failed => "could not be read",
                 Unread::NotWal => "is not in a mode that TTAM reads",
             };
-            let message = format!(
-                "A database of this Codex home {why}. The {lacks} of its sessions can be unknown."
-            );
+            let message =
+                format!("Sessions can lack a {lacks}: a database of this Codex home {why}.");
             diagnostics.warn(lacks, message);
             None
         }
@@ -392,14 +391,14 @@ impl<'a> StateDatabase<'a> {
             }) || !thread_columns.contains("tokens_used")
                 || !thread_columns.contains("updated_at_ms")
             {
-                diagnostics.info("thread-columns", "The database of this Codex home lacks some of the details that TTAM shows of a session.");
+                diagnostics.info("thread-columns", "Sessions can lack some details: the database of this Codex home does not have them all.");
             }
             indexed(conn, &sql).then_some(sql)
         } else {
             None
         };
         if thread_sql.is_none() {
-            diagnostics.warn("thread-schema", "TTAM cannot look up sessions in the database of this Codex home. Their names and models can be unknown.");
+            diagnostics.warn("thread-schema", "Sessions can lack a name and model: TTAM cannot look them up in the database of this Codex home.");
         }
         let edges = columns(conn, "thread_spawn_edges").unwrap_or_default();
         let parent_sql = if edges.contains("child_thread_id") && edges.contains("parent_thread_id")
@@ -415,7 +414,7 @@ impl<'a> StateDatabase<'a> {
         if parent_sql.is_none() {
             diagnostics.info(
                 "edge-schema",
-                "TTAM cannot look up which session started another in the database of this Codex home. A subagent can show on its own.",
+                "A subagent can show on its own: TTAM cannot look up in the database of this Codex home which session started it.",
             );
         }
         Self {
@@ -660,7 +659,7 @@ impl<'a> HistoryDatabase<'a> {
             {
                 diagnostics.info(
                     "turn-columns",
-                    "The database of this Codex home does not say when turns start or end. How long a session has been in its state, and its context, can be unknown.",
+                    "How long a session has been in its state, and its context, can be unknown: the database of this Codex home does not say when turns start or end.",
                 );
             }
             indexed(conn, &sql).then_some(sql)
@@ -668,7 +667,7 @@ impl<'a> HistoryDatabase<'a> {
             None
         };
         if turn_sql.is_none() {
-            diagnostics.warn("turn-schema", "TTAM cannot look up turns in the database of this Codex home. The state and context of its sessions can be unknown.");
+            diagnostics.warn("turn-schema", "Sessions can lack a state and context: TTAM cannot look up turns in the database of this Codex home.");
         }
         let items = columns(conn, "thread_items").unwrap_or_default();
         let item_sql = if ["thread_id", "item_type", "updated_at_ordinal"]
@@ -686,7 +685,7 @@ impl<'a> HistoryDatabase<'a> {
             None
         };
         if item_sql.is_none() {
-            diagnostics.info("item-schema", "TTAM cannot look up tool calls in the database of this Codex home. The latest tool of its sessions is unknown.");
+            diagnostics.info("item-schema", "Sessions lack a latest tool: TTAM cannot look up tool calls in the database of this Codex home.");
         }
         Self {
             conn,
@@ -702,14 +701,14 @@ impl<'a> HistoryDatabase<'a> {
         match turn_row(self.conn, sql, id) {
             Ok(turn) => {
                 if turn.is_none() {
-                    diagnostics.info("turn-missing", "Codex has no turn on record for a live session, so TTAM cannot tell if it is working.");
+                    diagnostics.info("turn-missing", "TTAM cannot tell if a session is working: Codex has no turn on record for it.");
                 }
                 Some(turn)
             }
             Err(_) => {
                 diagnostics.warn(
                     "turn-query",
-                    "The latest turn of a Codex session could not be read, so TTAM cannot tell if it is working.",
+                    "TTAM cannot tell if a Codex session is working: its latest turn could not be read.",
                 );
                 None
             }
@@ -841,7 +840,7 @@ impl TurnMeta {
             _ => {
                 diagnostics.info(
                     "turn-status",
-                    "Codex gave a turn a status that TTAM does not know. It reads as unknown.",
+                    "TTAM cannot tell if a session is working: Codex gave its turn a status that TTAM does not know.",
                 );
                 (Activity::Unknown, None)
             }

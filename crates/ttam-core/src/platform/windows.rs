@@ -1010,7 +1010,7 @@ pub(super) fn codex_owners(
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            result.diagnostics.push(Diagnostic::info("codex ownership", "This Codex home has no folder that says which process holds a session, so TTAM finds no sessions there."));
+            result.diagnostics.push(Diagnostic::info("codex ownership", "TTAM finds no sessions in a Codex home: it has no folder that says which process holds them."));
             return result;
         }
         Err(error) => {
@@ -1084,16 +1084,17 @@ pub(super) fn codex_owners(
         result.diagnostics.push(Diagnostic::warning(
             "codex ownership",
             format!(
-                "Windows did not say who holds {} of the Codex sessions ({failure}), so sessions can be missing.",
+                "Codex sessions can be missing: Windows did not say who holds {} of them ({failure}).",
                 found.failed
             ),
         ));
     }
-    if directory_errors > 0 || found.unverified > 0 {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("TTAM could not read {directory_errors} files and {} processes that can tell of a Codex session, so sessions can be missing.", found.unverified)));
+    let unread = directory_errors + found.unverified;
+    if unread > 0 {
+        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("Codex sessions can be missing: TTAM could not read {unread} files or processes that can tell of them.")));
     }
     if limited {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("The folder that says which process holds a Codex session has more than {MAX_DIRECTORY_ENTRIES} entries, so sessions can be missing.")));
+        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("Codex sessions can be missing: the folder that says which process holds them has more than {MAX_DIRECTORY_ENTRIES} entries.")));
     }
     if !all {
         result.diagnostics.push(Diagnostic::warning(
@@ -1112,7 +1113,7 @@ fn locks_unread(error: &io::Error) -> Diagnostic {
     Diagnostic::warning(
         "codex ownership",
         format!(
-            "The folder that says which process holds a Codex session could not be read ({why}), so sessions can be missing."
+            "Codex sessions can be missing: the folder that says which process holds them could not be read ({why})."
         ),
     )
 }
