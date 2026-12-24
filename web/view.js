@@ -87,6 +87,23 @@ function eventsOf(snapshot, setup, atMs, ids) {
 }
 
 /**
+ * The choice changes only DETAILS and the marks on the rows.
+ * @param {View} view @param {import("./agents.js").Table} table
+ * @param {string | null} id @returns {DetailsText | null}
+ */
+export function detailsOf(view, table, id) {
+  const { setup, line, now_ms } = view;
+  if (id === null || line === null || setup === null) return null;
+  const index = table.snapshot.agents.findIndex((agent) => agent.row_id === id);
+  const chosen = table.snapshot.agents[index];
+  if (chosen === undefined || !table.found.has(index)) return null;
+  // A slow pass can turn even a settling snapshot stale. Only a settled one offers End.
+  const canEnd = (view.state === "live" || view.state === "stale") && !line.settling && offersEnd(chosen);
+  const buttons = view.actions ? { label: canEnd ? LABELS.end : LABELS.check, force: canEnd && setup.graceful } : null;
+  return { rowId: chosen.row_id, buttons, title: detailsTitle(chosen), sections: detailSections(table, index, setup, now_ms) };
+}
+
+/**
  * @param {View} view
  * @param {(ms: number) => number} offsetMinutes The local time's offset from UTC at an instant.
  * @param {Selection} [selection]
@@ -114,18 +131,13 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
   const ids = pane.rows.flatMap((row) => (row.kind === "agent" && row.found ? [row.row_id] : []));
   const shownAs = (/** @type {string} */ shown) => pane.rows.flatMap((row) => (row.kind === "agent" && row.found && row.shown === shown ? [row.row_id] : []));
   const calls = shownAs("waiting");
-  const index = selection.chosen === null ? -1 : snapshot.agents.findIndex((agent) => agent.row_id === selection.chosen);
-  const chosen = snapshot.agents[index];
-  // A slow pass can turn even a settling snapshot stale. Only a settled one offers End.
-  const canEnd = chosen !== undefined && (view.state === "live" || view.state === "stale") && !line.settling && offersEnd(chosen);
-  const buttons = view.actions ? { label: canEnd ? LABELS.end : LABELS.check, force: canEnd && setup.graceful } : null;
   return {
     ...text,
     captured: `Snapshot of ${clock(snapshot.captured_at_ms, offsetMinutes)}`,
     bar: topBar(pane.table, setup, now_ms, offsetMinutes, view.waiting ?? null),
     pane,
     plan,
-    details: chosen === undefined ? null : { rowId: chosen.row_id, buttons, title: detailsTitle(chosen), sections: detailSections(pane.table, index, setup, now_ms) },
+    details: detailsOf(view, pane.table, selection.chosen),
     events: collected ? { title: cardTitle("EVENTS", null), lines: eventsOf(snapshot, setup, now_ms, ids), empty: snapshot.events.length === 0 ? seg("No starts or exits since TTAM opened.", "shade") : null } : null,
     timeline: timelinePane(pane.table, asked.timeline === true),
     pauses: pausesPane(pane.table, setup, asked.pauses === true),

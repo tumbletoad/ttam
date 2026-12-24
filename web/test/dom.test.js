@@ -8,7 +8,7 @@ import { topBar } from "../bar.js";
 import { createDom } from "../dom.js";
 import { read, readSetup, readSnapshotAnswer } from "../reader.js";
 import { NOTHING } from "../selection.js";
-import { present } from "../view.js";
+import { detailsOf, present } from "../view.js";
 import { SHOWN } from "../agents.js";
 import { SETUP, START_MS, fixture, snapshotBody } from "./fakes.js";
 
@@ -571,6 +571,43 @@ test("a chosen row is marked, Tab lands on it, and DETAILS shows it until it is 
   show(START_MS, 1, { focus: "codex-work-bluetooth", chosen: null });
   assert.equal(at.detailsPane.hidden, true);
   assert.equal(byRowId(at.agents).get("codex-work-bluetooth")?.dataset["chosen"], undefined);
+});
+
+test("moving between refreshes keeps a single Tab stop and shows the chosen session's actions", () => {
+  const { dom, at, setup } = page();
+  const body = JSON.parse(snapshotBody({ captured_at_ms: START_MS }));
+  const [yes, no, third] = body.snapshot.agents;
+  yes.actions = ["end"];
+  no.actions = [];
+  const line = readSnapshotAnswer(JSON.stringify(body));
+  assert.ok(line.ok);
+  /** @type {import("../client.js").View} */
+  const view = { state: "live", actions: true, line: line.value, setup: { ...setup, graceful: true }, now_ms: START_MS };
+  const text = present(view, () => 0);
+  assert.ok(text.pane);
+  const { table } = text.pane;
+  dom.render(text, NOTHING);
+  const rows = byRowId(at.agents);
+  let before = NOTHING;
+  /** @param {string} focus @param {string | null} chosen */
+  function move(focus, chosen) {
+    const next = { focus, chosen };
+    dom.select(before, next, text.ids, detailsOf(view, table, chosen));
+    before = next;
+    for (const [id, row] of rows) {
+      assert.equal(row.attributes["tabindex"], id === focus ? "0" : "-1");
+      assert.equal(row.attributes["aria-selected"], String(id === chosen));
+      assert.equal(row.dataset["chosen"] !== undefined, id === chosen);
+    }
+  }
+  move(yes.row_id, yes.row_id);
+  move(no.row_id, yes.row_id);
+  assert.equal(at.endForce.hidden, false);
+  move(third.row_id, no.row_id);
+  assert.equal(at.endOpen.textContent, "Check if TTAM can end it…");
+  assert.equal(at.endForce.hidden, true);
+  move(yes.row_id, null);
+  assert.equal(at.detailsPane.hidden, true);
 });
 
 test("when Force goes away, focus follows it to the remaining check only if Force had focus", () => {
