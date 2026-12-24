@@ -57,7 +57,7 @@ fn unknowns() -> Snapshot {
     }
     {
         let a = agent(&mut s, "claude-ttam-ui-general");
-        a.agent_type = Some(a.name.clone());
+        a.agent_type = Some(format!("{}\u{200f}", a.name));
     }
     agent(&mut s, "codex-personal-garden").profile = "Codex Default".into();
     {

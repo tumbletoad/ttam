@@ -243,9 +243,7 @@ impl Marks {
 /// in a folder's name, would break the line that shows it, and a long path
 /// keeps its beginning and its end.
 fn shown(name: &mut String) {
-    if name.contains(|c: char| c.is_control() || c == '\u{2028}' || c == '\u{2029}') {
-        *name = crate::model::clean_text(name);
-    }
+    *name = crate::model::line_text(name);
     // A character takes at least a byte.
     let count = if name.len() > SUBJECT_MAX {
         name.chars().count()
@@ -971,7 +969,7 @@ mod tests {
     #[test]
     fn a_subject_is_shown_on_one_line_and_bounded() {
         let mut marks = Marks::default();
-        let odd = Path::new("/srv/share/a\nline\u{7f}\u{2028}.codex");
+        let odd = Path::new("/srv/share/a\nline\u{202e}\u{7f}\u{2028}.codex");
         marks.enter(Some(Subject::Folder(odd)));
         let stall = marks.stall(Duration::ZERO, Instant::now()).unwrap();
         assert!(

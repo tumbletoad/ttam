@@ -101,6 +101,10 @@ fn cases() -> Vec<Case> {
         filtered("a filter that finds sessions and subagents", "gpt WORKING"),
         filtered("a filter that finds subagents alone", "haiku low scout"),
         filtered("a filter that finds nothing", "zz"),
+        Case {
+            filter: "cu\u{2069}t",
+            ..case("a filter that finds a name as shown", "written", NOW, 0)
+        },
     ]
 }
 

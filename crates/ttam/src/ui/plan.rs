@@ -9,7 +9,7 @@ pub(super) mod details;
 pub(super) mod group;
 
 use super::{
-    text::{Seg, age, clean, grouped_digits, seg, tw, whole_percent},
+    text::{Seg, age, clean, grouped_digits, line_of, said, seg, tw, whole_percent},
     theme::{Role, Theme},
 };
 use ttam_core::model::{
@@ -32,7 +32,7 @@ fn home_name(provider: Provider, label: &str) -> String {
     if provider.is_default_label(label) {
         return provider.spec().product.into();
     }
-    let label = clean(label.trim());
+    let label = line_of(label);
     if provider.label_rest(&label) == label {
         format!("{} · {label}", provider.label())
     } else {
@@ -76,11 +76,7 @@ pub(super) fn period_name(period: &Period) -> String {
         WindowKind::Session => "5h".into(),
         WindowKind::Weekly => "week".into(),
         WindowKind::Monthly => "month".into(),
-        WindowKind::Other => period
-            .label
-            .as_deref()
-            .map(|label| clean(label.trim()))
-            .filter(|label| !label.is_empty())
+        WindowKind::Other => said(period.label.as_deref())
             .or_else(|| period.minutes.filter(|&m| m > 0).map(window_label))
             .unwrap_or_else(|| "other".into()),
     }
@@ -135,7 +131,7 @@ pub(super) fn period_text(account: &AccountUsage, window: &UsageWindow) -> Strin
 }
 
 pub(super) fn scope_of(window: &UsageWindow) -> Option<String> {
-    window.scope.as_deref().map(|scope| clean(scope.trim()))
+    window.scope.as_deref().map(line_of)
 }
 
 /// The scopes of an account's windows, first seen first, one per scope.
@@ -250,7 +246,7 @@ fn window_label(minutes: u64) -> String {
 }
 
 pub(super) fn limit_text(reason: &str) -> String {
-    let reason = clean(reason.trim());
+    let reason = line_of(reason);
     match Period::named_by(&reason) {
         Some(period) if period == Period::WEEK => "weekly limit".into(),
         Some(_) => "5h limit".into(),
@@ -356,9 +352,7 @@ pub(super) fn unusable_text(account: &AccountUsage, why: Unusable) -> String {
     match why {
         Unusable::Expired => clean(&ttam_core::token_usage::expired_clause(reason)),
         Unusable::Unnamed => "sign-in names no account, so it is not asked".into(),
-        Unusable::NotReadHere | Unusable::Overridden => {
-            clean(reason.unwrap_or(NOT_READ_HERE).trim())
-        }
+        Unusable::NotReadHere | Unusable::Overridden => line_of(reason.unwrap_or(NOT_READ_HERE)),
     }
 }
 
@@ -739,7 +733,7 @@ impl ResetsCell {
 
 /// The extra usage item: `on`, `off` or the share used.
 pub(super) fn extra_cell(account: &AccountUsage) -> Option<String> {
-    let extra = clean(account.status.extra_usage.as_deref()?.trim());
+    let extra = line_of(account.status.extra_usage.as_deref()?);
     let short = extra.strip_prefix("extra usage ").unwrap_or(&extra);
     let text = match short {
         "enabled" => "on",

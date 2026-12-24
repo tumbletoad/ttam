@@ -8,7 +8,7 @@ use super::{
     settings::SettingsPage,
     start_kill,
     table::Window,
-    text::Spinner,
+    text::{Spinner, line_of},
     theme::{Role, Theme},
     view::{View, matching_agent},
 };
@@ -742,7 +742,7 @@ impl UiState {
             match key.code {
                 KeyCode::Enter => {
                     self.searching = false;
-                    self.filter = self.filter.trim().into();
+                    self.filter = line_of(&self.filter);
                 }
                 KeyCode::Esc => {
                     self.searching = false;

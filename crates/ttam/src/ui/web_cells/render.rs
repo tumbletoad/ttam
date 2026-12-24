@@ -15,7 +15,7 @@ use crate::ui::{
     stale_after,
     summary::summary,
     table::{Piece, cell, column_header, group_heading, host_line},
-    text::{Align, Seg, clean, no_sessions, seg, truncate},
+    text::{Align, Seg, line_of, no_sessions, seg, truncate},
     theme::{Palette, Role, Theme},
     timeline,
     view::{Row, Shown, View},
@@ -348,7 +348,7 @@ fn details_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
                     json!({ "title": section.title, "fields": fields })
                 })
                 .collect();
-            let title = card_title(t, "DETAILS", Some(truncate(&clean(&agent.name), 40)));
+            let title = card_title(t, "DETAILS", Some(truncate(&line_of(&agent.name), 40)));
             json!({ "row_id": agent.id, "title": segs_value(&title, t), "sections": sections })
         })
         .collect()

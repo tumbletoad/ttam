@@ -4,7 +4,7 @@
 // nothing is cut. app.css sizes the columns, cuts their text and leaves
 // columns out on a narrow page; CONTEXT and LAST also carry the short form a
 // narrow table shows.
-import { age, ageCells, blank, bytes, clean, contextShare, f32, fixed, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, takeWidth, tokens, toolLabel, trim } from "./cells.js";
+import { age, ageCells, blank, bytes, clean, contextShare, f32, fixed, lineOf, percent, plural, said, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, takeWidth, tokens, toolLabel, trim } from "./cells.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").Snapshot} Snapshot */
@@ -171,7 +171,7 @@ export function isDefaultLabel(provider, label) {
  */
 export function homeName(provider, label) {
   if (isDefaultLabel(provider, label)) return provider.product;
-  const cleaned = clean(trim(label));
+  const cleaned = lineOf(label);
   return labelRest(provider.label, cleaned) === cleaned ? `${provider.label} · ${cleaned}` : cleaned;
 }
 
@@ -186,13 +186,13 @@ export function labelRest(label, name) {
 }
 
 /**
- * Whether every word of `query` is somewhere in what an agent's record or its
+ * Whether every one of `words` is somewhere in what an agent's record or its
  * row says (crates/ttam/src/ui/view.rs, matches_filter).
  * @param {Agent} agent @param {Shown} shown @param {string} provider Its label. @param {readonly string[]} words
  */
 function matches(agent, shown, provider, words) {
   const { model, last_tool: tool, failure, surface } = agent;
-  const said = [
+  return matchesWords(words, [
     agent.name,
     provider,
     agent.profile,
@@ -213,8 +213,15 @@ function matches(agent, shown, provider, words) {
     tool === null ? null : toolLabel(tool),
     failure === null ? null : failureLabel(failure),
     asksOf(agent),
-  ];
-  const text = said.map((part) => part ?? "").join(" ").toLowerCase();
+  ]);
+}
+
+/** Text as a filter compares it: what a line shows of it, in lower case. @param {string} text */
+const asShown = (text) => clean(text).toLowerCase();
+
+/** Whether every one of `words`, a table's, is somewhere in what `said` shows. @param {readonly string[]} words @param {readonly (string | number | null | undefined)[]} said */
+export function matchesWords(words, said) {
+  const text = asShown(said.join(" "));
   return words.every((word) => text.includes(word));
 }
 
@@ -334,7 +341,7 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs, filter = "") {
     return own !== null && parent !== undefined && surfaceText(agentAt(parent).surface) === own ? null : own;
   });
 
-  const words = filter.toLowerCase().split(/\p{White_Space}+/u).filter((word) => word !== "");
+  const words = asShown(filter).split(/\p{White_Space}+/u).filter((word) => word !== "");
   const found = new Set(agents.flatMap((agent, index) => (words.length === 0 || matches(agent, /** @type {Shown} */ (shown[index]), providerOf(providers, agent.provider).label, words) ? [index] : [])));
   /** Those above a match in its home's tree, which show where it belongs. @type {Set<number>} */
   const parentsOnly = new Set();
@@ -541,19 +548,22 @@ function planOf(table, atMs) {
 
 /** A row's name, after its kind for a subagent whose kind says more. @param {Agent} agent @param {number} depth */
 export function nameText(agent, depth) {
-  const name = clean(trim(agent.name));
-  const kind = agent.agent_type === null ? null : trim(agent.agent_type);
-  return depth > 0 && kind !== null && kind !== "" && kind !== name ? `${clean(kind)} · ${name}` : name;
+  const name = lineOf(agent.name);
+  const kind = said(agent.agent_type);
+  return depth > 0 && kind !== null && kind !== name ? `${kind} · ${name}` : name;
 }
 
 /** A model and its effort. @param {Agent} agent @param {string} model */
-const modelText = ({ effort }, model) => (effort === null || trim(effort) === "" ? shortModel(model) : `${shortModel(model)}·${shortEffort(effort)}`);
+function modelText(agent, model) {
+  const effort = shortEffort(agent.effort);
+  return effort === null ? shortModel(model) : `${shortModel(model)}·${effort}`;
+}
 
 /** The agent's name behind its place in the tree; it recedes for a stopped one, and for one that only shows where a match belongs. @param {Table} table @param {TreeRow} row @returns {Seg[]} */
 export function nameSegs(table, row) {
   const agent = /** @type {Agent} */ (table.snapshot.agents[row.index]);
   const segs = [seg(treePrefix(row), "track", row.depth === 0 ? "drawn" : "as:subagent")];
-  const name = clean(trim(agent.name));
+  const name = lineOf(agent.name);
   const text = nameText(agent, row.depth);
   if (text !== name) {
     segs.push(seg(text.slice(0, -name.length - " · ".length), providerRole(agent.provider)), seg(" · ", "dim"));
@@ -731,7 +741,8 @@ function cellOf(table, plan, row, column, at) {
       if (agent.model === null) return left(dash());
       const role = stopped ? "dim" : "accent";
       const segs = [seg(shortModel(agent.model), role)];
-      if (agent.effort !== null && trim(agent.effort) !== "") segs.push(seg("·", "dim"), seg(shortEffort(agent.effort), role));
+      const effort = shortEffort(agent.effort);
+      if (effort !== null) segs.push(seg("·", "dim"), seg(effort, role));
       return left(segs);
     }
     case "cpu": {
@@ -841,7 +852,7 @@ export function agentsPane(snapshot, setup, atMs, still = false, usages = new Ma
   });
   const labels = setup.providers.map((p) => p.label);
   const named = labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`;
-  const none = snapshot.agents.length === 0 ? `No ${named} session found.` : `No sessions match "${clean(trim(filter))}".`;
+  const none = snapshot.agents.length === 0 ? `No ${named} session found.` : `No sessions match "${lineOf(filter)}".`;
   const parents = table.parentsOnly.size;
   return {
     table,
