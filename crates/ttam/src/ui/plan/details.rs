@@ -128,6 +128,98 @@ pub(in crate::ui) fn writers(joint: &Account<'_>, s: &Snapshot) -> Option<String
     Some(said)
 }
 
+/// How long ago `at` was, and when.
+fn ago(at: u64, at_ms: u64, moment: &dyn Fn(u64) -> String) -> String {
+    format!("{} ago ({})", age(at_ms.saturating_sub(at)), moment(at))
+}
+
+/// What a window's line says after its period: its figure, and what its mark
+/// stands for.
+fn window_text(
+    account: &AccountUsage,
+    window: Option<&UsageWindow>,
+    at_ms: u64,
+    moment: &dyn Fn(u64) -> String,
+) -> String {
+    let mut text = match (window_state(window, at_ms), window) {
+        (WindowState::Missing, _) => "no reading".to_owned(),
+        (WindowState::Invalid, _) => "unreadable percentage".to_owned(),
+        (WindowState::Reset, Some(w)) => match w.resets_at_ms {
+            Some(at) => format!(
+                "window restarted at {} · the cached figure no longer applies",
+                moment(at)
+            ),
+            None => "reset since the reading · reset time unknown".to_owned(),
+        },
+        (WindowState::Used(pct, Some(left)), Some(w)) => {
+            let mut text = format!("{} used{}", detailed_share(pct), recent_use(w));
+            if let Some(passed) = passed(w) {
+                text.push_str(&format!(", {} of the time passed", whole_share(passed)));
+            }
+            text.push_str(&format!(
+                " · resets in {} ({})",
+                age(left),
+                w.resets_at_ms.map(moment).unwrap_or_default()
+            ));
+            if let Some(out) = runs_out(account, w, at_ms) {
+                text.push_str(&format!(" · {} ({})", out.words(at_ms), moment(out.at)));
+            }
+            text
+        }
+        (WindowState::Used(pct, None), _) => {
+            format!("{} used · reset time unknown", detailed_share(pct))
+        }
+        _ => "—".to_owned(),
+    };
+    if let Some(window) = window {
+        if let Some(reason) = reached_reason(window, at_ms) {
+            text.push_str(&format!(" · limited: {}", limit_text(reason)));
+        }
+        if let Some(at) = window_lag(account, window) {
+            text.push_str(&format!(
+                " · read {}, before the account's reading",
+                ago(at, at_ms, moment)
+            ));
+        }
+    }
+    text
+}
+
+/// One home of a shared account: its own state, time and source, and what the
+/// lines of the home shown leave out.
+fn home_text(
+    joint: &Account<'_>,
+    index: usize,
+    at_ms: u64,
+    t: Theme,
+    moment: &dyn Fn(u64) -> String,
+) -> String {
+    let (home, state) = joint.homes[index];
+    let said = state.segs(None, true, t);
+    let mut parts = vec![account_name(home)];
+    parts.push(said.into_iter().map(|s| s.text).collect());
+    let at = home.observed_at_ms;
+    parts.extend(at.map(|at| format!("read {}", ago(at, at_ms, moment))));
+    parts.push(clean(&home.source));
+    if index != joint.shown {
+        parts.extend(trouble(home, at_ms, moment).map(|(_, text)| text));
+        // A note beside a reading only describes it.
+        let read = matches!(state, State::Live | State::Cached);
+        parts.extend(note_of(home).filter(|_| !read));
+        // The answer of the home shown is not said again.
+        let answer = |entry: &AccountUsage| {
+            let resets = entry.reset_credits.clone()?;
+            let count = resets.reading.map(|r| (r.available, r.next_expires_at_ms));
+            Some((count, resets.error, resets.unavailable))
+        };
+        if answer(home) != answer(joint.entry()) {
+            let resets = resets_text(home, at_ms, moment);
+            parts.extend(resets.map(|resets| format!("resets: {resets}")));
+        }
+    }
+    parts.join(" · ")
+}
+
 /// What the `U` panel says of one account: its name and plan, its state,
 /// each limit with its figure, reset and mark, who wrote on it, where the
 /// reading comes from, each home's own state, and its extras. `moment` writes
@@ -140,7 +232,6 @@ pub(in crate::ui) fn account_details(
     moment: &dyn Fn(u64) -> String,
 ) -> Vec<Detail> {
     let account = joint.entry();
-    let stamp = |at: u64| format!("{} ago ({})", age(at_ms.saturating_sub(at)), moment(at));
     let mut lines = vec![Detail::Own(vec![
         seg(joint.name(), t.s(Role::Bright)),
         seg(
@@ -166,104 +257,34 @@ pub(in crate::ui) fn account_details(
     if let Some((label, text)) = trouble(account, at_ms, moment) {
         lines.push(field(label, text, Role::Yellow));
     }
-    // A window's line: its period in the label column, then its figure and
-    // what its mark stands for.
-    let window_line = |label: String, window: Option<&UsageWindow>| {
-        let mut text = match (window_state(window, at_ms), window) {
-            (WindowState::Missing, _) => "no reading".to_owned(),
-            (WindowState::Invalid, _) => "unreadable percentage".to_owned(),
-            (WindowState::Reset, Some(w)) => match w.resets_at_ms {
-                Some(at) => format!(
-                    "window restarted at {} · the cached figure no longer applies",
-                    moment(at)
-                ),
-                None => "reset since the reading · reset time unknown".to_owned(),
-            },
-            (WindowState::Used(pct, Some(left)), Some(w)) => {
-                let mut text = format!("{} used{}", detailed_share(pct), recent_use(w));
-                if let Some(passed) = passed(w) {
-                    text.push_str(&format!(", {} of the time passed", whole_share(passed)));
-                }
-                text.push_str(&format!(
-                    " · resets in {} ({})",
-                    age(left),
-                    w.resets_at_ms.map(moment).unwrap_or_default()
-                ));
-                if let Some(out) = runs_out(account, w, at_ms) {
-                    text.push_str(&format!(" · {} ({})", out.words(at_ms), moment(out.at)));
-                }
-                text
-            }
-            (WindowState::Used(pct, None), _) => {
-                format!("{} used · reset time unknown", detailed_share(pct))
-            }
-            _ => "—".to_owned(),
-        };
-        if let Some(window) = window {
-            if let Some(reason) = reached_reason(window, at_ms) {
-                text.push_str(&format!(" · limited: {}", limit_text(reason)));
-            }
-            if let Some(at) = window_lag(account, window) {
-                text.push_str(&format!(
-                    " · read {}, before the account's reading",
-                    stamp(at)
-                ));
-            }
-        }
-        Detail::Field(label, text, Role::Text)
-    };
     for period in own_periods(account) {
         let window = window_for(account, None, &period);
-        lines.push(window_line(
-            window.map_or_else(|| period_name(&period), |w| period_text(account, w)),
-            window,
-        ));
+        let period = window.map_or_else(|| period_name(&period), |w| period_text(account, w));
+        let text = window_text(account, window, at_ms, moment);
+        lines.push(Detail::Field(period, text, Role::Text));
     }
     // A scope's name heads its windows, so the label column can name each
     // one's period however long the name is.
     for scope in scopes(account) {
         lines.push(Detail::Own(vec![seg(scope.clone(), t.s(Role::Subtle))]));
         for window in windows_of(account, Some(&scope)) {
-            lines.push(window_line(
-                format!("  {}", period_text(account, window)),
-                Some(window),
-            ));
+            let period = format!("  {}", period_text(account, window));
+            let text = window_text(account, Some(window), at_ms, moment);
+            lines.push(Detail::Field(period, text, Role::Text));
         }
     }
     if let Some(wrote) = wrote {
         lines.push(field("wrote", wrote, Role::Text));
     }
     if let Some(at) = account.observed_at_ms {
-        lines.push(field("read", stamp(at), Role::Subtle));
+        lines.push(field("read", ago(at, at_ms, moment), Role::Subtle));
     }
     lines.push(field("source", clean(&account.source), Role::Subtle));
-    // Each home of a shared account, with its own state, time and source, and
-    // what the lines of the home shown leave out.
     if joint.homes.len() > 1 {
-        let answer = |entry: &AccountUsage| {
-            let resets = entry.reset_credits.clone()?;
-            let count = resets.reading.map(|r| (r.available, r.next_expires_at_ms));
-            Some((count, resets.error, resets.unavailable))
-        };
-        for (index, &(home, home_state)) in joint.homes.iter().enumerate() {
-            let said = home_state.segs(None, true, t);
-            let mut parts = vec![account_name(home)];
-            parts.push(said.into_iter().map(|s| s.text).collect());
-            parts.extend(home.observed_at_ms.map(|at| format!("read {}", stamp(at))));
-            parts.push(clean(&home.source));
-            if index != joint.shown {
-                parts.extend(trouble(home, at_ms, moment).map(|(_, text)| text));
-                // A note beside a reading only describes it.
-                let read = matches!(home_state, State::Live | State::Cached);
-                parts.extend(note_of(home).filter(|_| !read));
-                // The same answer from two homes is said once.
-                if answer(home) != answer(account) {
-                    let resets = resets_text(home, at_ms, moment);
-                    parts.extend(resets.map(|resets| format!("resets: {resets}")));
-                }
-            }
+        for index in 0..joint.homes.len() {
             let label = if index == 0 { "homes" } else { "" };
-            lines.push(field(label, parts.join(" · "), Role::Subtle));
+            let text = home_text(joint, index, at_ms, t, moment);
+            lines.push(field(label, text, Role::Subtle));
         }
     }
     // The field label already names them.
@@ -656,6 +677,17 @@ mod tests {
         // One answer is said once.
         rows[0].reset_credits = Some(read(1, 70_000));
         assert_eq!(usage_text(&rows).matches("1 available").count(), 1);
+        // A note beside a home's reading only describes it.
+        rows[0].status = Default::default();
+        rows[0].note = Some("Synthetic note.".into());
+        assert!(!usage_text(&rows).contains("Synthetic note."));
+        rows[0].observed_at_ms = None;
+        rows[0].windows.clear();
+        said(&rows, " · Synthetic note.\n");
+        // The home shown says its own error once, above the homes.
+        rows[1].status.error = Some("interrupted".into());
+        said(&rows, "\nerror     interrupted\n");
+        assert_eq!(usage_text(&rows).matches("interrupted").count(), 1);
     }
 
     #[test]
