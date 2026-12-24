@@ -28,6 +28,19 @@ fn demo_json_is_a_versioned_snapshot_without_live_data() {
     assert!(unsafe_found.is_empty(), "{unsafe_found:?}");
     let agents = value["agents"].as_array().unwrap();
     assert_eq!(agents.len(), 17);
+    let actions = |id: &str| &agents.iter().find(|row| row["row_id"] == id).unwrap()["actions"];
+    for id in ["claude-ttam-ui", "codex-personal-garden", "agy-uploader"] {
+        assert_eq!(actions(id), &serde_json::json!(["end"]), "{id}");
+    }
+    for id in [
+        "claude-ttam-ui-explore",
+        "codex-work-api",
+        "codex-work-api-explorer",
+        "agy-atlas",
+        "agy-atlas-reviewer",
+    ] {
+        assert_eq!(actions(id), &serde_json::json!([]), "{id}");
+    }
     assert_eq!(value["homes"].as_array().unwrap().len(), 4);
     assert!(agents.iter().all(|a| a["owner"]["started"].is_string()));
     assert!(

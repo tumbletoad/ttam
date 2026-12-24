@@ -162,6 +162,18 @@ export const documents = {
           }
         ]
       },
+      "RowAction": {
+        "anyOf": [
+          {
+            "enum": [
+              "end"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "Liveness": {
         "anyOf": [
           {
@@ -417,6 +429,7 @@ export const documents = {
           "conversation",
           "child_id",
           "liveness",
+          "actions",
           "name",
           "owner",
           "shared_with",
@@ -478,6 +491,12 @@ export const documents = {
           },
           "liveness": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Liveness"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/RowAction"
+            }
           },
           "name": {
             "type": "string"
@@ -1541,6 +1560,7 @@ export const refs = {
   "DecimalU64": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/DecimalU64",
   "Provider": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Provider",
   "RowKind": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/RowKind",
+  "RowAction": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/RowAction",
   "Liveness": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Liveness",
   "Activity": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Activity",
   "TurnFailure": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/TurnFailure",

@@ -54,6 +54,9 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [
+        "end"
+      ],
       "name": "ttam-ui",
       "owner": {
         "pid": 41230,
@@ -150,6 +153,7 @@
       },
       "child_id": "a0000e0a3dcc1daef",
       "liveness": "reported",
+      "actions": [],
       "name": "Audit renderer parity",
       "owner": {
         "pid": 41230,
@@ -214,6 +218,7 @@
       },
       "child_id": "a00003eb7c34ea1e2",
       "liveness": "reported",
+      "actions": [],
       "name": "scan fixtures",
       "owner": {
         "pid": 41230,
@@ -278,6 +283,7 @@
       },
       "child_id": "a0000a3482957b408",
       "liveness": "reported",
+      "actions": [],
       "name": "Check resize behaviour",
       "owner": {
         "pid": 41230,
@@ -343,6 +349,9 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [
+        "end"
+      ],
       "name": "dev-72",
       "owner": {
         "pid": 3812,
@@ -408,6 +417,9 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [
+        "end"
+      ],
       "name": "sdk-docs-6f",
       "owner": {
         "pid": 5520,
@@ -500,6 +512,9 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [
+        "end"
+      ],
       "name": "notes",
       "owner": {
         "pid": 5120,
@@ -564,6 +579,9 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [
+        "end"
+      ],
       "name": "dev-72",
       "owner": {
         "pid": 6001,
@@ -636,6 +654,9 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [
+        "end"
+      ],
       "name": "Garden planner",
       "owner": {
         "pid": 9001,
@@ -704,6 +725,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "API documentation",
       "owner": {
         "pid": 7801,
@@ -804,6 +826,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Map endpoints",
       "owner": {
         "pid": 7801,
@@ -868,6 +891,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Debug Bluetooth pairing",
       "owner": {
         "pid": 7700,
@@ -932,6 +956,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Release checklist",
       "owner": {
         "pid": 7700,
@@ -1000,6 +1025,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Old migration plan",
       "owner": {
         "pid": 7700,
@@ -1065,6 +1091,9 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [
+        "end"
+      ],
       "name": "Fix the flaky upload test",
       "owner": {
         "pid": 8420,
@@ -1181,6 +1210,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Port the tile cache to Rust",
       "owner": {
         "pid": 8810,
@@ -1282,6 +1312,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Review the cache eviction",
       "owner": {
         "pid": 8810,

@@ -232,6 +232,7 @@ impl Pass<'_> {
             conversation,
             child_id: None,
             liveness: Liveness::Confirmed,
+            actions: &[],
             name: String::new(),
             owner: owner.owner,
             shared_with: None,

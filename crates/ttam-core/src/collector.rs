@@ -394,6 +394,11 @@ impl Collector {
                 self.sign_ins.signed_in_since(provider, home)
             },
         );
+        if let Some(lineage) = process_snapshot.lineage.as_deref()
+            && crate::platform::ending_supported()
+        {
+            crate::kill::list_actions(&mut snapshot, lineage);
+        }
         snapshot.collection_ms = began.elapsed().as_millis() as u64;
         self.settling = settles(self.generation, gap, incomplete);
         self.finished = Some(Instant::now());
