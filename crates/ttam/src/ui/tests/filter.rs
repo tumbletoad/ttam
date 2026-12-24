@@ -202,25 +202,68 @@ fn a_letter_with_ctrl_or_alt_is_no_key_in_any_part() {
         at_ms: NOW,
     };
     let (ctrl, alt) = (KeyModifiers::CONTROL, KeyModifiers::ALT);
+    // Windows reports AltGr as both.
+    let altgr = ctrl | alt;
     for part in [None, Some('/'), Some('s'), Some('?'), Some('U'), Some('E')] {
         let mut state = UiState::new();
         select(&mut state, &s, "Debug Bluetooth pairing");
         if let Some(part) = part {
             key(&mut state, &s, KeyCode::Char(part));
         }
-        for c in (' '..='~').filter(|&c| c != 'c') {
-            for held in [ctrl, alt] {
+        for c in ' '..='~' {
+            for held in [ctrl, alt, altgr] {
+                let quits = matches!(c, 'c' | 'C') && held.contains(ctrl);
+                let types = held == altgr && (part == Some('/') || !c.is_ascii_alphabetic());
+                if quits || types {
+                    continue;
+                }
                 let result = state.key(KeyEvent::new(KeyCode::Char(c), held), &s, &keys);
                 assert_eq!(result, InputResult::Ignored, "{part:?} {held:?} {c}");
             }
         }
     }
-    // Windows reports AltGr as both.
     let mut state = UiState::new();
-    for c in ['/', '@'] {
-        state.key(KeyEvent::new(KeyCode::Char(c), ctrl | alt), &s, &keys);
+    for c in ['/', '@', 'a'] {
+        state.key(KeyEvent::new(KeyCode::Char(c), altgr), &s, &keys);
     }
-    assert_eq!(state.filter, "@");
+    assert_eq!(state.filter, "@a");
+}
+
+/// Windows reports a letter as Caps Lock and Shift make it, also with Ctrl.
+/// Ctrl+Shift+C copies in many terminals.
+#[test]
+fn ctrl_c_quits_with_caps_lock_on_too() {
+    let s = demo();
+    let keys = KeyContext {
+        view: &ctx(Palette::Dark, false),
+        refresh: None,
+        at_ms: NOW,
+    };
+    let ctrl = KeyModifiers::CONTROL;
+    let press = |c, held| UiState::new().key(KeyEvent::new(KeyCode::Char(c), held), &s, &keys);
+    assert_eq!(press('c', ctrl), InputResult::Quit);
+    assert_eq!(press('C', ctrl), InputResult::Quit);
+    let copy = ctrl | KeyModifiers::SHIFT;
+    assert_eq!(press('C', copy), InputResult::Ignored);
+}
+
+#[test]
+fn an_arrow_with_ctrl_still_moves() {
+    let s = demo();
+    let keys = KeyContext {
+        view: &ctx(Palette::Dark, false),
+        refresh: None,
+        at_ms: NOW,
+    };
+    let mut state = UiState::new();
+    select(&mut state, &s, "Debug Bluetooth pairing");
+    let before = state.selected_id.clone();
+    state.key(
+        KeyEvent::new(KeyCode::Down, KeyModifiers::CONTROL),
+        &s,
+        &keys,
+    );
+    assert_ne!(state.selected_id, before);
 }
 
 #[test]

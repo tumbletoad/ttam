@@ -723,17 +723,23 @@ impl UiState {
         if let Some(dialog) = self.kill.take() {
             return self.kill_key(dialog, key, at_ms, received);
         }
-        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        // Windows reports Ctrl-C as `C` while Caps Lock is on.
+        if matches!(key.code, KeyCode::Char('c' | 'C'))
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::SHIFT)
+        {
             return InputResult::Quit;
         }
         // Another letter with Ctrl or Alt is no key of TTAM. Windows reports
         // AltGr as both, and many layouts need it for characters such as \.
         let chord = KeyModifiers::CONTROL | KeyModifiers::ALT;
-        if matches!(key.code, KeyCode::Char(_))
+        if let KeyCode::Char(c) = key.code
             && key.modifiers.intersects(chord)
-            && !key.modifiers.contains(chord)
         {
-            return InputResult::Ignored;
+            let altgr = key.modifiers.contains(chord);
+            if !altgr || (c.is_ascii_alphabetic() && !self.taking_text()) {
+                return InputResult::Ignored;
+            }
         }
         let quit = key.code == KeyCode::Char('q') && !self.taking_text();
         // A key read while the frame was missing can arrive after the next draw.
