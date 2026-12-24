@@ -323,6 +323,22 @@ mod tests {
     }
 
     #[test]
+    fn one_spare_cell_can_keep_a_branch_visible() {
+        let mut table = Folders::default();
+        table.put(["~/api"; 2].map(str::to_owned), Some("main"));
+        assert_eq!(table.least(19), 10);
+
+        let path = "~/dev/warehouse";
+        let branch = "release候補";
+        table.put([path; 2].map(str::to_owned), Some(branch));
+        // The next character needs two cells. Giving up the spare one would
+        // leave too little room to show a shortened branch at all.
+        assert_eq!(said(&table, path, branch, 19), "warehouse release…");
+        assert_eq!(said(&table, path, branch, 18), "~/dev/warehouse …");
+        assert_eq!(table.least(19), 19);
+    }
+
+    #[test]
     fn a_folder_gives_its_parents_up_for_its_branch() {
         let paths = [
             "~/Dev/api",
