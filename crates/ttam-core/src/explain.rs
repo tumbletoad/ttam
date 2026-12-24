@@ -34,7 +34,7 @@ pub fn report(snapshot: &Snapshot, verdicts: &[Verdict], filter: Option<&str>) -
 }
 
 /// The explain detail that says which evidence named a row's surface.
-pub fn surface_detail(agent: &crate::model::Agent) -> String {
+fn surface_detail(agent: &crate::model::Agent) -> String {
     match (&agent.surface, &agent.surface_source) {
         (Some(surface), Some(source)) => format!("surface {surface} ({source})"),
         (Some(surface), None) => format!("surface {surface} (source unknown)"),

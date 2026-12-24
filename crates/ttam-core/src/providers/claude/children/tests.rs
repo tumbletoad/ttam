@@ -635,11 +635,19 @@ fn workflow_progress_phase_items_do_not_hide_running_members() {
 }
 
 #[test]
-fn unchanged_terminal_history_is_not_reread_and_rewrites_are() {
+fn an_unchanged_summary_is_not_reread_and_a_rewrite_is() {
     let f = Fixture::new();
     let started = "{\"type\":\"started\",\"key\":\"one\",\"agentId\":\"child\"}
 ";
     let summary = f.session.join("workflows/run-one.json");
+    // Same length and mtime: what was read is used without a read, so even
+    // unreadable bytes are not parsed.
+    let spoil = || {
+        let before = fs::metadata(&summary).unwrap();
+        fs::write(&summary, "x".repeat(before.len() as usize)).unwrap();
+        let file = fs::File::options().write(true).open(&summary).unwrap();
+        file.set_modified(before.modified().unwrap()).unwrap();
+    };
     let mut collector = ClaudeCollector::new();
     f.workflow("completed", started);
     assert_eq!(f.collect(&mut collector).agents.len(), 1);
@@ -647,17 +655,7 @@ fn unchanged_terminal_history_is_not_reread_and_rewrites_are() {
         collector.parsed.get(&summary),
         Some((_, Parsed::Terminal, _))
     ));
-    // Same length and mtime: the cached terminal state is used without a
-    // read, so even unreadable bytes are not parsed.
-    let modified = fs::metadata(&summary).unwrap().modified().unwrap();
-    let len = fs::metadata(&summary).unwrap().len() as usize;
-    fs::write(&summary, "x".repeat(len)).unwrap();
-    fs::File::options()
-        .write(true)
-        .open(&summary)
-        .unwrap()
-        .set_modified(modified)
-        .unwrap();
+    spoil();
     let result = f.collect(&mut collector);
     assert_eq!(result.agents.len(), 1);
     assert!(
@@ -679,6 +677,57 @@ fn unchanged_terminal_history_is_not_reread_and_rewrites_are() {
         collector.parsed.get(&summary),
         Some((_, Parsed::Summary(_), _))
     ));
+    spoil();
+    assert_eq!(f.collect(&mut collector).agents.len(), 2);
+}
+
+/// The second pass knows from the first that the child has finished.
+#[test]
+fn a_finished_child_is_told_as_history_in_every_pass() {
+    let f = Fixture::new();
+    f.native("done", None, 1500, true);
+    let mut collector = ClaudeCollector::new();
+    for _ in 0..2 {
+        let result = f.collect(&mut collector);
+        assert_eq!(result.agents.len(), 1);
+        let told = "1 finished native child runs are history, not live agents";
+        assert!(result.verdicts.iter().any(|v| v.reason == told));
+    }
+}
+
+#[test]
+fn a_file_among_the_workflow_runs_is_no_run() {
+    let f = Fixture::new();
+    let runs = f.session.join("subagents/workflows");
+    fs::create_dir_all(&runs).unwrap();
+    fs::write(runs.join("notes"), "synthetic").unwrap();
+    let result = f.collect(&mut ClaudeCollector::new());
+    let about_runs = result.verdicts.iter().filter(|v| v.subject.contains("run"));
+    assert_eq!(about_runs.count(), 0, "{:?}", result.verdicts);
+}
+
+/// Without a look for the summary nothing says whether the run has ended.
+#[cfg(unix)]
+#[test]
+fn a_run_whose_summary_cannot_be_looked_for_shows_no_member() {
+    let f = Fixture::new();
+    let journal = format!("{LAUNCHED}{}", started("child"));
+    f.unsummarized("run-one", &journal, &[("child", 1600, 1700)]);
+    let mut collector = ClaudeCollector::new();
+    assert_eq!(f.collect(&mut collector).agents.len(), 2);
+    // A file in the place of the directory of summaries.
+    fs::write(f.session.join("workflows"), "synthetic").unwrap();
+    let result = f.collect(&mut collector);
+    assert_eq!(result.agents.len(), 1);
+    let told = "whether this run has a summary could not be checked";
+    assert!(result.verdicts.iter().any(|v| v.reason == told));
+    // It keeps its turn before more changed files than a pass reads.
+    fs::remove_file(f.session.join("workflows")).unwrap();
+    f.workflow("running", &journal);
+    for n in 0..2 * super::super::read::MAX_FILES {
+        f.native(&format!("k{n:03}"), None, 1500, true);
+    }
+    assert_eq!(f.collect(&mut collector).agents.len(), 2);
 }
 
 #[test]
