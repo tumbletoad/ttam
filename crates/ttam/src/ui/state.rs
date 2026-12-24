@@ -563,8 +563,7 @@ impl UiState {
         if !matches!(
             (self.panel, panel),
             (Panel::Projects(_), Panel::Projects(_))
-        ) || !self.projects.sessions()
-        {
+        ) {
             self.projects = projects::Cursor::default();
         }
         if !matches!(
@@ -771,12 +770,17 @@ impl UiState {
                         self.panel = Panel::None;
                     }
                 }
-                KeyCode::Enter | KeyCode::Esc
-                    if matches!(self.panel, Panel::Projects(_))
-                        && (key.code == KeyCode::Enter || self.projects.sessions()) =>
+                KeyCode::Enter if matches!(self.panel, Panel::Projects(_)) => {
+                    let view = View::build(snapshot, &self.filter, at_ms);
+                    if let Some(id) = self.projects.enter(&view) {
+                        self.select(Some(id));
+                        self.panel = Panel::None;
+                    }
+                }
+                KeyCode::Esc
+                    if matches!(self.panel, Panel::Projects(_)) && self.projects.sessions() =>
                 {
-                    self.projects.enter();
-                    self.panel_scroll = PanelScroll::default();
+                    self.projects.back();
                 }
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
                 KeyCode::Left | KeyCode::Right if self.panel == Panel::Details => {
@@ -814,7 +818,7 @@ impl UiState {
                     });
                 }
                 KeyCode::Char('u') => self.request_refresh(keys),
-                code if matches!(self.panel, Panel::Projects(_)) && !self.projects.sessions() => {
+                code if matches!(self.panel, Panel::Projects(_)) => {
                     let Some(step) = Scroll::from_key(code) else {
                         return InputResult::Ignored;
                     };

@@ -21,4 +21,4 @@
  │     15m  ━━━━━━━━━  28%    3.1k       0  ▼ ended     9m  Antigravity  Draft the tile format n… │ 
  │                                                                                                │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  q quit  ↑↓ scroll  PgUp PgDn page  Esc back  Tab by WROTE  Shift+Tab by WAITED  ? help   ◐ 2 gaps 
+  q quit  ↑↓ pick  PgUp PgDn page  Esc back  Tab by WROTE  Shift+Tab by WAITED  ? help    ◐ 2 gaps  

@@ -16,6 +16,7 @@ import { addEnded, addHour, countedIn, together, totalsOf } from "./timeline.js"
 /**
  * @typedef {object} Project
  * @property {string} key
+ * @property {string | null} row_id The live session if it matches the AGENTS filter.
  * @property {import("./wire.js").Agent | import("./wire.js").EndedSession | null} session The contributing session in a single project's list, null in the overview.
  * @property {string | null} folder Null where none is recorded.
  * @property {number} sessions
@@ -57,7 +58,7 @@ function projectsOf(table, atMs, picked) {
     const group = folderKey(folder);
     if (picked !== null && group !== picked) return null;
     const key = picked === null ? group : `session ${session.row_id}`;
-    const project = projects.get(key) ?? { key, folder, session: picked === null ? null : session, sessions: 0, ended: 0, endedAgo: Infinity, spent: together(), state: null };
+    const project = projects.get(key) ?? { key, folder, row_id: null, session: picked === null ? null : session, sessions: 0, ended: 0, endedAgo: Infinity, spent: together(), state: null };
     projects.set(key, project);
     return project;
   };
@@ -68,6 +69,7 @@ function projectsOf(table, atMs, picked) {
     project.state = project.state === null ? state : joined(project.state, state);
     if (index !== root) return;
     project.sessions += 1;
+    if (project.session && table.found.has(index)) project.row_id = project.session.row_id;
     addHour([project.spent, all], table, index);
   });
   for (const session of ended) {
@@ -134,7 +136,7 @@ export function projectsPane(table, home, atMs, order = "worked", open = true, p
   const columns = columnsOf(order, showing !== null);
   const pane = { title: cardTitle("PROJECTS", "the last hour"), head: sumsOf(projects, all), order, columns, showing, rows: [] };
   if (!open) return pane;
-  const rows = projects.sort(byAmount(order)).map(({ key, session, folder, sessions, ended, endedAgo, spent, state }) => {
+  const rows = projects.sort(byAmount(order)).map(({ key, row_id, session, folder, sessions, ended, endedAgo, spent, state }) => {
     const { worked, waited, wrote } = totalsOf(spent);
     const name = [session ? seg(clean(session.name.trim()), "bright") : path(folder)];
     /** @type {Record<string, Seg[]>} */
@@ -150,7 +152,7 @@ export function projectsPane(table, home, atMs, order = "worked", open = true, p
       name,
     };
     const prefix = session && state === null ? seg("ended ", "dim") : undefined;
-    return { key, cells: columns.map(({ id }) => cells[id] ?? []), whole: name, prefix };
+    return { key, row_id, cells: columns.map(({ id }) => cells[id] ?? []), whole: name, prefix };
   });
   return { ...pane, rows };
 }

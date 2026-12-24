@@ -188,7 +188,7 @@ export function createDom(doc, at) {
     node.replaceChildren(...segs.map((seg) => span(seg)));
     return node;
   };
-  /** What a row of TIMELINE or PAUSES names, as the button that leads to its session. Tab stops at the `first` one. @param {string} id @param {string} row @param {readonly Seg[]} name @param {boolean} first */
+  /** What a row of TIMELINE, PAUSES or PROJECTS names, as the button that leads to its session. Tab stops at the `first` one. @param {string} id @param {string} row @param {readonly Seg[]} name @param {boolean} first */
   const leading = (id, row, name, first) => {
     const button = holding("button", "leads", name);
     button.id = id;
@@ -804,10 +804,11 @@ export function createDom(doc, at) {
       node.replaceChildren(...cells);
       return node;
     };
+    const first = project === null ? 0 : text?.rows.findIndex(({ row_id }) => row_id != null);
     /** @type {Child[]} */
-    const children = (text?.rows ?? []).map(({ key, cells, whole, prefix }, atRow) => ({
+    const children = (text?.rows ?? []).map(({ key, row_id, cells, whole, prefix }, atRow) => ({
       key,
-      said: JSON.stringify([text?.order, cells, whole, prefix, name === "projects" && atRow === 0]),
+      said: JSON.stringify([text?.order, cells, whole, prefix, row_id, name === "projects" && atRow === first]),
       make: () =>
         row(
           columns.map(({ id, align }, index) => {
@@ -821,6 +822,10 @@ export function createDom(doc, at) {
               pick.dataset["folder"] = key;
               pick.setAttribute("tabindex", atRow === 0 ? "0" : "-1");
               pick.setAttribute("aria-label", `Show sessions in ${textOf(whole)}`);
+              node.replaceChildren(pick);
+            } else if (row_id != null) {
+              const pick = leading(`contributor ${key}`, row_id, segs, atRow === first);
+              pick.className += " u-lines";
               node.replaceChildren(pick);
             } else {
               const lines = holding("span", "u-lines", segs);

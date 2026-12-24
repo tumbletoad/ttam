@@ -79,35 +79,72 @@ impl Folder {
     }
 }
 
+#[derive(Debug)]
+enum Choice {
+    Folder(Folder),
+    Session { id: String, ended: bool },
+}
+
 #[derive(Default, Debug)]
 pub(super) struct Cursor {
-    picked: Option<Folder>,
-    open: bool,
+    picked: Option<Choice>,
     page: Picker,
+    /// Keep the folder and its page to return to after reading its sessions.
+    open: Option<(Folder, Picker)>,
     pub(super) has_rows: bool,
 }
 
 impl Cursor {
     pub(super) fn sessions(&self) -> bool {
-        self.open
+        self.open.is_some()
     }
 
-    pub(super) fn picked(&self) -> bool {
-        self.picked.is_some()
+    pub(super) fn folder_picked(&self) -> bool {
+        matches!(self.picked, Some(Choice::Folder(_)))
     }
 
-    pub(super) fn enter(&mut self) {
-        self.open = !self.open && self.picked();
+    pub(super) fn agent(&self, view: &View<'_>) -> Option<&str> {
+        let Choice::Session { id, ended: false } = self.picked.as_ref()? else {
+            return None;
+        };
+        view.selectable()
+            .any(|(_, row)| row == id)
+            .then_some(id.as_str())
+    }
+
+    pub(super) fn enter(&mut self, view: &View<'_>) -> Option<String> {
+        if let Some((folder, _)) = &self.open {
+            // The session may have moved, ended or left the filter since
+            // the last frame. Only its current row can receive the jump.
+            let id = self.agent(view)?;
+            self.locate(&List::of(view, Some(folder)).rows)?;
+            return Some(id.to_owned());
+        }
+        if let Some(Choice::Folder(folder)) = self.picked.take() {
+            self.open = Some((folder, std::mem::take(&mut self.page)));
+        }
+        None
+    }
+
+    pub(super) fn back(&mut self) {
+        if let Some((folder, page)) = self.open.take() {
+            self.picked = Some(Choice::Folder(folder));
+            self.page = page;
+        }
     }
 
     fn locate(&self, rows: &[Project<'_>]) -> Option<usize> {
         let picked = self.picked.as_ref()?;
-        rows.iter()
-            .position(|row| *picked == Folder::of(row.folder))
+        rows.iter().position(|row| match picked {
+            Choice::Folder(folder) => *folder == Folder::of(row.folder),
+            Choice::Session { id, ended } => {
+                *ended == (row.ended > 0) && row.session.is_some_and(|session| session.id == id)
+            }
+        })
     }
 
     pub(super) fn step(&mut self, view: &View<'_>, size: Option<Size>, order: Order, step: Scroll) {
-        let mut list = List::of(view, None);
+        let mut list = List::showing(view, self);
         if list.rows.is_empty() {
             *self = Self::default();
             return;
@@ -117,7 +154,14 @@ impl Cursor {
         let next = self
             .page
             .step(view, size, false, list.rows.len(), picked, step);
-        self.picked = Some(Folder::of(list.rows[next].folder));
+        let row = &list.rows[next];
+        self.picked = Some(match row.session {
+            Some(session) => Choice::Session {
+                id: session.id.to_owned(),
+                ended: row.ended > 0,
+            },
+            None => Choice::Folder(Folder::of(row.folder)),
+        });
     }
 }
 
@@ -170,8 +214,8 @@ pub(super) struct List<'a> {
 
 impl<'a> List<'a> {
     pub(super) fn showing(view: &View<'a>, cursor: &mut Cursor) -> Self {
-        if cursor.open {
-            let list = Self::of(view, cursor.picked.as_ref());
+        if let Some((folder, _)) = &cursor.open {
+            let list = Self::of(view, Some(folder));
             if !list.rows.is_empty() {
                 return list;
             }
@@ -257,7 +301,15 @@ impl<'a> List<'a> {
         let Self { rows, all } = &mut self;
         let cursor = &mut state.projects;
         cursor.has_rows = !rows.is_empty();
-        let mut title = card_title(t, if cursor.open { "SESSIONS" } else { "PROJECTS" }, None);
+        let mut title = card_title(
+            t,
+            if cursor.sessions() {
+                "SESSIONS"
+            } else {
+                "PROJECTS"
+            },
+            None,
+        );
         if rows.is_empty() {
             *cursor = Cursor::default();
             let empty = if view.s.generation == 0 {
@@ -270,12 +322,8 @@ impl<'a> List<'a> {
             return draw_scroll_panel(buf, rect, title, &[line], &mut state.panel_scroll, t);
         }
         rank(rows, order);
-        let picked = if cursor.open {
-            None
-        } else {
-            cursor.locate(rows)
-        };
-        if !cursor.open && picked.is_none() {
+        let picked = cursor.locate(rows);
+        if picked.is_none() {
             cursor.picked = None;
         }
         let width = panel_table_width(rect.width) as usize;
@@ -285,7 +333,7 @@ impl<'a> List<'a> {
         let room = width
             .min(usize::from(rect.width).saturating_sub(page.len() + 1))
             .saturating_sub(width_of(&title));
-        let (count, left) = if cursor.open {
+        let (count, left) = if cursor.sessions() {
             let path = session_title(rows[0].folder, room, ctx);
             let left = room.saturating_sub(tw(&path.text));
             title.push(path);
@@ -296,10 +344,10 @@ impl<'a> List<'a> {
         let sums = sums(count, all, left, t);
         if sums.is_empty() {
             let tab = if width < 24 { " Tab" } else { " · Tab" };
-            if !cursor.open || left >= tw(tab) {
+            if !cursor.sessions() || left >= tw(tab) {
                 title.push(seg(tab, t.s(Role::Dim)));
                 let label = format!(" {}", order.next().label());
-                if !cursor.open || left >= tw(tab) + tw(&label) {
+                if !cursor.sessions() || left >= tw(tab) + tw(&label) {
                     title.push(seg(label, t.s(Role::Dim)));
                 }
             }
@@ -311,13 +359,7 @@ impl<'a> List<'a> {
             ScrollTitle::WithHints(title),
             &[table.line(None, ctx)],
             rows.len(),
-            |n, h| {
-                if cursor.open {
-                    state.panel_scroll.window(n, h)
-                } else {
-                    cursor.page.window(n, h, picked)
-                }
-            },
+            |n, h| cursor.page.window(n, h, picked),
             t,
         );
         for (row, project) in rows[win.start..win.end].iter().enumerate() {

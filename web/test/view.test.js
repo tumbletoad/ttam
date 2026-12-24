@@ -120,6 +120,22 @@ test("a closed list has its sums and no lines to keep up", () => {
   assert.deepEqual(lists(true).map((list) => list?.rows.length), [11, 15]);
 });
 
+test("tied project sessions sort by name and then by identity, regardless of scan order", () => {
+  const held = line({ captured_at_ms: START_MS }, (snapshot) => {
+    const source = snapshot.agents.find((/** @type {any} */ a) => a.row_id === "claude-ttam-ui");
+    snapshot.ended_sessions = [];
+    // The earliest ID has the last name. The two matching names arrive in reverse ID order.
+    snapshot.agents = [["a", "Zebra"], ["c", "Atlas"], ["b", "Atlas"]].map(([row_id, name]) => ({ ...source, row_id, name }));
+  });
+  const view = { state: /** @type {const} */ ("live"), line: held, setup: setup(), now_ms: START_MS };
+  const project = present(view, UTC, NOTHING, false, { projects: true }).projects?.rows[0]?.key;
+  assert.ok(project);
+  for (const projects of /** @type {const} */ (["worked", "wrote", "waited"])) {
+    const session = present(view, UTC, NOTHING, false, { projects: true, project, order: { projects } });
+    assert.deepEqual(session.projects?.rows.map((row) => row.row_id), ["b", "c", "a"], projects);
+  }
+});
+
 test("PROJECTS shows the chosen project's sessions even behind a filter, and closes to the overall sums", () => {
   const view = { state: /** @type {const} */ ("live"), line: line({ captured_at_ms: START_MS }), setup: setup(), now_ms: START_MS };
   const filter = "absent-match";
@@ -130,6 +146,11 @@ test("PROJECTS shows the chosen project's sessions even behind a filter, and clo
   assert.equal(reading.projects?.showing?.key, project);
   assert.equal(reading.projects?.rows.length, 2);
   assert.deepEqual(reading.ids, []);
+  assert.ok(reading.projects?.rows.every((row) => row.row_id === null));
+  const visible = present(view, UTC, NOTHING, false, { projects: true, project });
+  const targets = visible.projects?.rows.map((row) => row.row_id);
+  assert.ok(targets?.[0] && visible.ids.includes(targets[0]));
+  assert.equal(targets[1], null, "ended");
   const closed = present(view, UTC, NOTHING, false, { projects: false, filter, project });
   assert.deepEqual(closed.projects, { ...all.projects, rows: [] });
 });

@@ -1320,6 +1320,13 @@ async function changed(tab, dir) {
       await press(tab, "Enter");
       const sessions = `document.querySelector("#projects caption")?.textContent.endsWith("/atlas") && document.querySelectorAll("#projects .u-name[scope=row]").length === 2`;
       check((await evaluate(tab, sessions)) && (await evaluate(tab, "document.activeElement.id")) === "all-projects", "Enter shows a project's live and ended sessions with a way back");
+      await press(tab, "ArrowDown");
+      const contributor = await evaluate(tab, "document.activeElement?.dataset.row");
+      check(!!contributor && (await evaluate(tab, 'document.querySelectorAll("#projects button[data-row]").length')) === 1, "only the live session leads back to AGENTS");
+      await press(tab, "Enter");
+      check((await evaluate(tab, FOCUSED)) === contributor, "Enter selects that contributor in AGENTS");
+      await press(tab, "P");
+      check((await evaluate(tab, "document.activeElement?.dataset.row")) === contributor, "P goes back to the same session");
       await click(tab, '#projects [data-order="wrote"]');
       for (const [width, height] of list.sizes) {
         await resize(tab, width, height);

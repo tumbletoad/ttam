@@ -217,7 +217,8 @@ fn projects_sort_by_wait_even_when_the_rounded_times_match() {
     key(&mut state, &s, KeyCode::BackTab);
     let shown = panel(&s, &mut state, 20, 5);
     assert_eq!(shown[1], "WAITED↓ PROJECT");
-    assert_eq!(shown[2], "5m /b");
+    assert!(shown[0].contains("1/2"), "{shown:?}");
+    assert_eq!(shown[2], "› 5m /b");
 }
 
 /// An hour that TTAM knows nothing of is no idle one, and nobody knows whether
@@ -499,6 +500,79 @@ fn projects_keep_the_chosen_folder_when_the_order_changes_and_drop_it_when_it_le
 }
 
 #[test]
+fn projects_keep_both_picks_across_sorts_and_select_the_live_session() {
+    use Activity::*;
+    use KeyCode::*;
+    let s = placed(&[
+        ("ttam-ui", Some("/src/app"), &[(Working, 20)], Some(100)),
+        ("notes", Some("/src/app"), &[(Working, 10)], Some(500)),
+        ("API documentation", Some("/docs"), &[(Idle, 30)], Some(900)),
+    ]);
+    let mut state = UiState::new();
+    for code in [Char('P'), Down, Tab] {
+        key(&mut state, &s, code);
+    }
+    let outline = panel(&s, &mut state, 120, 44);
+    assert!(
+        outline[3].contains('›') && outline[3].ends_with("/src/app │"),
+        "{outline:?}"
+    );
+    key(&mut state, &s, Enter);
+    key(&mut state, &s, Down);
+    key(&mut state, &s, BackTab);
+    let list = sessions(&s, &mut state);
+    assert!(
+        list[3].contains('›') && list[3].ends_with("notes │"),
+        "{list:?}"
+    );
+    assert!(list.last().unwrap().contains("Enter agent"), "{list:?}");
+    key(&mut state, &s, Enter);
+    let notes = s.agents.iter().find(|a| a.name == "notes").unwrap();
+    assert_eq!(state.selected_id.as_ref(), Some(&notes.id));
+    assert_eq!(state.panel, Panel::None);
+    key(&mut state, &s, Enter);
+    assert_eq!(state.panel, Panel::Details);
+}
+
+#[test]
+fn projects_only_jump_to_a_session_still_in_the_folder_and_in_the_filter() {
+    use Activity::*;
+    use KeyCode::*;
+    let s = placed(&[
+        ("ttam-ui", Some("/src/app"), &[(Working, 20)], Some(100)),
+        ("notes", Some("/src/app"), &[(Working, 10)], Some(500)),
+    ]);
+    let mut state = UiState::new();
+    state.filter = "notes".into();
+    for code in [Char('P'), Down, Enter, Enter, Down, Enter] {
+        key(&mut state, &s, code);
+    }
+    let list = sessions(&s, &mut state);
+    assert!(
+        list[2].contains('›') && list[2].ends_with("ttam-ui │"),
+        "{list:?}"
+    );
+    assert!(!list.last().unwrap().contains("Enter"), "{list:?}");
+    assert_eq!(state.filter, "notes");
+    state.filter.clear();
+    let mut moved = s.clone();
+    moved
+        .agents
+        .iter_mut()
+        .find(|a| a.name == "ttam-ui")
+        .unwrap()
+        .project = Some("/other".into());
+    key(&mut state, &moved, Enter);
+    let list = sessions(&moved, &mut state);
+    assert!(
+        list[2].ends_with("notes │") && !list[2].contains('›'),
+        "{list:?}"
+    );
+    key(&mut state, &moved, Enter);
+    assert_eq!(sessions(&moved, &mut state), list);
+}
+
+#[test]
 fn projects_open_the_group_without_a_folder_and_leave_the_agents_view_alone() {
     use Activity::*;
     use KeyCode::*;
@@ -550,6 +624,9 @@ fn projects_keep_the_pick_and_the_way_in_and_out_on_one_line() {
     key(&mut state, &s, End);
     let last = text(&render(&s, &mut state, 20, 5));
     assert!(last.contains("2/2") && last.contains("15m ended"), "{last}");
+    assert!(!last.contains("Enter"), "{last}");
+    key(&mut state, &s, Enter);
+    assert_eq!(text(&render(&s, &mut state, 20, 5)), last);
     key(&mut state, &s, Esc);
     assert_eq!(panel(&s, &mut state, 20, 5), shown);
 }

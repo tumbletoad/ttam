@@ -794,6 +794,11 @@ test("PROJECTS opens the sessions of a folder and returns to the overview when i
   assert.equal(ended?.children[0]?.textContent, "15m");
   assert.equal(ended?.children.at(-1)?.children[0]?.children[0]?.textContent, "ended ");
   assert.equal(live?.children.at(-1)?.title, "Port the tile cache to Rust");
+  const link = live?.children.at(-1)?.children[0];
+  assert.equal(link?.tag, "button");
+  assert.ok(link?.dataset["row"]);
+  assert.equal(link.attributes["tabindex"], "0");
+  assert.equal(ended?.children.at(-1)?.children[0]?.tag, "span");
   open(3);
   assert.deepEqual(at.projects.children, [caption, head, live, ended]);
   gone = true;

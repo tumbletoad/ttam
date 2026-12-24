@@ -233,7 +233,7 @@ function inView() {
 }
 const intoView = () => document.activeElement?.scrollIntoView({ block: "nearest" });
 
-/** The session that a line of TIMELINE or PAUSES led to last, and that line's button. @type {{ row: string, line: string } | null} */
+/** The session that a line of TIMELINE, PAUSES or PROJECTS led to last, and that line's button. @type {{ row: string, line: string } | null} */
 let led = null;
 
 /**

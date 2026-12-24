@@ -16,7 +16,7 @@ const KEYS = [
   ["/", "show the sessions that match words from their name, project, branch, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working"],
   ["t", "show or hide TIMELINE: what each session did in the last hour"],
   ["W", "show or hide PAUSES: each time in the last hour that a session waited for you or was stopped"],
-  ["P", "show or hide PROJECTS. Click a project or use ↑ and ↓ then Enter for its sessions. WORKED, WROTE and WAITED sort either list. Esc goes back"],
+  ["P", "show or hide PROJECTS. Click a project for its sessions or use ↑ and ↓ then Enter. Repeat on a matching live session to go to AGENTS. WORKED, WROTE and WAITED sort either list. Esc goes back"],
   ["R", "show or hide RESOURCES: what each host and helper uses. CPU and MEM in its first line sort it"],
   ["Esc", "clear the filter, then hide DETAILS; or hide TIMELINE, PAUSES, PROJECTS, RESOURCES or this help while you read it"],
   ["?", "show or hide this help"],
