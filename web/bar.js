@@ -3,7 +3,7 @@
 // load, then the host and the clock, or how stale the snapshot is, or what
 // the collector's pass waits for while it stands still. app.css wraps it and
 // leaves items out on a narrow page.
-import { age, blank, bytes, clean, clock, cpuText, f32, fixed, seg, trim, truncate } from "./cells.js";
+import { age, blank, bytes, clean, clock, cpuText, f32, fixed, lineOf, seg, truncate } from "./cells.js";
 import { countsOf } from "./agents.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -65,7 +65,7 @@ export function topBar(table, setup, atMs, offsetMinutes, waiting = null) {
   if (snapshot.load_average !== null) stat("load", seg(snapshot.load_average.map((load) => fixed(load, 2)).join(" "), "text"));
   /** @type {Item[]} */
   const right = [];
-  const host = truncate(clean(trim(snapshot.host)), 30);
+  const host = truncate(lineOf(snapshot.host), 30);
   if (host !== "") right.push({ key: "host", segs: [seg(host, "dim")] });
   right.push({ key: "status", segs: status() });
   return { left, right };

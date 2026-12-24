@@ -182,14 +182,14 @@ pub(super) struct View<'a> {
     pub(super) surface: Vec<Option<String>>,
     /// Ancestors kept in the tree only to show where a match belongs.
     pub(super) parents_only: HashSet<usize>,
-    query: String,
+    words: Words,
     pub(super) agent_rows: usize,
     pub(super) at_ms: u64,
 }
 
 impl<'a> View<'a> {
     pub(super) fn build(s: &'a Snapshot, filter: &str, at_ms: u64) -> Self {
-        let query = as_shown(filter);
+        let words = Words::of(filter);
         let shown: Vec<Shown> = s.agents.iter().map(|a| Shown::of(a, at_ms)).collect();
         let parents = tree::parents(&s.agents);
         let recorded = |i: usize| recorded_at(&s.agents[i]);
@@ -264,7 +264,7 @@ impl<'a> View<'a> {
             )
         };
         let mut rows = Vec::new();
-        let mut ordered = tree::Tree::new(&s.agents, &parents, &shown, &query);
+        let mut ordered = tree::Tree::new(&s.agents, &parents, &shown, &words);
         let mut agent_rows = 0;
         for mut members in groups {
             members.sort_by_key(sort_key);
@@ -309,7 +309,7 @@ impl<'a> View<'a> {
             hosts,
             surface,
             parents_only: ordered.parents_only,
-            query,
+            words,
             agent_rows,
             at_ms,
         }
@@ -317,17 +317,13 @@ impl<'a> View<'a> {
 
     /// Ended sessions have no current row, PID, branch or model to search.
     pub(super) fn matches_ended(&self, session: &EndedSession) -> bool {
-        self.query.is_empty()
-            || matches_words(
-                &self.query,
-                &[
-                    &session.name,
-                    session.provider.label(),
-                    session.project.as_deref().unwrap_or_default(),
-                    session.worktree_of.as_deref().unwrap_or_default(),
-                    "▼ ended",
-                ],
-            )
+        self.words.all_in(&[
+            &session.name,
+            session.provider.label(),
+            session.project.as_deref().unwrap_or_default(),
+            session.worktree_of.as_deref().unwrap_or_default(),
+            "▼ ended",
+        ])
     }
 
     /// Only direct matches are selectable. A visible ancestor may own
@@ -477,13 +473,15 @@ pub(super) fn matching_agent<'a>(
     at_ms: u64,
 ) -> Option<&'a Agent> {
     let agent = snapshot.agents.iter().find(|a| a.id == id)?;
-    let query = as_shown(filter);
-    (query.is_empty() || matches_filter(agent, Shown::of(agent, at_ms), &query)).then_some(agent)
+    matches_filter(agent, Shown::of(agent, at_ms), &Words::of(filter)).then_some(agent)
 }
 
 /// Every term must belong to this agent. Keep both the recorded strings and
 /// the labels a user can copy from SURFACE, MODEL and LAST ACTIVITY.
-pub(super) fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
+pub(super) fn matches_filter(agent: &Agent, shown: Shown, words: &Words) -> bool {
+    if words.none() {
+        return true;
+    }
     let labels = [
         agent.name.as_str(),
         agent.provider.label(),
@@ -518,15 +516,25 @@ pub(super) fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
         agent.failure.map(TurnFailure::label).unwrap_or_default(),
         agent.waiting_for.map(WaitingFor::label).unwrap_or_default(),
     ];
-    matches_words(query, &labels)
+    words.all_in(&labels)
 }
 
-/// Text as a filter compares it: what a line shows of it, in lower case.
-fn as_shown(text: &str) -> String {
-    clean(text).trim().to_lowercase()
-}
+/// The words of a filter. They and what they are looked for in are compared as
+/// a line shows them, in lower case.
+pub(super) struct Words(Vec<String>);
 
-fn matches_words(query: &str, labels: &[&str]) -> bool {
-    let labels = as_shown(&labels.join(" "));
-    query.split_whitespace().all(|term| labels.contains(term))
+impl Words {
+    fn of(filter: &str) -> Self {
+        let filter = clean(filter).to_lowercase();
+        Self(filter.split_whitespace().map(str::to_owned).collect())
+    }
+
+    pub(super) fn none(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn all_in(&self, labels: &[&str]) -> bool {
+        let text = clean(&labels.join(" ")).to_lowercase();
+        self.0.iter().all(|word| text.contains(word))
+    }
 }

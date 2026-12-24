@@ -2,7 +2,7 @@
 // wait, error or suspension in the last hour, including sessions that ended.
 import { PAUSE, SHOWN, matchesWords, projectOf, providerOf, providerRole, requestLabel, shortAge, shownOf, stateLabel, stateOf } from "./agents.js";
 import { cardTitle } from "./cards.js";
-import { clean, plural, seg, shortPath, trim } from "./cells.js";
+import { lineOf, plural, seg, shortPath } from "./cells.js";
 import { concurrent, lasted, stretchesOf } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -115,7 +115,7 @@ export function pausesPane(table, setup, open = true) {
       time: [seg(lasted(Math.min(pause.to, end) - pause.from), role, "bold")],
       kind: [seg(glyph, role, "drawn"), seg(` ${kind}`, role)],
       end: [endSeg(pause, end)],
-      agent: [...place, seg(clean(trim(session.name)), "text")],
+      agent: [...place, seg(lineOf(session.name), "text")],
       now: [atScan(agent, end, setup.quiet_after_ms)],
       app: [seg(providerOf(table.providers, session.provider).label, providerRole(session.provider))],
       host: [agent === null ? seg("—", "soft") : seg(String(agent.owner.pid), "subtle")],

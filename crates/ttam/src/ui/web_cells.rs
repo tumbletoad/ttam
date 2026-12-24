@@ -23,7 +23,7 @@ use super::{
     summary::summary,
     table::{Piece, cell, column_header, group_heading, host_line},
     text::{
-        Align, Seg, age, bytes, clean, cpu_text, gw, no_sessions, out_tokens, percent, seg,
+        Align, Seg, age, bytes, cpu_text, gw, line_of, no_sessions, out_tokens, percent, seg,
         short_path, tokens, truncate, tw,
     },
     theme::{Palette, Role, Theme},
@@ -373,7 +373,7 @@ fn details_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
                     json!({ "title": section.title, "fields": fields })
                 })
                 .collect();
-            let title = card_title(t, "DETAILS", Some(truncate(&clean(&agent.name), 40)));
+            let title = card_title(t, "DETAILS", Some(truncate(&line_of(&agent.name), 40)));
             json!({ "row_id": agent.id, "title": segs_value(&title, t), "sections": sections })
         })
         .collect()
@@ -637,7 +637,7 @@ fn worked() -> Snapshot {
 fn written() -> Snapshot {
     let mut s = worked();
     s.agents[0].name =
-        " A \u{202e}name\u{7}that\u{2066} is\u{61c} c\u{200f}ut, with 漢字漢字 ".into();
+        "\u{202b} A \u{202e}name\u{7}that\u{2066} is\u{61c} c\u{200f}ut, with 漢字漢字 ".into();
     s.ended_sessions[0].name = "\u{85}c\u{202e}ut off long ago in a home".into();
     s.agents[3].name = "zeta, last by name".into();
     let open = s.agents.iter().map(|agent| agent.id.clone());
@@ -850,7 +850,7 @@ fn unknowns() -> Snapshot {
     }
     {
         let a = agent(&mut s, "claude-ttam-ui-general");
-        a.agent_type = Some(a.name.clone());
+        a.agent_type = Some(format!("{}\u{200f}", a.name));
     }
     agent(&mut s, "codex-personal-garden").profile = "Codex Default".into();
     {
