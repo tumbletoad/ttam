@@ -6,8 +6,8 @@ use super::{
     plan::source_name,
     state::{MIN_WIDTH, UiState},
     text::{
-        Align, Seg, age, age_cells, bytes, clean, fit, plural, put, put_line, seg, short_effort,
-        short_model, truncate, tw, width_of, wrap, wrap_words,
+        Align, Seg, age, age_cells, bytes, clean, fit, plural, put, put_line, said, seg,
+        short_effort, short_model, truncate, tw, width_of, wrap, wrap_words,
     },
     theme::{Role, Theme},
     view::View,
@@ -136,11 +136,7 @@ struct EventLine {
 }
 
 fn event_line(event: &Event, t: Theme) -> EventLine {
-    let label = if event.label.trim().is_empty() {
-        clean(&event.message)
-    } else {
-        clean(event.label.trim())
-    };
+    let name = said(Some(&event.label));
     let (mark, role, verb) = match event.kind {
         EventKind::Started => ("▲", Role::Green, "started".to_owned()),
         EventKind::Ended => ("▼", Role::Red, "ended".to_owned()),
@@ -163,16 +159,15 @@ fn event_line(event: &Event, t: Theme) -> EventLine {
     let mut model = Vec::new();
     if let Some(name) = event.model.as_deref() {
         model.push(seg(short_model(name), t.s(Role::Accent)));
-        if let Some(effort) = event.effort.as_deref().filter(|e| !e.trim().is_empty()) {
+        if let Some(effort) = short_effort(event.effort.as_deref()) {
             model.push(seg("·", t.s(Role::Dim)));
-            model.push(seg(short_effort(effort), t.s(Role::Accent)));
+            model.push(seg(effort, t.s(Role::Accent)));
         }
         model.push(seg(" · ", t.s(Role::Dim)));
     }
-    let verb = if event.label.trim().is_empty() {
-        String::new()
-    } else {
-        format!(" {verb}")
+    let (label, verb) = match name {
+        Some(name) => (name, format!(" {verb}")),
+        None => (clean(&event.message), String::new()),
     };
     let action_width = tw(&label) + tw(&verb);
     let provider_width = event.provider.map_or(0, |p| tw(p.label()));

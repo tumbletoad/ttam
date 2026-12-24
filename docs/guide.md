@@ -233,6 +233,9 @@ the sessions, without their subagents, and with a filter only those that match. 
 room for it a group's heading line adds up the sessions of its home the same way. Two homes of one
 account have a line each. On the browser page `t` opens the same as a pane.
 
+The WORKED and WAITED columns here and in [Projects](#projects) show seconds for times under
+an hour, as in `5m01s` and `5m59s`. A heading can leave off the seconds to fit.
+
 Two sessions working for the same half hour add up to an hour of work. To see the time on
 the clock, look for the green bars when work overlaps. **1+ working** counts time with at
 least one session working, **2+ at once** counts time with at least two, and **peak** is
@@ -272,11 +275,14 @@ includes a collection that takes longer than ten seconds.
 
 Press `W` to see individual pauses in that hour, longest first. Two five-minute waits
 have separate lines even if the agent has gone back to work. `◆` means waiting for you.
-Where space allows, the same words as in STATE say what the agent asked of you
-at the last scan of that wait. `waiting` alone means the reason was unknown.
+Where space allows, PAUSE says what the agent asked of you at the last scan of that wait.
+AT SCAN gives the session's state at the latest scan. A session that needed approval then
+may need an answer now. Both columns describe waits with the same words as STATE.
+`waiting` alone means the reason was unknown.
 `✗` means an error ended the turn and the session stood still. `‖` means the process
 was suspended. The list includes subagents still in AGENTS and the
-[ended sessions](#projects) that TTAM keeps for the hour. `▼` marks an ended session.
+[ended sessions](#projects) that TTAM keeps for the hour. An ended session has `▼` before
+its name and `ended` in AT SCAN.
 The AGENTS filter searches each live session as it is now. For ended sessions it
 searches the name, provider, folder, repository and the label `▼ ended`. The filter
 searches parts of words, so `ended` also finds `suspended`. Use the `▼` mark to match

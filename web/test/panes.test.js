@@ -9,7 +9,7 @@ import { COLUMNS, pausesPane } from "../pauses.js";
 import { planPane } from "../plan.js";
 import { folderKey, projectsPane } from "../projects.js";
 import { resourcesPane } from "../resources.js";
-import { STRIPS, axis, timelinePane } from "../timeline.js";
+import { STRIPS, axis, timelinePane, together, totalsOf } from "../timeline.js";
 import { detailSections, detailsTitle } from "../details.js";
 import { CELLS, plain, setupOf, snapshotOf } from "./oracle.js";
 
@@ -195,6 +195,22 @@ test("HOST names a single request, keeping the aggregate and unfamiliar requests
   assert.ok(host.cells.some((parts) => parts.some(([text]) => text.includes("waiting"))));
 });
 
+test("WORKED and WAITED keep their compact format from one hour on", () => {
+  const hour = totalsOf({ ...together(), worked: 3_599_999, waited: 3_600_000 });
+  assert.equal(hour.worked[0], "59m59s");
+  assert.equal(hour.waited[0], "1h00");
+  const sum = totalsOf({ ...together(), worked: 11.5 * 3_600_000 });
+  assert.equal(sum.worked[0], "11h");
+});
+
+test("TIMELINE reads the same seconds it shows after adding up separate waits", () => {
+  const at = CELLS.cases.find((/** @type {{name: string}} */ entry) => entry.name === "pauses");
+  const lines = timelinePane(paneOf(at).pane.table)?.lines ?? [];
+  const row = lines.find(({ strip, waited }) => strip && waited[0] === "6m01s");
+  assert.equal(row?.worked[0], "8m59s");
+  assert.match(row?.strip?.spoken ?? "", /working 8m59s, waiting 6m01s/);
+});
+
 test("TIMELINE spells out brief work and waits for screen readers", () => {
   const at = CELLS.cases.find((/** @type {{name: string}} */ entry) => entry.name === "pauses");
   const lines = timelinePane(paneOf(at).pane.table)?.lines ?? [];
@@ -208,7 +224,7 @@ test("ended PAUSES keep the last sighting in the peak and filter by the fields s
   const end = snapshot.captured_at_ms;
   const last = end - 60_000;
   const ended = snapshot.ended_sessions.map((session, i) => ({
-    ...session, name: i === 0 ? "Archive" : "Copy", project: "/work/report", worktree_of: "/src/calendar",
+    ...session, name: i === 0 ? "Arch\u202eive" : "Copy", project: "/work/report", worktree_of: "/src/calendar",
     last_seen_ms: last, timeline: [{ activity: "waiting", since_ms: last, waiting_for: null }],
   }));
   assert.equal(ended.length, 2);
@@ -235,6 +251,48 @@ test("PAUSES keeps each request with its own wait and leaves unknown reasons gen
   const page = pausesPane(agentsPane(closed, setup, end, false).table, setup);
   assert.deepEqual(page?.rows.map(({ cells }) => cells[1].map(([text]) => text).join("")),
     ["◆ answer", "◆ approve", "◆ waiting", "◆ dialog"]);
+});
+
+test("PAUSES keeps the request on an earlier wait beside what the session needs at the scan", () => {
+  const { snapshot, setup } = paneOf(CELLS.cases[0]);
+  const end = snapshot.captured_at_ms;
+  for (const waiting_for of ["question", "future_value", null]) {
+    const timeline = [
+      { activity: "waiting", since_ms: end - 120_000, waiting_for: "approval" },
+      { activity: "working", since_ms: end - 60_000, waiting_for: null },
+      { activity: "waiting", since_ms: end - 10_000, waiting_for },
+    ];
+    const agent = { ...snapshot.agents[0], activity: "waiting", waiting_for, timeline };
+    const live = { ...snapshot, agents: [agent], ended_sessions: [] };
+    const page = pausesPane(agentsPane(live, setup, end, false).table, setup);
+    const now = waiting_for === "question" ? "answer" : "waiting";
+    assert.deepEqual(page?.rows.map(({ cells }) => [1, 4].map((i) => cells[i].map(([text]) => text).join(""))),
+      [["◆ approve", now], [`◆ ${now}`, now]]);
+  }
+});
+
+test("PAUSES keeps the same rows as the demo clock moves or a live wait grows", () => {
+  const { snapshot, setup } = paneOf(CELLS.cases[0]);
+  const start = snapshot.captured_at_ms;
+  /** @param {number} now @param {boolean} demo */
+  const keys = (now, demo) => {
+    const clock = demo ? now : start;
+    const timeline = [
+      { activity: "waiting", since_ms: clock - 240_000, waiting_for: "approval" },
+      { activity: "working", since_ms: clock - 120_000, waiting_for: null },
+      { activity: "waiting", since_ms: clock - 60_000, waiting_for: "question" },
+    ];
+    const agent = { ...snapshot.agents[0], activity: "waiting", activity_since_ms: clock - 60_000, waiting_for: "question", timeline };
+    const scan = { ...snapshot, captured_at_ms: now, agents: [agent], ended_sessions: [] };
+    const { table } = agentsPane(scan, setup, now, false);
+    const rows = pausesPane(table, { ...setup, demo })?.rows ?? [];
+    return rows.map(({ key }) => key);
+  };
+  for (const demo of [true, false]) {
+    const first = keys(start, demo);
+    assert.equal(new Set(first).size, 2);
+    assert.deepEqual(keys(start + 1_000, demo), first);
+  }
 });
 
 test("PAUSES finds simultaneous waits at the edges of a minute and at the scan", () => {

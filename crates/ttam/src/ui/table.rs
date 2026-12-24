@@ -8,8 +8,8 @@ use super::{
     state::{Panel, UiState},
     text::{
         Align, ContextForm, Seg, Spinner, age, bytes, clean, context_share, cut_middle, did_last,
-        fit, no_sessions, percent, put, put_line, seg, short_effort, short_model, sparkline,
-        spinner, spinner_phase, state_age, tokens, truncate, tw, width_of,
+        fit, line_of, no_sessions, percent, put, put_line, said, seg, short_effort, short_model,
+        sparkline, spinner, spinner_phase, state_age, tokens, truncate, tw, width_of,
     },
     theme::{Palette, Role, Theme},
     timeline,
@@ -31,19 +31,23 @@ pub(super) mod groups;
 use groups::GroupLines;
 
 pub(super) fn model_text(agent: &Agent, model: &str) -> String {
-    match agent.effort.as_deref().filter(|e| !e.trim().is_empty()) {
-        Some(effort) => format!("{}·{}", short_model(model), short_effort(effort)),
+    match short_effort(agent.effort.as_deref()) {
+        Some(effort) => format!("{}·{effort}", short_model(model)),
         None => short_model(model),
     }
 }
 
+/// A subagent's type where it says more than its name, and its name.
+fn kind_and_name(agent: &Agent, depth: usize) -> (Option<String>, String) {
+    let name = line_of(&agent.name);
+    let kind = said(agent.agent_type.as_deref()).filter(|kind| depth > 0 && *kind != name);
+    (kind, name)
+}
+
 pub(super) fn agent_name_text(agent: &Agent, depth: usize) -> String {
-    let name = clean(agent.name.trim());
-    match agent.agent_type.as_deref().map(str::trim) {
-        Some(kind) if depth > 0 && !kind.is_empty() && kind != name => {
-            format!("{} · {name}", clean(kind))
-        }
-        _ => name,
+    match kind_and_name(agent, depth) {
+        (Some(kind), name) => format!("{kind} · {name}"),
+        (None, name) => name,
     }
 }
 
@@ -288,7 +292,7 @@ impl Table<'_> {
         }
         let pauses = state.on_dashboard() && self.view.agent_rows > 0;
         let hour = self.plan.hour.as_ref();
-        let has_total = hour.is_some_and(|hour| !hour.total.is_empty());
+        let has_total = hour.is_some_and(|hour| hour.total.is_some());
         let room = self.width() - if self.bordered { 0 } else { 2 };
         let mut title = self.filter_title(state, room);
         if let Some(hour) = hour {
@@ -669,15 +673,12 @@ pub(super) fn cell(
             } else {
                 t.s(Role::Text)
             };
-            let name = clean(agent.name.trim());
-            match agent.agent_type.as_deref().map(str::trim) {
-                Some(kind) if row.depth > 0 && !kind.is_empty() && kind != name => {
-                    segs.push(seg(clean(kind), t.s(t.provider_detail(agent.provider))));
-                    segs.push(seg(" · ", t.s(Role::Dim)));
-                    segs.push(seg(name, name_style));
-                }
-                _ => segs.push(seg(name, name_style)),
+            let (kind, name) = kind_and_name(agent, row.depth);
+            if let Some(kind) = kind {
+                segs.push(seg(kind, t.s(t.provider_detail(agent.provider))));
+                segs.push(seg(" · ", t.s(Role::Dim)));
             }
+            segs.push(seg(name, name_style));
             (segs, Align::Left)
         }
         Col::Surface => match &view.surface[row.index] {
@@ -723,11 +724,7 @@ pub(super) fn cell(
         Col::Model => match &agent.model {
             Some(model) => {
                 let short = short_model(model);
-                let effort = agent
-                    .effort
-                    .as_deref()
-                    .filter(|e| !e.trim().is_empty())
-                    .map(short_effort);
+                let effort = short_effort(agent.effort.as_deref());
                 let role = if stopped { Role::Dim } else { Role::Accent };
                 let mut segs = vec![seg(short.clone(), t.s(role))];
                 if let Some(effort) = effort

@@ -342,6 +342,47 @@ fn shift_w_opens_pauses_without_a_current_wait() {
 }
 
 #[test]
+fn pauses_tell_projects_apart_even_when_the_other_session_is_offscreen() {
+    use ttam_core::model::Stretch;
+
+    let mut s = demo();
+    s.agents.truncate(1);
+    let agent = &mut s.agents[0];
+    agent.project = Some("/work/team/east/toolkit".into());
+    agent.worktree_of = None;
+    agent.branch = None;
+    agent.timeline = (1..=12)
+        .rev()
+        .flat_map(|minute| {
+            let at = NOW - minute * 60_000;
+            [
+                Stretch::new(Activity::Waiting, at),
+                Stretch::new(Activity::Working, at + 30_000),
+            ]
+        })
+        .collect();
+    s.ended_sessions.truncate(1);
+    let past = &mut s.ended_sessions[0];
+    past.project = Some("/work/team/west/toolkit".into());
+    past.last_seen_ms = NOW - 5_000;
+    past.timeline = vec![Stretch::new(Activity::Waiting, NOW - 10_000)];
+
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('W'));
+    let first = text(&render(&s, &mut state, 100, 12));
+    assert!(
+        first.contains("east/toolkit") && !first.contains("west/toolkit"),
+        "{first}"
+    );
+    key(&mut state, &s, KeyCode::End);
+    let last = text(&render(&s, &mut state, 100, 12));
+    assert!(
+        last.contains("east/toolkit") && last.contains("west/toolkit"),
+        "{last}"
+    );
+}
+
+#[test]
 fn ended_pauses_contribute_only_through_the_last_sighting() {
     use Activity::{Failed, Suspended, Waiting, Working};
     use ttam_core::model::Stretch;
@@ -867,6 +908,80 @@ fn pause_preview_follows_the_demo_through_refresh_resize_and_tab() {
     let later = ttam_core::demo::next_at(&later, NOW + 5_000);
     key(&mut state, &later, Enter);
     assert_eq!(state.selected_id.as_ref(), Some(&target.id));
+}
+
+#[test]
+fn pauses_distinguish_the_past_request_from_the_current_one() {
+    use ttam_core::model::{Stretch, WaitingFor};
+    let mut s = overflow_at(NOW, 1);
+    let agent = &mut s.agents[0];
+    agent.name = "試料kit".into(); // seven cells
+    agent.activity = Activity::Waiting;
+    agent.waiting_for = Some(WaitingFor::Question);
+    agent.timeline = vec![
+        Stretch {
+            waiting_for: Some(WaitingFor::Approval),
+            ..Stretch::new(Activity::Waiting, NOW - 20 * 60_000)
+        },
+        Stretch::new(Activity::Working, NOW - 10 * 60_000),
+        Stretch {
+            waiting_for: agent.waiting_for,
+            ..Stretch::new(Activity::Waiting, NOW - 60_000)
+        },
+    ];
+
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('W'));
+    for width in [20, 31, 32, 37, 38, 60, 100] {
+        let frame = text(&render(&s, &mut state, width, 12));
+        let (_, panel) = frame.split_once("PAUSES").expect(&frame);
+        let rows: Vec<_> = panel.lines().filter(|l| l.contains("kit")).collect();
+        assert_eq!(rows.len(), 2, "{frame}");
+        for (row, label) in rows.iter().zip(["◆ approve", "◆ answer"]) {
+            assert!(row.replace(' ', "").contains("試料kit"), "{row}");
+            assert!(row.contains('◆'), "{row}");
+            assert_eq!(row.contains(label), width >= 32, "{row}");
+            if width >= 60 {
+                let (_, now) = row.split_once("kit").unwrap();
+                assert!(now.trim_start().starts_with("answer"), "{row}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pause_label_never_takes_the_last_letter_of_a_name_that_fits() {
+    use ttam_core::model::{Stretch, WaitingFor};
+    let mut s = overflow_at(NOW, 1);
+    let agent = &mut s.agents[0];
+    agent.activity = Activity::Waiting;
+    agent.waiting_for = Some(WaitingFor::Approval);
+    agent.timeline = vec![Stretch {
+        waiting_for: agent.waiting_for,
+        ..Stretch::new(Activity::Waiting, NOW - 60_000)
+    }];
+
+    for (name, filter, heading, fits, last) in [
+        ("kit", "", "AGENT", 30, 40),
+        ("kit", "kit", "MATCHES", 32, 40),
+        ("compiler", "", "AGENT", 33, 40),
+        ("longer-title", "", "AGENT", 37, 37),
+    ] {
+        s.agents[0].name = name.into();
+        let mut state = UiState::new();
+        state.filter = filter.into();
+        key(&mut state, &s, KeyCode::Char('W'));
+        for width in fits - 1..=last {
+            let frame = text(&render(&s, &mut state, width, 12));
+            let (_, panel) = frame.split_once("PAUSES").expect(&frame);
+            assert!(panel.contains(heading), "{frame}");
+            assert!(
+                panel.lines().any(|l| l.contains('◆') && l.contains(name)),
+                "{frame}"
+            );
+            assert_eq!(panel.contains("◆ approve"), width >= fits, "{frame}");
+        }
+    }
 }
 
 #[test]

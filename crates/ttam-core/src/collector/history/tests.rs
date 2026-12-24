@@ -399,7 +399,9 @@ fn no_pass_changes_what_earlier_ones_read() {
         assert!(now.is_sorted_by(|a, b| a.1 < b.1), "{now:?}");
         let last = now.last().unwrap();
         assert!(last.0 == activity && last.1 <= at, "{now:?} at {at}");
-        let kept = read.min(at);
+        // Also a state that began at the last pass itself.
+        let point = before.last().is_some_and(|s| s.1 == read);
+        let kept = (read + u64::from(point)).min(at);
         let known: Vec<_> = before.iter().filter(|s| s.1 < kept).skip(1).collect();
         let still: Vec<_> = now.iter().filter(|s| s.1 < kept).skip(1).collect();
         assert_eq!(still, known, "read at {read}, then {:?}", passes.last());
@@ -454,6 +456,22 @@ fn time_in_which_no_pass_read_a_row_is_unknown_in_its_timeline() {
     );
 }
 
+#[test]
+fn a_state_seen_once_before_a_gap_stays_in_the_timeline() {
+    use Activity::{Failed, Suspended, Unknown, Waiting, Working};
+    for seen in [Waiting, Failed, Suspended] {
+        for (gap, next) in [(true, 80_200), (false, 80_200), (true, 202)] {
+            let passes = [
+                (100, false, Working, Some(50)),
+                (200, false, seen, None),
+                (next, gap, Working, None),
+            ];
+            let known = [(Working, 50), (seen, 200), (Unknown, 201), (Working, next)];
+            assert_eq!(timeline_of(&passes), known);
+        }
+    }
+}
+
 /// A pass that cannot read a row's home holds the row, for at most a
 /// minute.
 #[test]
@@ -478,7 +496,10 @@ fn a_minute_in_which_a_home_could_not_be_read_is_unknown() {
             .collect::<Vec<_>>()
     };
     assert_eq!(held_until(61_000), [(Working, 1_000)]);
-    assert_eq!(held_until(62_000), [(Unknown, 1_000), (Working, 62_000)]);
+    assert_eq!(
+        held_until(62_000),
+        [(Working, 1_000), (Unknown, 1_001), (Working, 62_000)]
+    );
 }
 
 /// The slowest pace starts a pass each minute, and a pass takes a moment.

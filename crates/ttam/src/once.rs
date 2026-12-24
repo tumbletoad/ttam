@@ -10,7 +10,9 @@ use std::io::Write;
 use std::sync::Arc;
 use ttam_core::collector::Collector;
 use ttam_core::live_usage::Admission;
-use ttam_core::model::{HomeInfo, Liveness, Provider, Severity, Snapshot, Verdict, VerdictStatus};
+use ttam_core::model::{
+    Diagnostic, HomeInfo, Liveness, Provider, Severity, Snapshot, Verdict, VerdictStatus, line_text,
+};
 use ttam_core::usage::UsageReport;
 use ttam_core::watch::{GIVE_UP, Watch, collecting, one_shot};
 
@@ -124,7 +126,7 @@ pub fn print(snapshot: &Snapshot, report: &Report, out: &mut dyn Write) -> Resul
                     Severity::Warning => "WARN",
                     Severity::Error => "ERROR",
                 };
-                writeln!(out, "[{severity}] {}: {}", d.source, d.message)?;
+                writeln!(out, "[{severity}] {}", note(d))?;
             }
         }
         Report::Text | Report::Explain { .. } => {
@@ -132,6 +134,10 @@ pub fn print(snapshot: &Snapshot, report: &Report, out: &mut dyn Write) -> Resul
         }
     }
     Ok(())
+}
+
+fn note(d: &Diagnostic) -> String {
+    line_text(&format!("{}: {}", d.source, d.message))
 }
 
 /// `ttam usage`: read the accounts, with the configuration `load` reads and
@@ -172,7 +178,7 @@ pub fn print_usage(report: &UsageReport, json: bool, out: &mut dyn Write) -> Res
             .iter()
             .filter(|d| d.severity != Severity::Info)
         {
-            eprintln!("ttam: {}: {}", d.source, d.message);
+            eprintln!("ttam: {}", note(d));
         }
     }
     out.flush()?;
@@ -204,18 +210,16 @@ pub fn explain_text(
             ttam_core::providers::joined(|spec| spec.label, "or")
         ));
     }
-    let mut out = String::new();
+    let mut out = Lines::default();
     let count = |status| selected.iter().filter(|v| v.status == status).count();
-    let _ = writeln!(out, "TTAM explain — passive observation");
-    let _ = writeln!(
-        out,
+    out.line("TTAM explain — passive observation");
+    out.line(format_args!(
         "Platform: {} / {} | collection: {} ms",
         std::env::consts::OS,
         std::env::consts::ARCH,
         snapshot.collection_ms
-    );
-    let _ = writeln!(
-        out,
+    ));
+    out.line(format_args!(
         "Candidates: {} ({} shown, {} rejected, {} unknown){}",
         selected.len(),
         count(VerdictStatus::Shown),
@@ -224,16 +228,17 @@ pub fn explain_text(
         filter
             .map(|f| format!(" matching {f:?}"))
             .unwrap_or_default()
-    );
+    ));
     for provider in Provider::ALL {
         let mut items: Vec<&Verdict> = selected
             .iter()
             .copied()
             .filter(|v| v.provider == provider)
             .collect();
-        let _ = writeln!(out, "\n{}", provider.label());
+        out.line("");
+        out.line(provider.label());
         if items.is_empty() {
-            let _ = writeln!(out, "  no candidates observed");
+            out.line("  no candidates observed");
             continue;
         }
         items.sort_by_key(|v| {
@@ -273,8 +278,7 @@ pub fn explain_text(
         }
         for (verdict, pids) in grouped {
             if pids.len() >= GROUP_AT {
-                let _ = writeln!(
-                    out,
+                out.line(format_args!(
                     "  {:<9} {} ×{}  pids {}",
                     verdict.status.label(),
                     verdict.subject,
@@ -283,8 +287,8 @@ pub fn explain_text(
                         .map(u32::to_string)
                         .collect::<Vec<_>>()
                         .join(", ")
-                );
-                let _ = writeln!(out, "            why: {}", verdict.reason);
+                ));
+                out.line(format_args!("            why: {}", verdict.reason));
                 continue;
             }
             for pid in pids_or_once(&pids) {
@@ -292,7 +296,8 @@ pub fn explain_text(
             }
         }
     }
-    let _ = writeln!(out, "\nSources");
+    out.line("");
+    out.line("Sources");
     for provider in Provider::ALL {
         let homes: Vec<&HomeInfo> = snapshot
             .homes
@@ -300,7 +305,7 @@ pub fn explain_text(
             .filter(|home| home.provider == provider)
             .collect();
         if homes.is_empty() {
-            let _ = writeln!(out, "  {}: no home found", provider.label());
+            out.line(format_args!("  {}: no home found", provider.label()));
         }
         for home in homes {
             let state = match home.present {
@@ -308,18 +313,18 @@ pub fn explain_text(
                 Some(false) => "not present",
                 Some(true) => "present",
             };
-            let _ = writeln!(
-                out,
+            out.line(format_args!(
                 "  {} home {:?} ({}): {state}",
                 provider.label(),
                 home.label,
                 home.path,
-            );
+            ));
         }
     }
-    let _ = writeln!(out, "\nCoverage diagnostics");
+    out.line("");
+    out.line("Coverage diagnostics");
     if snapshot.diagnostics.is_empty() {
-        let _ = writeln!(out, "  none reported by this observation");
+        out.line("  none reported by this observation");
     }
     let mut seen = std::collections::HashSet::new();
     for d in &snapshot.diagnostics {
@@ -331,9 +336,20 @@ pub fn explain_text(
             Severity::Warning => "WARN",
             Severity::Error => "ERROR",
         };
-        let _ = writeln!(out, "  [{severity}] {}: {}", d.source, d.message);
+        out.line(format_args!("  [{severity}] {}: {}", d.source, d.message));
     }
-    Ok(out)
+    Ok(out.0)
+}
+
+/// A report whose lines each stay one, whatever the names in them hold.
+#[derive(Default)]
+struct Lines(String);
+
+impl Lines {
+    fn line(&mut self, line: impl std::fmt::Display) {
+        self.0 += &line_text(&line.to_string());
+        self.0.push('\n');
+    }
 }
 
 fn pids_or_once(pids: &[u32]) -> Vec<Option<u32>> {
@@ -344,7 +360,7 @@ fn pids_or_once(pids: &[u32]) -> Vec<Option<u32>> {
     }
 }
 
-fn write_verdict(out: &mut String, verdict: &Verdict, pid: Option<u32>) {
+fn write_verdict(out: &mut Lines, verdict: &Verdict, pid: Option<u32>) {
     let mut head = format!("  {:<9} {}", verdict.status.label(), verdict.subject);
     if let Some(key) = verdict
         .process
@@ -357,13 +373,13 @@ fn write_verdict(out: &mut String, verdict: &Verdict, pid: Option<u32>) {
     if let Some(session) = &verdict.session_id {
         let _ = write!(head, "  session {session}");
     }
-    let _ = writeln!(out, "{head}");
-    let _ = writeln!(out, "            why: {}", verdict.reason);
+    out.line(head);
+    out.line(format_args!("            why: {}", verdict.reason));
     for detail in &verdict.details {
-        let _ = writeln!(out, "            {detail}");
+        out.line(format_args!("            {detail}"));
     }
     if let Some(row) = &verdict.row_id {
-        let _ = writeln!(out, "            row: {row}");
+        out.line(format_args!("            row: {row}"));
     }
 }
 
@@ -540,6 +556,22 @@ mod tests {
         assert!(text.contains("process ×3  pids 20, 21, 22"));
         assert!(text.contains("Codex\n  no candidates observed"));
         assert!(text.contains("Claude: no home found"));
+    }
+
+    #[test]
+    fn no_name_or_note_in_a_report_steers_the_terminal() {
+        let hostile = "a\u{1b}]0;b\u{7}\r\n\u{202e}c";
+        let mut snapshot = Snapshot::empty();
+        let gap = Diagnostic::warning(hostile, hostile);
+        snapshot.diagnostics.push(gap);
+        let shown = VerdictStatus::Shown;
+        let verdict = Verdict::new(Provider::Claude, hostile, shown, hostile).detail(hostile);
+        let mut doctor = Vec::new();
+        print(&snapshot, &Report::Doctor, &mut doctor).unwrap();
+        let explained = explain_text(&snapshot, &[verdict], None).unwrap();
+        for (text, names) in [(String::from_utf8(doctor).unwrap(), 2), (explained, 5)] {
+            assert_eq!(text.matches("a ]0;b   c").count(), names, "{text:?}");
+        }
     }
 
     /// A snapshot of a pass that listed `homes` and saw nothing else.
