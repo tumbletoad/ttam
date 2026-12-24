@@ -91,7 +91,10 @@ pub(super) fn draw(
         draw_help(buf, body, state, ctx);
         state.usage_drawn = false;
     } else {
-        let fit_check = state.fit_check.take();
+        // A first selection while typing cannot offer Enter until the filter lets it open DETAILS.
+        let fit_check = state
+            .fit_check
+            .take_if(|pane| *pane != Pane::Details || !state.searching);
         if fit_check.is_some() {
             state.pane_hint = None;
         }
@@ -106,7 +109,7 @@ pub(super) fn draw(
             if let Some(pane) = fit_check.filter(|&pane| pane != Pane::Details) {
                 state.pane_hint = Some((
                     pane,
-                    pane_space_hint(pane, "needs a larger window"),
+                    pane_space_hints(pane, "needs a larger window"),
                     at_ms + 5_000,
                 ));
             }
@@ -117,7 +120,9 @@ pub(super) fn draw(
         }
     }
     state.pane_hint.take_if(|(pane, _, until)| {
-        *until <= at_ms || state.placed.is_none_or(|placed| placed[*pane as usize])
+        *until <= at_ms
+            || (compact && *pane == Pane::Details)
+            || state.placed.is_none_or(|placed| placed[*pane as usize])
     });
     let dashboard = state.on_dashboard();
     state.none_calls.take_if(|until| {
@@ -377,6 +382,18 @@ fn total(slots: &[Slot]) -> u16 {
     slots.iter().map(Slot::height).fold(0, u16::saturating_add)
 }
 
+/// The largest size from `full` down to `least` that is no line `over`. A pane
+/// gives up at least one of its size for each line too many.
+fn largest(least: u16, full: u16, over: impl Fn(u16) -> u16) -> Option<u16> {
+    let mut size = full;
+    loop {
+        match over(size) {
+            0 => return Some(size),
+            lines => size = size.checked_sub(lines).filter(|&size| size >= least)?,
+        }
+    }
+}
+
 /// Show more events in a row's EVENTS card while `spare` lines allow.
 fn grow_events(view: &View<'_>, row: &mut CardRow, spare: &mut u16, available: usize) {
     for column in 0..row.columns.len() {
@@ -400,11 +417,16 @@ fn grow_events(view: &View<'_>, row: &mut CardRow, spare: &mut u16, available: u
     }
 }
 
-fn pane_space_hint(pane: Pane, reason: &str) -> String {
+fn pane_space_hints(pane: Pane, reason: &str) -> Vec<String> {
     match pane {
-        Pane::Coverage => format!("C for all notes · COVERAGE {reason}"),
-        Pane::Details => format!("DETAILS {reason} · Enter opens the full view"),
-        _ => format!("{} {reason}", pane_title(pane)),
+        Pane::Coverage => vec![format!("C for all notes · COVERAGE {reason}")],
+        Pane::Details => vec![
+            format!("DETAILS {reason} · Enter opens the full view"),
+            "DETAILS does not fit · Enter opens the full view".into(),
+            "DETAILS does not fit · Enter opens it".into(),
+            "Enter opens DETAILS".into(),
+        ],
+        _ => vec![format!("{} {reason}", pane_title(pane))],
     }
 }
 
@@ -437,7 +459,8 @@ fn draw_dashboard(
     let a = body.height;
     let accounts = accounts(&s.account_usage, &s.homes);
     let plan = blocks::PlanPane::of(&accounts, w.saturating_sub(4) as usize, at_ms, t);
-    let plan_rules = (plan.height(true) - plan.height(false)) as u16;
+    let plan_height = plan.height(false) as u16;
+    let plan_rules = plan.height(true) as u16 - plan_height;
     let has_rows = view.agent_rows > 0;
     let table_nat = if has_rows {
         4 + view.rows.len() as u16
@@ -470,48 +493,45 @@ fn draw_dashboard(
         Pane::Helpers => shown.helpers && !s.helpers.is_empty(),
         pane => shown.shown(pane),
     };
-    let fits = |sizes: &Sizes| total(&slots(view, &layout, columns, sizes)) <= a;
     // AGENTS always shows, at least at its smallest. Then each pane in
-    // priority order takes the largest of its sizes that fits beside the
-    // panes it outranks, so a pane only ever gives way to a higher one.
+    // priority order takes the largest size that fits beside the panes that
+    // outrank it, so a pane only ever gives way to a higher one.
     let mut sizes: Sizes = [None; 6];
     sizes[Pane::Agents as usize] = Some(table_min);
     for pane in layout.priority {
         if !present(pane) {
             continue;
         }
-        let kept = sizes[pane as usize].take();
-        let room = a.saturating_sub(total(&slots(view, &layout, columns, &sizes)));
-        // Largest first. The table scrolls and DETAILS is clipped at any
-        // height between their full and smallest ones, so they take the
-        // room there is.
-        let candidates = match pane {
-            // PLAN's forms.
-            Pane::Plan => vec![plan.height(false) as u16],
-            Pane::Agents => vec![table_nat.min(room).max(table_min)],
-            Pane::Details => vec![details_full.min(room).max(details_full.min(4))],
-            Pane::Events => (1..=events).rev().collect(),
+        // The table scrolls and DETAILS is clipped at any height between
+        // their smallest and full ones, and EVENTS shows fewer events.
+        let (least, full) = match pane {
+            Pane::Plan => (plan_height, plan_height),
+            Pane::Agents => (table_min, table_nat),
+            Pane::Details => (details_full.min(4), details_full),
+            Pane::Events => (1, events),
             // A card as tall as its lines.
-            Pane::Helpers | Pane::Coverage => vec![0],
+            Pane::Helpers | Pane::Coverage => (0, 0),
         };
-        let admitted = candidates.into_iter().find(|&size| {
+        let over = |size| {
             let mut trial = sizes;
             trial[pane as usize] = Some(size);
-            fits(&trial)
-        });
-        sizes[pane as usize] = admitted.or(kept);
+            total(&slots(view, &layout, columns, &trial)).saturating_sub(a)
+        };
+        if let Some(size) = largest(least, full, over) {
+            sizes[pane as usize] = Some(size);
+        }
     }
     let mut slots = slots(view, &layout, columns, &sizes);
     state.placed = Some(sizes.map(|size| size.is_some()));
     if let Some(pane) = fit_check {
         let note = if !present(pane) {
             match pane {
-                Pane::Plan => Some("no account usage to show".to_owned()),
-                Pane::Helpers => Some("no helper processes right now".to_owned()),
+                Pane::Plan => Some(vec!["no account usage to show".into()]),
+                Pane::Helpers => Some(vec!["no helper processes right now".into()]),
                 _ => None,
             }
         } else if sizes[pane as usize].is_none() {
-            Some(pane_space_hint(pane, "does not fit at this height"))
+            Some(pane_space_hints(pane, "does not fit at this height"))
         } else {
             None
         };

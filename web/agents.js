@@ -1,6 +1,6 @@
-// The AGENTS pane as the terminal view builds it (crates/ttam/src/ui/view.rs and
-// table.rs): groups per provider and home, each session's tree of subagents, who
-// owns which process, and every cell's text and role, at a width where
+// The AGENTS pane as the terminal view builds it (crates/ttam/src/ui/view.rs, table.rs
+// and table/groups.rs): groups per provider and home, each session's tree of
+// subagents, who owns which process, and every cell's text and role, at a width where
 // nothing is cut. app.css sizes the columns, cuts their text and leaves
 // columns out on a narrow page; CONTEXT and LAST also carry the short form a
 // narrow table shows.
@@ -227,12 +227,15 @@ export function matchesWords(words, said) {
 
 /** Strings in the byte order of their UTF-8, as Rust sorts them. @param {string} a @param {string} b */
 export function byCodePoint(a, b) {
-  const x = Array.from(a, (c) => /** @type {number} */ (c.codePointAt(0)));
-  const y = Array.from(b, (c) => /** @type {number} */ (c.codePointAt(0)));
-  for (let i = 0; i < Math.min(x.length, y.length); i += 1) {
-    if (x[i] !== y[i]) return /** @type {number} */ (x[i]) - /** @type {number} */ (y[i]);
+  if (a === b) return 0;
+  // Equal code points occupy the same number of UTF-16 units on both sides.
+  for (let i = 0; i < a.length && i < b.length;) {
+    const x = /** @type {number} */ (a.codePointAt(i));
+    const y = /** @type {number} */ (b.codePointAt(i));
+    if (x !== y) return x - y;
+    i += x > 0xffff ? 2 : 1;
   }
-  return x.length - y.length;
+  return a.length - b.length;
 }
 
 /** @param {ProcessKey} key */
@@ -778,7 +781,7 @@ export function groupTitle(provider, profile) {
 
 /**
  * A shared host's numbers: CPU, memory and PID in the table's own columns,
- * and `host · 3 threads` before them (crates/ttam/src/ui/table.rs, host_line).
+ * and `host · 3 threads` before them (crates/ttam/src/ui/table/groups.rs, host_line).
  * @param {Table} table
  * @param {string} provider
  * @param {ProcessKey} host

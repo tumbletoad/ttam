@@ -366,7 +366,11 @@ impl ClaudeCollector {
             ));
             return None;
         };
-        if started < root.process.started_by_ms() {
+        // The session's resumed process can send a subagent of an earlier one
+        // on, which then writes to its old transcript again.
+        let live_since = root.process.started_by_ms();
+        let earlier = started < live_since;
+        if earlier && data.last_at.is_none_or(|at| at < live_since) {
             warn(
                 out,
                 "unfinished native candidate predates live parent incarnation; resumed-run liveness is unknown",
@@ -374,7 +378,7 @@ impl ClaudeCollector {
             out.verdict(native_verdict(root, id,
                 VerdictStatus::Unknown,
                 if started < root.process.started_at_ms {
-                    "unfinished child run started before the live parent process; resumed-run liveness is unknown"
+                    "unfinished child run started before the live parent process, and no record of it since then was read; resumed-run liveness is unknown"
                 } else {
                     START_UNCERTAIN
                 },
@@ -388,8 +392,12 @@ impl ClaudeCollector {
             RowKind::Subagent,
             id,
             id,
-            started,
-            "native child transcript identity and current-incarnation run start",
+            started.max(root.process.started_at_ms),
+            if earlier {
+                "native child transcript identity and a record of it since the live parent process started"
+            } else {
+                "native child transcript identity and current-incarnation run start"
+            },
         );
         self.bind_child_output(&transcript, &agent);
         agent.agent_type = meta.agent_type;

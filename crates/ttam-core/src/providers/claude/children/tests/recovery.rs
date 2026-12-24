@@ -107,7 +107,7 @@ fn consecutive_deferrals_never_show_the_old_context_or_model() {
     let old_call = format!(
         "{}
 ",
-        json!({"type":"assistant","timestamp":1800,"message":{"id":"old","model":"claude-opus-5-5",
+        json!({"type":"assistant","sessionId":SESSION,"agentId":"child","timestamp":1800,"message":{"id":"old","model":"claude-opus-5-5",
                 "content":[],"usage":{"input_tokens":1,"output_tokens":1}}})
     );
     let mut collector = observed_then_evicted(&path, &old_call);
@@ -265,24 +265,24 @@ fn nested_child_keeps_its_output_while_its_parent_is_unreadable() {
                 assert_eq!(output, expected, "{workflow} {id}");
             }
         };
-        for path in [&parent, &nested] {
-            append(path, &assistant("first", 100));
+        for (id, path) in [("child", &parent), ("nested", &nested)] {
+            append(path, &of(id, &assistant("first", 100)));
         }
         check(Some(0));
-        for path in [&parent, &nested] {
-            append(path, &assistant("second", 200));
+        for (id, path) in [("child", &parent), ("nested", &nested)] {
+            append(path, &of(id, &assistant("second", 200)));
         }
         check(Some(10));
         let parked = parent.with_extension("parked");
         fs::rename(&parent, &parked).unwrap();
-        append(&nested, &assistant("third", 300));
+        append(&nested, &of("nested", &assistant("third", 300)));
         check(None);
         check(None);
         fs::rename(&parked, &parent).unwrap();
         append(&parent, &assistant("third", 300));
         check(Some(20));
-        for path in [&parent, &nested] {
-            append(path, &assistant("fourth", 400));
+        for (id, path) in [("child", &parent), ("nested", &nested)] {
+            append(path, &of(id, &assistant("fourth", 400)));
         }
         check(Some(30));
     }
@@ -308,7 +308,7 @@ fn a_child_read_gap_survives_eviction_but_a_replaced_stream_loses_its_baseline()
                 .find(|a| a.child_id.as_deref() == Some("nested"))
                 .and_then(|a| a.usage.output_since_start)
         };
-        append(&nested, &assistant("first", 100));
+        append(&nested, &of("nested", &assistant("first", 100)));
         assert_eq!(output(f.collect(&mut reader)), Some(10));
         let parked = parent.with_extension("parked");
         fs::rename(&parent, &parked).unwrap();
@@ -328,7 +328,7 @@ fn a_child_read_gap_survives_eviction_but_a_replaced_stream_loses_its_baseline()
         }
         fs::rename(&parked, &parent).unwrap();
         assert_eq!(output(f.collect(&mut reader)), Some(0));
-        append(&nested, &assistant("next", 200));
+        append(&nested, &of("nested", &assistant("next", 200)));
         assert_eq!(output(f.collect(&mut reader)), Some(10));
     }
 }

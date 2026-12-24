@@ -143,7 +143,7 @@ function render() {
   performance.measure("render", { start: began });
   if (!kept) noRow = false;
   else if (rowOf(document.activeElement) === null) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids));
-  // A line of another pane is written anew when its times change.
+  // A link may have disappeared or changed its label.
   if (list !== null && focus?.isConnected === false) {
     const next = goOn(focus.id, listed, buttonsOf(list));
     const button = next === null ? list.querySelector("summary") : document.getElementById(next);

@@ -3,6 +3,30 @@ use super::*;
 const AT: u64 = 1_000_000_000;
 const HOUR: u64 = 3_600_000;
 
+#[test]
+fn lines_hide_direction_controls_but_keep_their_neighbors() {
+    let controls = "\u{61c}\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
+    let left = "نص\u{200d}λ";
+    let right = "\u{2060}日";
+    let value = format!("{left}{controls}{right}");
+    assert_eq!(clean_text(&value), value);
+    assert_eq!(line_text(&value), format!("{left}{right}"));
+}
+
+#[test]
+fn labels_and_lines_put_a_space_in_place_of_each_control_or_line_break() {
+    for (input, shown) in [
+        ("!foo bar~", "!foo bar~"),
+        ("F\u{1f}G", "F G"),
+        ("F\u{7f}G", "F G"),
+        ("A\0B\tC\nD\rE\u{1b}F\u{7f}G", "A B C D E F G"),
+        ("A\u{80}B\u{85}C\u{9f}D\u{2028}E\u{2029}F", "A B C D E F"),
+    ] {
+        assert_eq!(clean_text(input), shown);
+        assert_eq!(line_text(input), shown);
+    }
+}
+
 fn window(scope: Option<&str>, kind: WindowKind, used: f64) -> UsageWindow {
     UsageWindow {
         scope: scope.map(Into::into),
