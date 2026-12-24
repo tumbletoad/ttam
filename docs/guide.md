@@ -915,7 +915,8 @@ termination.
 
 ### In the live view
 
-When the latest snapshot has no End action, full DETAILS says **cannot end** beside the PID.
+When the latest snapshot has no End action, DETAILS says **cannot end** beside the PID.
+The compact card keeps the warning ahead of the reason when only one fits.
 Press `x` on a selected row in AGENTS to check again. TTAM shows why it refuses or opens
 a dialog with the same facts as `ttam kill`. On Unix, `X` asks for SIGKILL. Only `y`
 confirms, and only after the dialog has been on screen for 300 ms. Resizing the window restarts
@@ -928,7 +929,8 @@ end or changes what the dialog showed, TTAM cancels. The result shows in the foo
 ### In the browser view
 
 When the current session offers End, DETAILS ends with **End session…** and, on Linux
-and macOS, **Force end…**. Otherwise **Check if TTAM can end it…** checks the server's
+and macOS, **Force end…**. These buttons stay available if the snapshot ages while the next
+pass runs. Otherwise **Check if TTAM can end it…** checks the server's
 latest snapshot. If TTAM refuses, it gives the reason above DETAILS. If it can proceed,
 a dialog shows the same facts, with the focus on Cancel. The confirm button appears once the
 dialog has been visible for 300 ms and takes only a press or key that began on it. No letter

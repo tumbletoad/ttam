@@ -101,6 +101,9 @@ function setHidden(node, hidden) {
  * @property {HTMLElement} detailsPane
  * @property {HTMLElement} detailsTitle
  * @property {HTMLElement} details
+ * @property {HTMLElement} endActions
+ * @property {HTMLButtonElement} endOpen
+ * @property {HTMLButtonElement} endForce
  * @property {HTMLElement} eventsPane
  * @property {HTMLElement} eventsTitle
  * @property {HTMLElement} events
@@ -627,6 +630,14 @@ export function createDom(doc, at) {
   /** @param {Text["details"]} shown */
   function writeDetails(shown) {
     setHidden(at.detailsPane, shown === null);
+    const buttons = shown?.buttons;
+    setHidden(at.endActions, buttons == null);
+    if (buttons) {
+      const focused = doc.activeElement === at.endForce;
+      if (at.endOpen.textContent !== buttons.label) at.endOpen.textContent = buttons.label;
+      setHidden(at.endForce, !buttons.force);
+      if (focused && !buttons.force) at.endOpen.focus({ preventScroll: true });
+    }
     if (shown === null) {
       detailsTitle = sync(at.detailsTitle, detailsTitle, []);
       details = sync(at.details, details, []);

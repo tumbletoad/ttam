@@ -270,11 +270,6 @@ fn the_end_hint_tracks_the_selected_session_but_is_never_permission() {
             .iter()
             .any(|line| line.contains("7700 · shared by 3 threads · cannot end"))
     );
-    let narrow = text(&render(&s, &mut state, 154, 72));
-    assert!(
-        narrow.contains("7700 · shared by 3 threads") && !narrow.contains("threads · can"),
-        "{narrow}"
-    );
     key(&mut state, &s, KeyCode::Enter);
     let details = text(&render(&s, &mut state, 100, 24));
     assert!(
@@ -308,6 +303,33 @@ fn the_end_hint_tracks_the_selected_session_but_is_never_permission() {
     assert!(state.kill.is_some());
     key(&mut state, &s, KeyCode::Esc);
     assert!(state.kill.is_none());
+}
+
+#[test]
+fn the_card_keeps_the_end_warning_when_it_gains_a_column() {
+    let s = demo();
+    for name in ["Debug Bluetooth pairing", "Audit renderer parity"] {
+        let mut state = kill_state(&s, name);
+        let pid = s.agents.iter().find(|a| a.name == name).unwrap().owner.pid;
+        // Just before and after each change in column count, and at common widths.
+        for w in [41, 77, 78, 100, 113, 114, 120, 140, 154, 158, 159, 200] {
+            let frame = lines(&render(&s, &mut state, w, 72));
+            let line = frame
+                .iter()
+                .find(|line| line.split_whitespace().any(|word| word == "pid"))
+                .unwrap();
+            assert!(
+                line.contains(&pid.to_string()) && line.contains(" · cannot end"),
+                "{name} at {w}: {line}"
+            );
+            if w == 78 || w == 114 {
+                assert!(
+                    line.contains(&format!("{pid} · cannot end")),
+                    "{name} at {w}: {line}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

@@ -30,7 +30,7 @@ const textOf = (row, column) => (column === undefined ? row.title : row.cells[co
 const STATES = ["no_token", "stopped", "unreadable", "disconnected", "connecting", "stale", "settling", "live"];
 
 test("End follows the chosen session's latest actions, even when focus moves", () => {
-  const view = { setup: setup(), now_ms: START_MS, actions: true };
+  const view = { setup: { ...setup(), graceful: true }, now_ms: START_MS, actions: true };
   for (const actions of [["end"], [], ["something-else"], ["another", "end"]]) {
     const held = line({ captured_at_ms: START_MS }, (s) => {
       s.agents[0].actions = actions;
@@ -40,10 +40,19 @@ test("End follows the chosen session's latest actions, even when focus moves", (
     const selection = { ...NOTHING, chosen: chosen.row_id, focus: focus.row_id };
     const details = present({ ...view, state: "live", line: held }, UTC, selection).details;
     assert.ok(details);
-    assert.equal(details.canEnd, actions.includes("end"));
+    const available = actions.includes("end");
+    const check = { label: "Check if TTAM can end it…", force: false };
+    const offered = available ? { label: "End session…", force: true } : check;
+    assert.deepEqual(details.buttons, offered);
     const pid = details.sections.flatMap((s) => s.fields).find(([name]) => name === "pid");
     assert.equal(pid?.[1].includes(" · cannot end"), !actions.includes("end"));
-    assert.equal(present({ ...view, state: "stale", line: held }, UTC, selection).details?.canEnd, false);
+    assert.deepEqual(present({ ...view, state: "stale", line: held }, UTC, selection).details?.buttons, offered);
+    for (const state of /** @type {const} */ (["stale", "settling"])) {
+      const line = { ...held, settling: true };
+      assert.deepEqual(present({ ...view, state, line }, UTC, selection).details?.buttons, check);
+    }
+    assert.deepEqual(present({ ...view, state: "disconnected", line: held }, UTC, selection).details?.buttons, check);
+    assert.equal(present({ ...view, actions: false, state: "live", line: held }, UTC, selection).details?.buttons, null);
   }
 });
 

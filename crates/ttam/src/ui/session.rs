@@ -86,10 +86,19 @@ pub(super) fn detail_sections(
         ),
         Owned::InParent => format!("{} · in parent process", agent.owner.pid),
     };
-    // Never truncate the refusal into a hint that the action is available.
-    const CANNOT_END: &str = " · cannot end";
-    if !offers_end(agent) && identity_width.is_none_or(|w| tw(&pid) + tw(CANNOT_END) <= w) {
-        pid.push_str(CANNOT_END);
+    // The card gains columns as it grows. Give the refusal priority over
+    // the description, and show it only as a whole.
+    if !offers_end(agent) {
+        const WARNING: &str = " · cannot end";
+        let fits = |text: &str| identity_width.is_none_or(|w| tw(text) + tw(WARNING) <= w);
+        if fits(&pid) {
+            pid.push_str(WARNING);
+        } else {
+            let number = agent.owner.pid.to_string();
+            if fits(&number) {
+                pid = number + WARNING;
+            }
+        }
     }
     identity.push(field("pid", pid, Role::Text));
     identity.push(field(

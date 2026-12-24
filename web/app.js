@@ -25,6 +25,10 @@ const captured = element("captured");
 const notice = element("notice");
 const agents = element("agents");
 const pane = element("agents-pane");
+/** @param {string} id */
+const button = (id) => /** @type {HTMLButtonElement} */ (element(id));
+const endOpen = button("end-open");
+const endForce = button("end-force");
 const draw = createDom(document, {
   barLeft: element("bar-left"),
   barRight: element("bar-right"),
@@ -35,6 +39,9 @@ const draw = createDom(document, {
   detailsPane: element("details-pane"),
   detailsTitle: element("details-heading"),
   details: element("details"),
+  endActions: element("end-actions"),
+  endOpen,
+  endForce,
   eventsPane: element("events-pane"),
   eventsTitle: element("events-heading"),
   events: element("events"),
@@ -70,11 +77,6 @@ function write(node, text) {
   if (node.textContent !== text) node.textContent = text;
 }
 
-/** @param {string} id */
-const button = (id) => /** @type {HTMLButtonElement} */ (element(id));
-const endActions = element("end-actions");
-const endOpen = button("end-open");
-const endForce = button("end-force");
 const endMessage = element("end-message");
 const dialog = /** @type {HTMLDialogElement} */ (element("end-dialog"));
 const endHeading = element("end-heading");
@@ -137,11 +139,6 @@ function render() {
   const listed = buttonsOf(list);
   const seen = (row !== null || list !== null) && inView();
   draw.render(text, selection, open);
-  endActions.hidden = !view.actions || text.details === null;
-  const canEnd = text.details?.canEnd === true;
-  write(endOpen, canEnd ? end.LABELS.end : end.LABELS.check);
-  endForce.hidden = !canEnd || !view.setup?.graceful;
-  if (focus === endForce && endForce.hidden && !endActions.hidden) endOpen.focus({ preventScroll: true });
   const snapshot = view.line?.snapshot;
   act(view.actions ? end.rows(ending, snapshot?.agents.map((agent) => agent.row_id) ?? [], snapshot?.homes ?? []) : end.withdrawn(ending));
   performance.measure("render", { start: began });
