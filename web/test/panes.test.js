@@ -99,9 +99,9 @@ for (const at of CELLS.cases) {
     const times = (expected.summary ?? []).map((/** @type {string[]} */ [text]) => text).join("");
     const line = (said?.head ?? []).map(([text]) => text).join("");
     assert.equal(line, said === null ? "" : [times, counts ?? "No pauses recorded", gap].filter((part) => part).join(" · "));
-    // The page has the mark of a state in a segment of its own.
-    const kind = COLUMNS.findIndex(({ id }) => id === "kind");
-    const whole = (/** @type {readonly import("../cells.js").Seg[]} */ segs, /** @type {number} */ index) => (index === kind ? [[segs.map(([text]) => text).join(""), ...segs[0]?.slice(1).filter((part) => part !== "drawn") ?? []]] : plain(segs));
+    // The page has the mark of a state and of a name in a segment of its own.
+    const marked = COLUMNS.flatMap(({ id }, index) => (id === "kind" || id === "agent" ? [index] : []));
+    const whole = (/** @type {readonly import("../cells.js").Seg[]} */ segs, /** @type {number} */ index) => (marked.includes(index) ? [[segs.map(([text]) => text).join(""), ...plain(segs)[0]?.slice(1) ?? []]] : plain(segs));
     assert.deepEqual((said?.rows ?? []).map(({ cells }) => cells.map(whole)), expected.rows);
   });
 

@@ -344,7 +344,10 @@ test("an unknown value's mark is spoken as unknown, and a drawn meter is not spo
 
 test("a screen reader hears what a sign stands for, and no sign that a word follows", () => {
   const { at, show } = page((snapshot) => {
-    for (const agent of snapshot.agents) if (agent.row_id === "codex-work-migration") agent.activity = "unknown";
+    for (const agent of snapshot.agents) {
+      if (agent.row_id === "codex-work-migration") agent.activity = "unknown";
+      if (agent.row_id === "claude-ttam-ui-scout") agent.timeline = [{ activity: "waiting", since_ms: START_MS - 600_000 }, { activity: "working", since_ms: START_MS - 60_000 }];
+    }
     for (const account of snapshot.account_usage) if (account.provider === "antigravity") account.status.refreshing = true;
     const claude = snapshot.account_usage.find((account) => account.provider === "claude");
     if (claude !== undefined) for (const limit of claude.windows) limit.observed_at_ms = (claude.observed_at_ms ?? 0) - 600_000;
@@ -366,6 +369,8 @@ test("a screen reader hears what a sign stands for, and no sign that a word foll
   assert.equal(cellIn(rows.get("claude-ttam-ui-scout"), "agent")?.children[0]?.className, "r-track");
   assert.match(heard(at.events.children[0]), /^\d+\w+ [^▲▼◆◇✗‖]+$/u);
   assert.match(heard(at.helpers.children[0]), /^Codex app server /);
+  const pauses = at.pauses.children.map((row) => heard(row.children[3]));
+  assert.ok(pauses.includes("subagent scan fixtures"), String(pauses));
 });
 
 test("a session named like a meter is read, while drawn runs are not", () => {
@@ -867,6 +872,7 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
     head?.children.map((cell) => [cell.textContent, cell.attributes["scope"]]),
     ["TIME↓", "PAUSE", "END", "AGENT", "AT SCAN", "APP", "HOST PID", "PROJECT"].map((label) => [label, "col"]),
   );
+  assert.deepEqual([head?.children[0]?.attributes["aria-sort"], heard(head?.children[0])], ["descending", "TIME"]);
   assert.equal(rows.length, 5);
   assert.deepEqual(
     rows[1]?.children.map((cell) => cell.textContent),

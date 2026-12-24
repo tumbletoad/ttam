@@ -792,8 +792,10 @@ export function createDom(doc, at) {
     if (children.length > 0) {
       const make = () =>
         row(({ id, label, align }) => {
-          const node = holding("th", `cell p-${id} a-${align}`, [[label, id === "time" ? "accent" : "subtle", "bold"]]);
+          const sorted = label.endsWith("↓");
+          const node = holding("th", `cell p-${id} a-${align}`, sorted ? [[label.slice(0, -1), "accent", "bold"], ["↓", "accent", "bold", "drawn"]] : [[label, "subtle", "bold"]]);
           node.setAttribute("scope", "col");
+          if (sorted) node.setAttribute("aria-sort", "descending");
           return node;
         });
       children.unshift({ key: "head", said: "", make });
