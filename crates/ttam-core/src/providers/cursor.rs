@@ -7,42 +7,36 @@
 //! ties a composer to a process, and none is shown.
 
 use super::database::{self, Unread};
-use super::held::{Held, Layout, Ownership, Sessions};
-use crate::model::{
-    Activity, Agent, Conversation, Diagnostic, Home, Liveness, Missed, ProcessInfo, ProcessKey,
-    Provider, ProviderResult, RowKind, Usage, Verdict, VerdictStatus, now_ms,
+use super::held::{
+    HeldCollector, HeldProvider, Layout, MAX_META, Ownership, Row, Sessions, read_json, runs_in,
+    text,
 };
+use crate::model::{
+    Activity, Diagnostic, Home, ProcessInfo, ProcessKey, Provider, ProviderResult, VerdictStatus,
+    now_ms,
+};
+use crate::platform::FileOwners;
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
-use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-const MAX_SESSIONS: usize = 64;
 #[cfg(not(test))]
 const COLLECTION_BUDGET: Duration = Duration::from_millis(200);
 /// Under a fully parallel test run a wall-clock budget would defer reads at
 /// random.
 #[cfg(test)]
 const COLLECTION_BUDGET: Duration = Duration::from_secs(30);
-/// The most of `meta.json`, and of the store's metadata row, that is read.
-const MAX_META: u64 = 64 * 1024;
 /// The largest root read: each message of the chat adds 34 bytes to it.
 const MAX_ROOT: i64 = 4 * 1024 * 1024;
 const MAX_MESSAGE: i64 = 256 * 1024;
 /// Messages read back from the newest to find the newest answer.
 const NEWEST_MESSAGES: usize = 4;
-const MAX_TEXT: usize = 128;
 /// A turn that was stopped looks like one that runs (docs/design.md).
 pub(crate) const TURN_OPEN: &str = "the chat's store records no end of its newest turn, which runs, waits for you or was stopped without a record";
 /// What a Cursor process without a row may still hold.
 const NOT_FOUND: &str = "no chat store of this process was found; a CLI holds none before a new chat's first prompt, and a chat it resumed is looked for among the older chat stores and may not be found yet";
-const RESUMED: &str =
-    "limit: a chat that a Cursor CLI process resumed in place may not have been found";
 
 /// How a process of the Cursor CLI runs, by its arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,14 +234,6 @@ fn bucket(name: &str) -> bool {
     name.len() == 32 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn text(value: &str) -> Option<String> {
-    let value: String = crate::model::clean_text(value.trim())
-        .chars()
-        .take(MAX_TEXT)
-        .collect();
-    (!value.is_empty()).then_some(value)
-}
-
 /// A chat's `meta.json`, as far as it is read.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -255,19 +241,6 @@ struct Meta {
     cwd: Option<String>,
     title: Option<String>,
     is_subagent: Option<bool>,
-}
-
-/// `None` when it is missing, larger than [`MAX_META`] or not understood.
-fn read_meta(dir: &Path) -> Option<Meta> {
-    // The reads of the chat before this one answered.
-    crate::watch::progress();
-    let file = File::open(dir.join("meta.json")).ok()?;
-    if file.metadata().ok()?.len() > MAX_META {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_META).read_to_end(&mut bytes).ok()?;
-    serde_json::from_slice(&bytes).ok()
 }
 
 /// The store's own metadata, row `0` of `meta`, hex-encoded JSON.
@@ -591,150 +564,54 @@ fn read_store(path: &Path, deadline: Instant) -> Result<Store, Unread> {
     })
 }
 
-/// The decision on a Cursor process that owns no row and holds no chat
-/// store TTAM found. `not_read` is where it keeps its chats when the pass
-/// did not read that home (see [`crate::providers::home_not_read`]).
-fn unowned(process: &ProcessInfo, present: &[Home], not_read: Option<String>) -> Verdict {
-    let label = label(process);
-    let elsewhere = process
-        .home()
-        .filter(|path| !crate::homes::listed(present, path));
-    let (status, reason) = match (mode(&process.args), elsewhere) {
-        (Mode::Cli, Some(path)) => (
-            VerdictStatus::Unknown,
-            match not_read {
-                Some(home) => format!("{label} that keeps its chats {home}"),
-                None => format!(
-                    "{label} that keeps its chats in {}, which is not collected",
-                    crate::wire::display_path(path)
-                ),
-            },
-        ),
-        (Mode::Cli, None) => (VerdictStatus::Unknown, format!("{label}: {NOT_FOUND}")),
-        (Mode::Worker, _) => (VerdictStatus::Rejected, label.to_owned()),
-        (Mode::Acp, _) => (
-            VerdictStatus::Unknown,
-            format!("{label}: the sessions of the CLI's ACP mode are not read"),
-        ),
-        (Mode::Unclear, _) => (
-            VerdictStatus::Unknown,
-            format!(
-                "{label} whose first word may be a subcommand or a one-word prompt: {NOT_FOUND}"
-            ),
-        ),
-        (Mode::Unknown, _) => (
-            VerdictStatus::Unknown,
-            format!("{label} whose arguments could not be read: {NOT_FOUND}"),
-        ),
-    };
-    Verdict::new(Provider::Cursor, "process", status, reason).process(process.key)
-}
-
+/// The chats of the Cursor CLI.
 #[derive(Default)]
-pub struct CursorCollector {
-    homes: HashMap<PathBuf, Sessions>,
-}
+pub struct Cursor;
 
-/// A chat lives in `chats/<bucket>/<id>/`, and its store is asked about only
-/// with its `-wal` beside it, which a clean exit removes.
-const LAYOUT: Layout = Layout {
-    provider: "Cursor",
-    dir: "chats",
-    folder: bucket,
-    held: "store.db",
-    sign: "store.db-wal",
-    session: "chat",
-    file: "chat store",
-    evidence: crate::platform::CURSOR_OWNER,
-};
+pub type CursorCollector = HeldCollector<Cursor>;
 
-impl CursorCollector {
-    pub fn new() -> Self {
-        Self::default()
-    }
+impl HeldProvider for Cursor {
+    /// A chat lives in `chats/<bucket>/<id>/`, and its store is asked about
+    /// only with its `-wal` beside it, which a clean exit removes.
+    const LAYOUT: Layout = Layout {
+        provider: Provider::Cursor,
+        dir: "chats",
+        folder: bucket,
+        held: "store.db",
+        sign: "store.db-wal",
+        session: "chat",
+        file: "chat store",
+        evidence: crate::platform::CURSOR_OWNER,
+        limit: "limit: a chat that a Cursor CLI process resumed in place may not have been found",
+    };
 
-    /// The rows of the homes the pass reads, with `ask` telling which
-    /// candidates hold the files. A home that could not be looked at keeps
-    /// what was found in it, so a chat store found held is asked about first
-    /// again once the home is read.
-    fn collect_homes(
-        &mut self,
-        homes: &crate::homes::PassHomes,
-        processes: &[ProcessInfo],
-        stop: &AtomicBool,
-        mut ask: impl FnMut(&[PathBuf], &[ProcessKey]) -> crate::platform::FileOwners,
-    ) -> Vec<(String, ProviderResult)> {
-        self.homes.retain(|path, _| {
-            homes
-                .read
-                .iter()
-                .chain(&homes.unknown)
-                .any(|home| &home.path == path)
-        });
-        // What `unowned` reads is this pass's, also of a home the pass stops
-        // before or does not read.
-        for state in self.homes.values_mut() {
-            state.holders.clear();
-        }
-        let mut results = Vec::with_capacity(homes.read.len());
-        for home in &homes.read {
-            if stop.load(Ordering::Relaxed) {
-                break;
-            }
-            let subject = crate::watch::Subject::Home(Provider::Cursor, &home.label);
-            let Some(result) = crate::watch::reading(subject, || {
-                let ownership = self.owners_with(home, processes, &mut ask);
-                if stop.load(Ordering::Relaxed) {
-                    return None;
-                }
-                let mut result =
-                    CursorCollector::collect(self, home, processes, &ownership.sessions);
-                result.diagnostics.splice(0..0, ownership.diagnostics);
-                Some(result)
-            }) else {
-                break;
-            };
-            results.push((home.id(Provider::Cursor), result));
-        }
-        results
-    }
-
-    /// The processes that run the home's chats, by the store each holds
-    /// open. A forced stop leaves the `-wal`, and a CLI that resumes such a
-    /// chat opens it in place without changing the folder.
-    /// `ask` tells which candidates hold the files.
-    pub(crate) fn owners_with(
-        &mut self,
+    /// A forced stop leaves the `-wal`, and a CLI that resumes such a chat
+    /// opens it in place without changing the folder.
+    fn find(
+        sessions: &mut Sessions,
         home: &Home,
-        processes: &[ProcessInfo],
-        ask: impl FnOnce(&[PathBuf], &[ProcessKey]) -> crate::platform::FileOwners,
+        source: &str,
+        processes: &[&ProcessInfo],
+        ask: impl FnOnce(&[PathBuf], &[ProcessKey]) -> FileOwners,
     ) -> Ownership {
         let mut result = Ownership::default();
-        let source = format!("cursor:{}", home.label);
-        let cursor: Vec<&ProcessInfo> = processes
-            .iter()
-            .filter(|p| crate::platform::provider_for_process(p) == Some(Provider::Cursor))
-            .collect();
         // A worker or ACP server holds no chat of the CLI, so whatever store
         // it holds is no session.
-        let chatting: Vec<&ProcessInfo> = cursor
+        let chatting: Vec<&ProcessInfo> = processes
             .iter()
             .copied()
             .filter(|p| mode(&p.args).may_chat())
             .collect();
-        let ours = |p: &&ProcessInfo| {
-            p.home()
-                .is_some_and(|path| crate::homes::listed(std::slice::from_ref(home), path))
-        };
+        let ours = |p: &&ProcessInfo| runs_in(p, home);
         let plural = |n: usize| if n == 1 { ("", "s") } else { ("es", "") };
-        let servers = cursor
+        let servers = processes
             .iter()
             .filter(|p| ours(p) && mode(&p.args) == Mode::Acp)
             .count();
         if servers > 0 {
             let (es, _) = plural(servers);
             result.diagnostics.push(Diagnostic::info(
-                &source,
+                source,
                 format!(
                     "Sessions of {servers} Cursor ACP process{es} are not shown: TTAM does not read the sessions of the CLI's ACP mode."
                 ),
@@ -743,10 +620,10 @@ impl CursorCollector {
         if chatting.is_empty() {
             return result;
         }
-        let found = self.homes.entry(home.path.clone()).or_default().find(
-            &LAYOUT,
-            &home.path.join(LAYOUT.dir),
-            &source,
+        let found = sessions.find(
+            &Self::LAYOUT,
+            &home.path,
+            source,
             &chatting,
             |p| p.provider_home.is_none() || ours(&p),
             ask,
@@ -762,7 +639,7 @@ impl CursorCollector {
         if without > 0 {
             let (es, s) = plural(without);
             result.diagnostics.push(Diagnostic::info(
-                &source,
+                source,
                 format!(
                     "{without} Cursor CLI process{es} show{s} no chat. A CLI holds no chat store before a new chat's first prompt, and a chat it resumed is looked for among the older chat stores and may not be found yet."
                 ),
@@ -771,119 +648,28 @@ impl CursorCollector {
         result
     }
 
-    /// The rows of the home's live chats, each shown through the first live
-    /// process that holds its store.
-    pub(crate) fn collect(
-        &mut self,
-        home: &Home,
-        processes: &[ProcessInfo],
-        stores: &[Held],
-    ) -> ProviderResult {
-        let mut out = ProviderResult::default();
-        let source = format!("cursor:{}", home.label);
-        let live: HashMap<ProcessKey, &ProcessInfo> =
-            processes.iter().map(|p| (p.key, p)).collect();
-        let limit = format!("live chat limit ({MAX_SESSIONS}) reached; not collected");
-        let mut selected: Vec<(&Held, ProcessKey)> = Vec::new();
-        let mut left_out = false;
-        for held in stores {
-            let first = held.holders.iter().copied().find(|k| live.contains_key(k));
-            let limited = first.is_some() && selected.len() == MAX_SESSIONS;
-            left_out |= limited;
-            for &holder in &held.holders {
-                let (status, reason) = if !live.contains_key(&holder) {
-                    (
-                        VerdictStatus::Rejected,
-                        "owner no longer matches a live process creation identity",
-                    )
-                } else if limited {
-                    (VerdictStatus::Unknown, limit.as_str())
-                } else if Some(holder) != first {
-                    (
-                        VerdictStatus::Rejected,
-                        "another process holds the same chat store",
-                    )
-                } else {
-                    selected.push((held, holder));
-                    continue;
-                };
-                out.verdict(
-                    Verdict::new(Provider::Cursor, "session owner", status, reason)
-                        .process(holder)
-                        .session(held.id.clone())
-                        .detail(held.evidence),
-                );
-            }
-        }
-        if left_out {
-            out.diagnostics.push(Diagnostic::warning(
-                &source,
-                format!("More than {MAX_SESSIONS} live Cursor chats; the others are not shown."),
-            ));
-        }
-        let state = self.homes.entry(home.path.clone()).or_default();
-        state.holders = stores
-            .iter()
-            .flat_map(|held| held.holders.iter().copied())
-            .filter(|key| live.contains_key(key))
-            .collect();
-        let home_id = home.id(Provider::Cursor);
+    fn read(rows: &mut [Row<'_>], source: &str, out: &mut ProviderResult) {
         let deadline = Instant::now() + COLLECTION_BUDGET;
-        for (held, holder) in selected {
-            let process = live[&holder];
-            let id = held.id.as_str();
-            let dir = &held.dir;
-            let conversation = Conversation::new(Provider::Cursor, home_id.clone(), id);
-            let runs = mode(&process.args);
-            let cli = runs == Mode::Cli;
-            let mut agent = Agent {
-                id: crate::wire::row_id(&conversation, holder, None),
-                parent_id: None,
-                kind: RowKind::Session,
-                provider: Provider::Cursor,
-                home_id: home_id.clone(),
-                profile: home.label.clone(),
-                conversation,
-                child_id: None,
-                liveness: Liveness::Confirmed,
-                name: String::new(),
-                owner: holder,
-                shared_with: None,
-                activity: Activity::Unknown,
-                activity_source: Turn::Unread.source().into(),
-                activity_since_ms: None,
-                timeline: Vec::new(),
-                evidence: held.evidence.into(),
-                project: None,
-                branch: None,
-                worktree_of: None,
-                surface: cli.then(|| "cli".into()),
-                surface_source: cli.then(|| {
-                    "Cursor CLI process with a chat: no subcommand, or agent, ls or resume".into()
-                }),
-                model: None,
-                effort: None,
-                version: None,
-                agent_type: None,
-                last_activity_ms: None,
-                last_tool: None,
+        for row in rows {
+            let runs = mode(&row.process.args);
+            let meta: Option<Meta> = read_json(&row.session.dir.join("meta.json"));
+            // Only the chat's own record names its folder: one CLI process
+            // can hold chats of several folders.
+            row.named(
+                meta.as_ref().and_then(|m| m.cwd.as_deref()),
+                meta.as_ref().and_then(|m| m.title.as_deref()),
+            );
+            let (process, agent) = (row.process, &mut row.agent);
+            if runs == Mode::Cli {
+                agent.surface = Some("cli".into());
+                agent.surface_source = Some(
+                    "Cursor CLI process with a chat: no subcommand, or agent, ls or resume".into(),
+                );
                 // The CLI runs its chat from its start, a new one or the one
                 // it resumed.
-                started_at_ms: Some(process.started_at_ms).filter(|&at| cli && at > 0),
-                usage: Usage::default(),
-                notes: Vec::new(),
-                prompt: crate::model::Prompt::Seen,
-            };
-            let meta = read_meta(dir);
-            // Only the chat's own record names its folder: one CLI process
-            // can hold chats of several folders. The path stays whole, as
-            // the read of `meta.json` is bounded and a display cuts it.
-            agent.project = meta
-                .as_ref()
-                .and_then(|m| m.cwd.as_deref())
-                .map(|p| crate::model::clean_text(p.trim()))
-                .filter(|p| !p.is_empty())
-                .map(|p| crate::wire::strip_verbatim(&p));
+                agent.started_at_ms = Some(process.started_at_ms).filter(|&at| at > 0);
+            }
+            agent.activity_source = Turn::Unread.source().into();
             if meta.is_none() {
                 agent.notes.push(
                     "The chat's meta.json could not be read, so its folder, title and whether it is a subagent's are unknown."
@@ -892,7 +678,7 @@ impl CursorCollector {
             }
             if Instant::now() >= deadline {
                 out.diagnostics.push(Diagnostic::warning(
-                    &source,
+                    source,
                     "Cursor metadata collection reached its time budget; remaining sessions have unknown metadata.",
                 ));
                 agent.notes.push(
@@ -901,7 +687,7 @@ impl CursorCollector {
                 );
                 out.incomplete = true;
             } else {
-                match read_store(&dir.join("store.db"), deadline) {
+                match read_store(&row.session.dir.join("store.db"), deadline) {
                     Ok(store) if store.root => {
                         if store.unread_message {
                             agent.notes.push(
@@ -935,7 +721,7 @@ impl CursorCollector {
                     ),
                     Err(_) => {
                         out.diagnostics.push(Diagnostic::info(
-                            &source,
+                            source,
                             "A live Cursor chat's store could not be read this pass; its model and context are unknown.",
                         ));
                         agent.notes.push(
@@ -964,70 +750,26 @@ impl CursorCollector {
                     .notes
                     .push("The process it is shown through is suspended.".into());
             }
-            agent.name = meta
-                .as_ref()
-                .and_then(|m| m.title.as_deref().and_then(text))
-                .or_else(|| {
-                    agent
-                        .project
-                        .as_deref()
-                        .and_then(|p| p.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next())
-                        .and_then(text)
-                })
-                .unwrap_or_else(|| id.to_owned());
-            let verdict = Verdict::new(
-                Provider::Cursor,
-                "session owner",
-                VerdictStatus::Shown,
-                "exact live process ownership",
-            )
-            .process(holder)
-            .session(held.id.clone())
-            .detail(held.evidence)
-            .detail(format!("activity: {}", agent.activity_source))
-            .detail(RESUMED)
-            .row(agent.id.clone());
-            out.verdict(crate::explain::row_details(verdict, &agent));
-            out.agents.push(agent);
         }
-        out
-    }
-}
-
-impl super::Sessions for CursorCollector {
-    fn collect(
-        &mut self,
-        homes: &crate::homes::PassHomes,
-        processes: &mut [ProcessInfo],
-        missed: &Missed,
-        stop: &AtomicBool,
-    ) -> Vec<(String, ProviderResult)> {
-        self.collect_homes(homes, processes, stop, |files, candidates| {
-            crate::platform::file_owners(files, candidates, missed, stop)
-        })
     }
 
-    fn unowned(
-        &self,
-        process: &ProcessInfo,
-        listed: &[Home],
-        present: &[Home],
-        looks: &mut crate::homes::Looks,
-    ) -> Option<Verdict> {
-        // A holder without a row has a decision on the chat it holds.
-        if self
-            .homes
-            .values()
-            .any(|s| s.holders.contains(&process.key))
-        {
-            return None;
+    fn unowned(process: &ProcessInfo, elsewhere: Option<&str>) -> (VerdictStatus, String) {
+        let label = label(process);
+        let unknown = |reason| (VerdictStatus::Unknown, reason);
+        match (mode(&process.args), elsewhere) {
+            (Mode::Cli, Some(elsewhere)) => unknown(format!("{label} {elsewhere}")),
+            (Mode::Cli, None) => unknown(format!("{label}: {NOT_FOUND}")),
+            (Mode::Worker, _) => (VerdictStatus::Rejected, label.to_owned()),
+            (Mode::Acp, _) => unknown(format!(
+                "{label}: the sessions of the CLI's ACP mode are not read"
+            )),
+            (Mode::Unclear, _) => unknown(format!(
+                "{label} whose first word may be a subcommand or a one-word prompt: {NOT_FOUND}"
+            )),
+            (Mode::Unknown, _) => unknown(format!(
+                "{label} whose arguments could not be read: {NOT_FOUND}"
+            )),
         }
-        let not_read = crate::providers::home_not_read(process, listed, looks);
-        Some(unowned(process, present, not_read))
-    }
-
-    fn forget(&mut self, home: &Path) {
-        self.homes.remove(home);
     }
 }
 
@@ -1167,15 +909,17 @@ pub(crate) mod fixture {
     reason = "the tests write the provider's databases"
 )]
 mod tests {
-    use super::super::held::ASKED_PER_PASS;
+    use super::super::held::{self, ASKED_PER_PASS, Held, MAX_SESSIONS, MAX_TEXT};
     use super::super::listing::MAX_ENTRIES;
     use super::fixture::{Chat, Run, answer, prompt};
     use super::*;
-    use crate::platform::{FileOwners, Holders};
+    use crate::model::{Agent, Liveness, Missed};
+    use crate::platform::Holders;
     use serde_json::json;
     use std::cell::RefCell;
     use std::collections::BTreeSet;
     use std::fs;
+    use std::sync::atomic::AtomicBool;
 
     const CHAT: &str = "5c0ffee0-0000-4000-8000-000000000001";
     const OTHER: &str = "5c0ffee0-0000-4000-8000-000000000002";
@@ -1398,36 +1142,7 @@ mod tests {
             holds: &[(&str, ProcessKey)],
             complete: bool,
         ) -> (ProviderResult, Vec<PathBuf>) {
-            let asked = RefCell::new(Vec::new());
-            let chats = self.home.path.join("chats");
-            let mut results = collector.collect_homes(
-                &read(&self.home),
-                processes,
-                &AtomicBool::new(false),
-                |files, candidates| {
-                    asked.borrow_mut().extend_from_slice(files);
-                    FileOwners {
-                        answers: files
-                            .iter()
-                            .map(|file| Holders {
-                                owners: holds
-                                    .iter()
-                                    .filter(|(id, key)| {
-                                        candidates.contains(key)
-                                            && file.starts_with(&chats)
-                                            && file.parent().unwrap().ends_with(id)
-                                    })
-                                    .map(|(_, key)| *key)
-                                    .collect(),
-                                complete,
-                            })
-                            .collect(),
-                        ..FileOwners::default()
-                    }
-                },
-            );
-            let (_, result) = results.pop().expect("the home's result");
-            (result, asked.into_inner())
+            held::fixture::pass(collector, &self.home, processes, holds, complete)
         }
     }
 
@@ -2484,7 +2199,7 @@ mod tests {
 
     /// Dates a chat folder, as a process that changed it then would have.
     fn set_folder_written(dir: &Path, at_ms: u64) {
-        let mut options = File::options();
+        let mut options = fs::File::options();
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;

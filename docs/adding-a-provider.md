@@ -43,9 +43,10 @@ listed.
 
 - **Liveness.** A row is live only on evidence that a process runs the session now: for Grok, a
   Grok process that holds the session's `events.jsonl` open. A provider that keeps a folder per
-  session and holds one file open uses `providers/held.rs`, as the Cursor CLI and the Grok CLI do,
-  with its own `Layout`. Never infer a live session from a file's time, a PID file, a process
-  name alone or a record that is not finished.
+  session and holds one file open needs no collector of its own: as a `HeldProvider` of
+  `providers/held.rs`, like the Cursor CLI and the Grok CLI, it says where its sessions are and what
+  their folders tell. Never infer a live session from a file's time, a PID file, a process name
+  alone or a record that is not finished.
 - **A prompt.** A session is a row only once TTAM has seen evidence that it started a prompt;
   until then its process is a helper. Add the provider's evidence to the table in the
   [guide](guide.md#what-counts-as-a-session).
