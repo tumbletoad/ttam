@@ -978,7 +978,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "codex",
@@ -1002,7 +1003,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "codex",
@@ -1053,7 +1055,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     }
   ]
 }

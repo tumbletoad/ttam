@@ -1862,6 +1862,7 @@ pub(crate) mod tests {
             note: None,
             status: Default::default(),
             reset_credits: None,
+            output: None,
             sign_in: None,
         };
         reader.web(
@@ -2203,6 +2204,7 @@ pub(crate) mod tests {
                     note: None,
                     status: Default::default(),
                     reset_credits: None,
+                    output: None,
                     sign_in: None,
                 },
                 &running(),
