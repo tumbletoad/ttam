@@ -405,10 +405,12 @@ mod tests {
         );
         assert_eq!(report.homes.len(), 17);
         assert_eq!(report.account_usage.len(), 17);
-        let last = &report.account_usage[16];
-        assert_eq!(last.home_id, report.homes[16].id);
-        assert!(last.observed_at_ms.is_none());
-        assert!(last.note.as_deref().unwrap().contains("at most 16 homes"));
+        for (n, row) in report.account_usage.iter().enumerate() {
+            assert_eq!(row.home_id, report.homes[n].id);
+            assert!(row.observed_at_ms.is_none());
+            let note = row.note.as_deref().unwrap();
+            assert_eq!(note.contains("at most 16 homes"), n == 16, "{note}");
+        }
         assert!(!report.complete());
         assert!(
             report

@@ -19,6 +19,13 @@ impl AccountUsageCollector {
             diagnostics,
         )
     }
+
+    /// As if [`RECHECK`] went by since each home's files were looked at.
+    fn wait(&mut self) {
+        for cache in self.cache.values_mut() {
+            cache.checked = Instant::now() - RECHECK;
+        }
+    }
 }
 
 pub(super) fn home(root: &Path, name: &str) -> Home {
@@ -34,9 +41,26 @@ pub(super) fn sign_ins(user: &Path) -> SignIns {
 }
 /// The default Claude home of the user `root`, and the account file
 /// beside it.
-pub(super) fn claude_fixture(root: &Path, cache_id: &str, utilization: f64) {
+pub(crate) fn claude_fixture(root: &Path, cache_id: &str, utilization: f64) {
     fs::create_dir_all(root.join(".claude")).unwrap();
     fs::write(root.join(".claude.json"), format!(r#"{{"oauthAccount":{{"organizationType":"claude_max","organizationRateLimitTier":"default_claude_max_20x","accountUuid":"synthetic-current","emailAddress":"PRIVATE EMAIL"}},"cachedUsageUtilization":{{"accountUuid":"{cache_id}","fetchedAtMs":1000000,"utilization":{{"five_hour":{{"utilization":{utilization},"resets_at":"invalid"}},"seven_day":{{"utilization":42,"resets_at":"2026-11-12T00:00:00Z"}}}}}},"secret":"PRIVATE TOKEN","unknown":{{"messages":["PRIVATE CONTENT"]}}}}"#)).unwrap();
+}
+
+/// A rollout of today in the Codex home `codex`, with one limit, and its
+/// length.
+fn codex_fixture(codex: &Home) -> usize {
+    let date = time::OffsetDateTime::now_utc().date();
+    let day = codex.path.join(format!(
+        "sessions/{:04}/{:02}/{:02}",
+        date.year(),
+        date.month() as u8,
+        date.day()
+    ));
+    fs::create_dir_all(&day).unwrap();
+    let line = "{\"timestamp\":\"2020-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":33.5,\"window_minutes\":300}}}}
+";
+    fs::write(day.join("synthetic.jsonl"), line).unwrap();
+    line.len()
 }
 
 #[test]
@@ -50,6 +74,12 @@ fn cache_does_not_reread_within_ten_seconds() {
         &mut signs,
         &PerProvider::claude_codex(homes.to_vec(), [].to_vec()),
     );
+    // Files that are still the same count as looked at anew.
+    collector.wait();
+    collector.rows(
+        &mut signs,
+        &PerProvider::claude_codex(homes.to_vec(), [].to_vec()),
+    );
     claude_fixture(temp.path(), "different-account-longer", 99.0);
     let (cached, _) = collector.rows(
         &mut signs,
@@ -59,9 +89,7 @@ fn cache_does_not_reread_within_ten_seconds() {
         first[0].own(WindowKind::Session).unwrap().used_percent,
         cached[0].own(WindowKind::Session).unwrap().used_percent
     );
-    for cache in collector.cache.values_mut() {
-        cache.checked = Instant::now() - RECHECK;
-    }
+    collector.wait();
     let (updated, _) = collector.rows(
         &mut signs,
         &PerProvider::claude_codex(homes.to_vec(), [].to_vec()),
@@ -85,6 +113,108 @@ fn a_missing_home_says_its_directory_is_missing() {
     }
 }
 
+/// Nothing is kept of a home while it is past those read: once it is read
+/// again, it shows what its files say then.
+#[test]
+fn a_home_that_was_past_those_read_is_read_anew() {
+    let temp = TempDir::new().unwrap();
+    let mut homes = vec![home(temp.path(), ".claude")];
+    homes.extend((0..HOMES_MAX).map(|n| home(temp.path(), &format!("claude-{n}"))));
+    let mut collector = AccountUsageCollector::with_cache_home(None);
+    let mut signs = sign_ins(temp.path());
+    let mut used = |homes: &[Home]| {
+        let homes = PerProvider::claude_codex(homes.to_vec(), Vec::new());
+        let (rows, _) = collector.rows(&mut signs, &homes);
+        let row = rows.iter().find(|row| row.profile == ".claude").unwrap();
+        row.own(WindowKind::Session).map(|limit| limit.used_percent)
+    };
+    claude_fixture(temp.path(), "synthetic-current", 12.0);
+    assert_eq!(used(&homes), Some(12.0));
+    homes.rotate_left(1);
+    assert_eq!(used(&homes), None);
+    claude_fixture(temp.path(), "synthetic-current", 89.25);
+    homes.rotate_right(1);
+    assert_eq!(used(&homes), Some(89.25));
+}
+
+/// Another account can sign in between the check of the sign-in and the read
+/// of the account file. Its usage is not shown as that of the one checked.
+#[test]
+fn the_usage_of_an_account_that_signed_in_after_the_check_is_not_shown() {
+    let temp = TempDir::new().unwrap();
+    let home = home(temp.path(), ".claude");
+    let mut sign_ins = sign_ins(temp.path());
+    claude_fixture(temp.path(), "synthetic-current", 12.0);
+    let SignIn::Known {
+        account,
+        generation,
+        since_ms,
+    } = sign_ins.check(Provider::Claude, &home)
+    else {
+        panic!("the sign-in is not known");
+    };
+    let checked = Known {
+        account,
+        generation,
+        since_ms,
+    };
+    let file = temp.path().join(".claude.json");
+    for (signed_in, shown) in [("synthetic-current", true), ("synthetic-other", false)] {
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, text.replace("synthetic-current", signed_in)).unwrap();
+        let mut pass = Pass {
+            now: Moment::now(),
+            budget: BYTE_BUDGET,
+            diagnostics: diagnostics(),
+        };
+        let reading = AccountUsageCollector::with_cache_home(None).claude(
+            &cache_key(Provider::Claude, &home.path),
+            &home,
+            checked,
+            &mut sign_ins,
+            &mut pass,
+        );
+        assert_eq!(reading.has_windows(), shown, "{signed_in}");
+    }
+}
+
+/// The homes of a pass share its byte budget. One that comes after it is
+/// spent is not read, and a note says so.
+#[test]
+fn the_homes_of_a_pass_share_its_byte_budget() {
+    let temp = TempDir::new().unwrap();
+    let of = |name| home(temp.path(), name);
+    let codex = vec![of("codex-1"), of("codex-2")];
+    let rollout = codex.iter().map(codex_fixture).max().unwrap();
+    // The first two use what the first Codex home leaves of it.
+    let claude = vec![of("claude-1"), of("claude-2"), of("claude-3")];
+    let half = BYTE_BUDGET / 2;
+    for (home, length) in claude.iter().zip([half, half - rollout, 0]) {
+        claude_fixture(&home.path, "synthetic-current", 12.0);
+        let file = home.path.join(".claude.json");
+        let mut text = fs::read(&file).unwrap();
+        text.resize(length.max(text.len()), b' ');
+        fs::write(&file, text).unwrap();
+    }
+    let homes = PerProvider::claude_codex(claude, codex);
+    let mut collector = AccountUsageCollector::with_cache_home(None);
+    let mut signs = sign_ins(temp.path());
+    let mut pass = |collector: &mut AccountUsageCollector| {
+        let (rows, diagnostics) = collector.rows(&mut signs, &homes);
+        let read = rows.into_iter().filter(|row| !row.windows.is_empty());
+        let read: Vec<String> = read.map(|row| row.profile).collect();
+        let spent = diagnostics.iter().any(|note| note.message == BUDGET_SPENT);
+        (read.join(" "), spent)
+    };
+    let first = "claude-1 claude-2 codex-1".to_owned();
+    assert_eq!(pass(&mut collector), (first, true));
+    // In a later pass those readings stand, and the budget goes to the homes
+    // without one.
+    collector.wait();
+    let all = "claude-1 claude-2 claude-3 codex-1 codex-2".to_owned();
+    assert_eq!(pass(&mut collector), (all, false));
+}
+
 /// While a pass cannot look at a home, the reading it last showed keeps
 /// its windows and its own time, is not live and says why: a status
 /// line reading of Claude and a cached rollout reading of Codex alike.
@@ -102,16 +232,7 @@ fn the_kept_reading_of_a_home_that_could_not_be_looked_at_is_not_live() {
         format!(r#"{{"session_id":"11111111-2222-4333-8444-555555555555","written_at":{},"rate_limits":{{"five_hour":{{"used_percentage":81}},"seven_day":{{"used_percentage":60}}}}}}"#, now_ms()),
     )
     .unwrap();
-    let date = time::OffsetDateTime::now_utc().date();
-    let day = codex.path.join(format!(
-        "sessions/{:04}/{:02}/{:02}",
-        date.year(),
-        date.month() as u8,
-        date.day()
-    ));
-    fs::create_dir_all(&day).unwrap();
-    fs::write(day.join("synthetic.jsonl"), "{\"timestamp\":\"2020-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":33.5,\"window_minutes\":300}}}}
-").unwrap();
+    codex_fixture(&codex);
     let homes = PerProvider::claude_codex(vec![claude], vec![codex]);
     let mut collector = AccountUsageCollector::with_cache_home(Some(cache));
     let mut signs = sign_ins(&user);
@@ -132,6 +253,17 @@ fn the_kept_reading_of_a_home_that_could_not_be_looked_at_is_not_live() {
         assert_eq!(row.status.error.as_deref(), Some(UNKNOWN_HOME));
         assert_eq!(row.windows, before.windows);
         assert_eq!(row.observed_at_ms, before.observed_at_ms);
+    }
+    // Once a pass has seen that the homes are gone, nothing of them is kept
+    // for when the share fails again.
+    fs::create_dir(&user).unwrap();
+    for note in [MISSING_HOME, UNKNOWN_HOME] {
+        let (rows, _) = collector.rows(&mut signs, &homes);
+        for row in rows {
+            assert_eq!(row.note.as_deref(), Some(note), "{row:?}");
+            assert!(row.windows.is_empty(), "{row:?}");
+        }
+        let _ = fs::remove_dir(&user);
     }
 }
 
