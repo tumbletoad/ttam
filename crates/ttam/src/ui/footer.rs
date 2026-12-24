@@ -26,7 +26,8 @@ pub(super) fn draw_footer(
     let width = rect.width as usize;
     let place = Place::of(state, settings_action.is_some());
     let message = Message::of(place, view, state, settings_action);
-    let mut keys = keys(place, view, state, ctx, width, compact, &message);
+    let saving = message.save.is_some();
+    let mut keys = keys(place, view, state, ctx, width, compact, saving);
     let line = Line {
         width,
         margin: bar_margin(width, compact),
@@ -134,7 +135,7 @@ fn keys(
     ctx: &ViewContext,
     width: usize,
     compact: bool,
-    message: &Message,
+    saving: bool,
 ) -> Vec<Key> {
     match place {
         // The dialog is not on screen, so y cannot confirm.
@@ -149,7 +150,7 @@ fn keys(
         }
         Place::Setting => {
             let quit = !state.settings.typing();
-            let quit = quit.then(|| key("q", "quit", 9));
+            let quit = quit.then(|| key("q", "quit", AHEAD));
             [key("Esc", "", KEEP)].into_iter().chain(quit).collect()
         }
         Place::Settings => settings_keys(state),
@@ -163,7 +164,7 @@ fn keys(
             ]
         }
         Place::Panel => panel_keys(view, state, ctx, width),
-        Place::Dashboard => dashboard_keys(view, state, ctx, compact, message.save.is_some()),
+        Place::Dashboard => dashboard_keys(view, state, ctx, compact, saving),
     }
 }
 
@@ -179,7 +180,7 @@ fn settings_keys(state: &UiState) -> Vec<Key> {
         keys.push(key("Esc", "cancel", KEEP));
     } else {
         keys.push(key("s Esc", "close", KEEP));
-        keys.push(key("?", "help", 9));
+        keys.push(key("?", "help", AHEAD));
     }
     keys
 }
@@ -217,10 +218,10 @@ fn panel_keys(view: &View<'_>, state: &UiState, ctx: &ViewContext, width: usize)
     let exit = if picking { EXIT } else { KEEP };
     let mut keys = vec![key("q", "quit", exit)];
     if picking {
-        keys.push(key("↑↓", "pick", 9));
+        keys.push(key("↑↓", "pick", AHEAD));
         if let Some(opens) = opens {
             let short = width < 24 && opens != "agent";
-            keys.push(key("Enter", if short { "open" } else { opens }, 10));
+            keys.push(key("Enter", if short { "open" } else { opens }, AHEAD + 1));
         }
     } else if state.panel_scroll.overflows {
         keys.push(key("↑↓", "scroll", 6));
@@ -243,7 +244,7 @@ fn panel_keys(view: &View<'_>, state: &UiState, ctx: &ViewContext, width: usize)
     }
     let help = match state.panel {
         _ if picking || sorts.is_some() => 8,
-        Panel::Events | Panel::Pauses => 9,
+        Panel::Events | Panel::Pauses => AHEAD,
         _ => KEEP,
     };
     keys.push(key("?", "help", help));
@@ -260,7 +261,7 @@ fn dashboard_keys(
 ) -> Vec<Key> {
     let mut keys = vec![key("q", "quit", KEEP)];
     if view.agent_rows > 0 {
-        keys.push(key("↑↓", "select", 9));
+        keys.push(key("↑↓", "select", AHEAD));
     }
     if let Some(shown) = view.calling() {
         // Before `E events`, which ranks the same, and shorter than the keys
@@ -286,7 +287,7 @@ fn dashboard_keys(
         keys.push(key("u", "refresh usage", 4));
     }
     keys.push(key("s", "settings", 5));
-    keys.push(key("?", "help", if saving { 10 } else { KEEP }));
+    keys.push(key("?", "help", if saving { AHEAD + 1 } else { KEEP }));
     keys
 }
 
@@ -352,10 +353,9 @@ impl Message {
         let (_, before, after) = line.insets(LAST.squeeze);
         let mut room = line.width.saturating_sub(width_of(&kept) + before + after);
         // Even a 20-column panel can keep both exit keys and a complete save
-        // label. What was done or a pending quit still comes first.
+        // label. What was done still comes first.
         if (state.help || state.panel != Panel::None)
             && self.done.is_none()
-            && !quitting
             && let Some((_, _, label)) = &self.save
             && room < tw(label)
         {
