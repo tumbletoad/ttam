@@ -1092,6 +1092,19 @@ fn a_stopped_pass_starts_no_usage_query() {
     assert!(pass(), "a pass that runs to its end attempts the query");
 }
 
+#[test]
+fn a_stopped_pass_decides_on_no_process() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = made_home(tmp.path(), "home");
+    let mut collector = Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
+    let cli = FakeCli::start(Some(&home));
+    for stopped in [true, false] {
+        collector.stop.store(stopped, Ordering::Relaxed);
+        pass(&mut collector, &[&cli]);
+        assert_eq!(collector.verdicts().is_empty(), stopped);
+    }
+}
+
 /// A pass whose read of one home does not answer waits for that home
 /// by its name, and reads on once it answers.
 #[test]
