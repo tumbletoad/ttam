@@ -299,10 +299,10 @@ view. On the browser page PAUSES says how long sessions waited, and `W` opens th
 ### Events
 
 Press `E` for the latest 30 events, newest first. `▲` marks a start, `▼` an end, `◆` a wait for you,
-`✗` a turn that failed, once for each error, and `‖` a suspension. A narrow line can leave out the
-provider and, if space is tighter, show just the mark and the session name. A short provider label
-stays when it helps tell similar names apart. Models appear when every line fits with them at your
-chosen spacing.
+`✗` a turn that failed and `‖` a suspension. A session that already waits, failed or is suspended
+when TTAM first sees it has only its start. A narrow line can leave out the provider and, if space
+is tighter, show just the mark and the session name. A short provider label stays when it helps tell
+similar names apart. Models appear when every line fits with them at your chosen spacing.
 
 ### Resources
 
