@@ -7,7 +7,7 @@
 import { createDom, listId } from "./dom.js";
 import * as end from "./end.js";
 import { startPage } from "./page.js";
-import { NOTHING, afterKey, afterPick, goOn, nextWaiting, settle, stepped, tabStop } from "./selection.js";
+import { NOTHING, afterKey, afterPick, goOn, nextCalling, settle, stepped, tabStop } from "./selection.js";
 import { present } from "./view.js";
 
 /** @typedef {import("./client.js").View} View */
@@ -102,7 +102,7 @@ let selection = NOTHING;
 /** @type {readonly string[]} */
 let ids = [];
 /** @type {readonly string[]} */
-let waiting = [];
+let calling = [];
 /** @type {import("./view.js").Orders} */
 let order = { projects: "worked", resources: "cpu" };
 /** The chosen folder and host, null in each overview. @type {{ projects: string | null, resources: string | null }} */
@@ -119,7 +119,7 @@ function render() {
   const says = () => present(view, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open, projects: projects.open, project: picked.projects, resources: uses.open, host: picked.resources, order, filter: filter.value });
   let text = says();
   const before = ids;
-  ({ ids, waiting } = text);
+  ({ ids, calling } = text);
   const settled = settle(selection, ids);
   if (settled !== selection) {
     selection = settled;
@@ -133,7 +133,7 @@ function render() {
   write(captured, text.captured);
   write(filterFound, text.found);
   filterClear.hidden = filter.value === "";
-  if (waiting.length > 0) write(notice, "");
+  if (calling.length > 0) write(notice, "");
   const focus = document.activeElement;
   const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("details, #events-pane") ?? null];
   const listed = buttonsOf(list);
@@ -202,12 +202,12 @@ function choose(next, shows) {
 
 let noticeEnds = 0;
 // `w` works from anywhere on the page, as in the terminal, and says so where
-// no session waits.
+// no session waits or failed.
 document.addEventListener("keydown", (event) => {
   if (event.key !== "w" || event.altKey || event.ctrlKey || event.metaKey || dialog.open || event.target === filter) return;
-  const next = nextWaiting(selection, ids, waiting);
+  const next = nextCalling(selection, ids, calling);
   if (next === null) {
-    write(notice, `No ${filter.value.trim() === "" ? "session" : "match"} is shown waiting.`);
+    write(notice, `No ${filter.value.trim() === "" ? "session" : "match"} is shown waiting or failed.`);
     clearTimeout(noticeEnds);
     noticeEnds = setTimeout(() => write(notice, ""), 5000);
     return;

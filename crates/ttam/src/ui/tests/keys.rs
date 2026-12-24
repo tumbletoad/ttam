@@ -30,12 +30,12 @@ fn resize_script_keeps_the_selection_visible_and_highlighted() {
     }
 }
 
-/// Once for all the waits that began since the last snapshot, and none for
-/// those that began while it was off.
+/// Once for all the calls since the last snapshot, and none for those that
+/// came while it was off.
 #[test]
-fn the_bell_rings_when_a_session_starts_to_wait() {
+fn the_bell_rings_when_a_session_calls() {
     let mut state = UiState::new();
-    for (bell, waits_begun, rings) in [
+    for (bell, calls, rings) in [
         (true, 0, 0),
         (true, 1, 1),
         (true, 1, 0),
@@ -46,17 +46,17 @@ fn the_bell_rings_when_a_session_starts_to_wait() {
     ] {
         state.bell = bell;
         let mut now = Snapshot::empty();
-        now.waits_begun = waits_begun;
+        now.calls = calls;
         let mut terminal = Vec::new();
         state.ring(&now, &mut terminal).unwrap();
-        assert_eq!(terminal, vec![7; rings], "{bell} {waits_begun}");
+        assert_eq!(terminal, vec![7; rings], "{bell} {calls}");
     }
 }
 
 /// `w` goes down the sessions that wait and round again, within the
-/// filter.
+/// filter, and where none waits down those that failed.
 #[test]
-fn w_goes_to_the_next_session_that_waits() {
+fn w_goes_to_the_next_session_that_waits_or_else_failed() {
     let mut s = demo();
     let last = s.agents.iter_mut().find(|a| a.name == "Garden planner");
     last.unwrap().activity = Activity::Waiting;
@@ -77,6 +77,28 @@ fn w_goes_to_the_next_session_that_waits() {
     state.filter = "sdk".into();
     assert!(go(&mut state).contains("sdk-docs-6f"));
     assert!(go(&mut state).contains("sdk-docs-6f"));
+
+    for agent in &mut s.agents {
+        if agent.activity == Activity::Waiting || agent.name == "Release checklist" {
+            agent.activity = Activity::Failed;
+        }
+    }
+    let mut state = UiState::new();
+    for name in [
+        "sdk-docs-6f",
+        "dev-72",
+        "Release checklist",
+        "Garden planner",
+    ] {
+        key(&mut state, &s, KeyCode::Char('w'));
+        let frame = lines(&render(&s, &mut state, 100, 12));
+        assert!(frame[11].contains(" w failed "), "{}", frame[11]);
+        let selected = frame.iter().find(|line| line.contains('›'));
+        assert!(
+            selected.is_some_and(|line| line.contains(name)),
+            "{frame:#?}"
+        );
+    }
 }
 
 /// While a session waits the footer names `w` in an ordinary window too:
@@ -102,7 +124,7 @@ fn the_footer_names_w_while_a_session_waits() {
 /// wider window.
 #[test]
 fn w_takes_no_key_off_the_footer_without_showing() {
-    let (mut waits, mut none) = (demo(), demo_without_waits());
+    let (mut waits, mut none) = (demo(), demo_without_calls());
     for gaps in [0, 1, 2, 10] {
         for s in [&mut waits, &mut none] {
             s.diagnostics = vec![Diagnostic::warning("codex", "A gap."); gaps];
@@ -150,7 +172,7 @@ fn w_says_that_none_waits_only_while_none_does() {
     };
     state.filter = "Map endpoints".into();
     for (width, says) in [
-        (100, "no match is shown waiting"),
+        (100, "no match is shown waiting or failed"),
         (40, "  no match waiting"),
         (20, "  ◆0"),
     ] {
@@ -172,7 +194,10 @@ fn w_says_that_none_waits_only_while_none_does() {
     }
     key(&mut state, &s, KeyCode::Char('w'));
     let line = footer(&mut state, &s, 100);
-    assert!(line.ends_with("no session is shown waiting"), "{line}");
+    assert!(
+        line.ends_with("no session is shown waiting or failed"),
+        "{line}"
+    );
     // The next pass finds one.
     assert!(!footer(&mut state, &waits, 200).contains("shown waiting"));
     // What another key answers stays when `w` finds one.

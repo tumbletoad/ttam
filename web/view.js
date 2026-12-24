@@ -48,7 +48,7 @@ import { timelinePane } from "./timeline.js";
  * @property {CoverageText | null} coverage
  * @property {HelpText | null} help
  * @property {readonly string[]} ids The agent rows in the table's order, of those that match the filter.
- * @property {readonly string[]} waiting Those that wait for you.
+ * @property {readonly string[]} calling Those that `w` goes to: they wait for you, or failed where none waits.
  * @property {string} found How many rows match the filter. Empty without one.
  * @property {boolean} stale Whether the snapshot is older than the setup's bound, as the terminal draws it red.
  */
@@ -103,7 +103,7 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
   // The status says what the pass waits for, also before the first snapshot.
   const waiting = view.waiting ? ` The pass is ${waitingText(view.waiting, now_ms)}.` : "";
   /** @type {Text} */
-  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, timeline: null, pauses: null, projects: null, resources: null, helpers: null, coverage: null, help: null, ids: [], waiting: [], found: "", stale: false };
+  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, timeline: null, pauses: null, projects: null, resources: null, helpers: null, coverage: null, help: null, ids: [], calling: [], found: "", stale: false };
   if (setup !== null) text.help = { title: cardTitle("HELP", null), sections: helpSections(setup.legend) };
   if (line === null || setup === null) return text;
   const { snapshot } = line;
@@ -111,6 +111,8 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
   const plan = collected ? { ...planPane(snapshot, setup.providers, now_ms), live: setup.live_usage } : null;
   const pane = agentsPane(snapshot, setup, now_ms, still, groupUsages(snapshot, setup.providers, now_ms), asked.filter);
   const ids = pane.rows.flatMap((row) => (row.kind === "agent" && row.found ? [row.row_id] : []));
+  const shownAs = (/** @type {string} */ shown) => pane.rows.flatMap((row) => (row.kind === "agent" && row.found && row.shown === shown ? [row.row_id] : []));
+  const calls = shownAs("waiting");
   const index = selection.chosen === null ? -1 : snapshot.agents.findIndex((agent) => agent.row_id === selection.chosen);
   const chosen = snapshot.agents[index];
   return {
@@ -129,7 +131,7 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
     coverage: collected ? { title: coverageTitle(snapshot), lines: coverageLines(snapshot, setup.providers, setup.interval_ms) } : null,
     ids,
     found: pane.found ?? "",
-    waiting: pane.rows.flatMap((row) => (row.kind === "agent" && row.found && row.shown === "waiting" ? [row.row_id] : [])),
+    calling: calls.length > 0 ? calls : shownAs("failed"),
     stale: collected && now_ms - snapshot.captured_at_ms > setup.stale_after_ms,
   };
 }
