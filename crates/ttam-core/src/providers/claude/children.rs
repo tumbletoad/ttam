@@ -532,8 +532,8 @@ impl ClaudeCollector {
         children
     }
 
-    /// The child whose metadata file is `path`, unless it is known to have
-    /// finished.
+    /// The child whose metadata file is `path`. `None` where the file is no
+    /// child's or the child is known to have finished.
     fn native_unit(&mut self, path: PathBuf, tally: &mut Tally) -> Option<NativeUnit> {
         let id = path.file_name().and_then(native_id)?.to_owned();
         // Tracked again only while the child may be live.
@@ -556,8 +556,9 @@ impl ClaudeCollector {
         })
     }
 
-    /// The workflow run in `dir`, unless it is known to have ended or to have
-    /// run before the live parent started.
+    /// The workflow run in `dir`. `None` where the folder is no run's, the run
+    /// is known to have ended or to have run before the live parent started, or
+    /// whether it has a summary could not be checked.
     fn run_unit(
         &mut self,
         root: &Root,
@@ -1402,7 +1403,7 @@ struct Tally {
 }
 
 impl Tally {
-    /// One decision for each kind of children that has any.
+    /// A decision for each count that is not zero.
     fn report(self, root: &Root, out: &mut ProviderResult) {
         let mut native = |status, reason: String| {
             out.verdict(
