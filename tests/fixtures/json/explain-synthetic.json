@@ -233,7 +233,7 @@
         "note: Role: explorer",
         "note: Model provider: openai",
         "note: History mode: paginated",
-        "note: Context unknown: its rollout has no context size from its latest turn yet."
+        "note: Context unknown: what TTAM read of its rollout has no context size from its latest turn yet."
       ]
     },
     {
@@ -392,7 +392,7 @@
     {
       "severity": "info",
       "source": "codex:codex",
-      "message": "The context of a Codex session is unknown: its rollout has no context size from its latest turn yet."
+      "message": "The context of a Codex session is unknown: what TTAM read of its rollout has no context size from its latest turn yet."
     },
     {
       "severity": "info",
