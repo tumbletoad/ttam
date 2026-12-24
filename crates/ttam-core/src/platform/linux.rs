@@ -417,23 +417,14 @@ mod tests {
         fs::create_dir_all(home.path.join("thread-writer-locks")).unwrap();
         let proc_root = temporary.path().join("proc");
         fs::create_dir_all(proc_root.join("42/fd")).unwrap();
-        let process = ProcessInfo {
-            key: ProcessKey {
+        let process = ProcessInfo::new(
+            ProcessKey {
                 pid: 42,
                 started: 99,
             },
-            parent_pid: None,
-            launcher: None,
-            executable: PathBuf::from("/tools/codex"),
-            args: vec!["codex".into(), "app-server".into()],
-            cwd: None,
-            started_at_ms: 0,
-            start_uncertainty_ms: 0,
-            cpu_percent: None,
-            rss_bytes: 0,
-            suspended: false,
-            provider_home: None,
-        };
+            "/tools/codex",
+            vec!["codex".into(), "app-server".into()],
+        );
         (temporary, home, vec![process], proc_root)
     }
 

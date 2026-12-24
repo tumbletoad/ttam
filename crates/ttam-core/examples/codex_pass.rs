@@ -69,21 +69,15 @@ fn main() -> Result<()> {
     let history = write_history(&home.path, &ids, wal_mib)?;
 
     let process = ProcessInfo {
-        key: ProcessKey {
-            pid: 4242,
-            started: 123_456,
-        },
-        parent_pid: None,
-        launcher: None,
-        executable: "synthetic-codex".into(),
-        args: vec![],
-        cwd: None,
         started_at_ms: 1_794_377_000_000,
-        start_uncertainty_ms: 0,
-        cpu_percent: None,
-        rss_bytes: 0,
-        suspended: false,
-        provider_home: None,
+        ..ProcessInfo::new(
+            ProcessKey {
+                pid: 4242,
+                started: 123_456,
+            },
+            "synthetic-codex",
+            vec![],
+        )
     };
     let owners: Vec<SessionOwner> = ids
         .iter()

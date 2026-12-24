@@ -6,10 +6,12 @@ import { CLASSES, STARTS } from "./widths.js";
 /**
  * A run of text in one role: `[text]` takes no colour, `[text, role, ...flags]`
  * the colour of a role of /theme.css. A provider's role is `provider-<id>`.
- * `soft` marks a reported row's state, which the terminal draws in a paler hue,
- * and `drawn` a run of lines, meters or sparklines that says nothing a
- * screen reader should read.
- * @typedef {"bold" | "italic" | "soft" | "drawn"} Flag
+ * `soft` marks a reported row's state, which the terminal draws in a paler hue.
+ * The others are for a screen reader: it skips a `drawn` run, which says
+ * nothing beside the words around it, such as a line, a meter or a state's
+ * mark, and says what follows `as:` for a sign that stands for words. Where
+ * only a part of the run is such a sign, that part follows `sign:`.
+ * @typedef {"bold" | "italic" | "soft" | "drawn" | `as:${string}` | `sign:${string}`} Flag
  * @typedef {readonly [string] | readonly [string, string, ...Flag[]]} Seg
  */
 
@@ -17,6 +19,8 @@ import { CLASSES, STARTS } from "./widths.js";
 export const seg = (text, role, ...flags) => [text, role, ...flags];
 /** @param {string} text @returns {Seg} */
 export const blank = (text) => [text];
+/** Whether a flag is only for a screen reader. @param {string} flag */
+export const unseen = (flag) => /^(drawn$|as:|sign:)/u.test(flag);
 
 // Rust's char::is_whitespace, which str::trim uses: JavaScript's trim also
 // takes U+FEFF and leaves U+0085.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::ProcessKey;
+use crate::model::{ProcessKey, RowKind};
 use crate::providers::database;
 use rusqlite::{Connection, params};
 use std::fs;
@@ -95,21 +95,16 @@ impl Fixture {
 
 pub(super) fn process() -> ProcessInfo {
     ProcessInfo {
-        key: ProcessKey {
-            pid: 4242,
-            started: 123456,
-        },
-        parent_pid: None,
-        launcher: None,
-        executable: PathBuf::from("synthetic-codex"),
-        args: vec![],
-        cwd: None,
         started_at_ms: 1794377000000,
-        start_uncertainty_ms: 0,
-        cpu_percent: None,
         rss_bytes: 4096,
-        suspended: false,
-        provider_home: None,
+        ..ProcessInfo::new(
+            ProcessKey {
+                pid: 4242,
+                started: 123456,
+            },
+            "synthetic-codex",
+            vec![],
+        )
     }
 }
 

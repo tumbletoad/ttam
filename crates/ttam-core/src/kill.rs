@@ -634,7 +634,7 @@ pub fn still_stands(offered: &Target, snapshot: &Snapshot, lineage: &[u32]) -> R
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     use super::*;
-    use crate::model::{Conversation, Helper, OwnerProcess, Usage};
+    use crate::model::{Conversation, Helper, OwnerProcess};
 
     pub const NOW: u64 = 1_794_385_800_000;
 
@@ -656,39 +656,18 @@ pub mod test_support {
             id: id.into(),
             parent_id: parent.map(str::to_owned),
             kind,
-            provider: Provider::Claude,
-            home_id: "claude-home".into(),
             profile: "claude".into(),
-            conversation: Conversation::new(Provider::Claude, "claude-home", session),
-            child_id: None,
-            liveness: Liveness::Confirmed,
-            actions: &[],
             name: format!("name {id}"),
-            owner: key(pid),
-            shared_with: None,
             activity: crate::model::Activity::Idle,
             activity_source: "synthetic".into(),
-            failure: None,
-            error_id: None,
-            waiting_for: None,
-            activity_since_ms: None,
-            timeline: Vec::new(),
             evidence: "synthetic".into(),
             project: Some("/synthetic/project".into()),
-            branch: None,
-            worktree_of: None,
-            surface: None,
-            surface_source: None,
-            model: None,
-            effort: None,
-            version: None,
-            agent_type: None,
-            last_activity_ms: None,
-            last_tool: None,
             started_at_ms: Some(NOW - 2 * 3_600_000 - 13 * 60_000),
-            usage: Usage::default(),
-            notes: vec![],
             prompt: crate::model::Prompt::Seen,
+            ..Agent::session(
+                Conversation::new(Provider::Claude, "claude-home", session),
+                key(pid),
+            )
         }
     }
 
@@ -1054,20 +1033,11 @@ pub(crate) mod tests {
         let mut s = snapshot();
         let row = s.agents.iter_mut().find(|a| a.id == "ide").unwrap();
         row.provider = Provider::Antigravity;
-        let process = crate::model::ProcessInfo {
-            key: row.owner,
-            parent_pid: None,
-            launcher: None,
-            executable: "C:\\tools\\agy.exe".into(),
-            args: args.iter().map(|arg| (*arg).into()).collect(),
-            cwd: None,
-            started_at_ms: 0,
-            start_uncertainty_ms: 0,
-            cpu_percent: None,
-            rss_bytes: 0,
-            suspended: false,
-            provider_home: None,
-        };
+        let process = crate::model::ProcessInfo::new(
+            row.owner,
+            "C:\\tools\\agy.exe",
+            args.iter().map(|arg| (*arg).into()).collect(),
+        );
         s.owners
             .insert(row.owner, crate::platform::owner_process(&process));
         s
@@ -1106,24 +1076,15 @@ pub(crate) mod tests {
             let row = s.agents.iter_mut().find(|a| a.id == "ide").unwrap();
             row.provider = provider;
             let owner = row.owner;
-            let process = crate::model::ProcessInfo {
-                executable: if provider == Provider::Codex {
-                    "C:\\tools\\codex.exe".into()
+            let process = crate::model::ProcessInfo::new(
+                owner,
+                if provider == Provider::Codex {
+                    "C:\\tools\\codex.exe"
                 } else {
-                    "C:\\tools\\agy.exe".into()
+                    "C:\\tools\\agy.exe"
                 },
-                args: Vec::new(),
-                key: owner,
-                parent_pid: None,
-                launcher: None,
-                cwd: None,
-                started_at_ms: 0,
-                start_uncertainty_ms: 0,
-                cpu_percent: None,
-                rss_bytes: 0,
-                suspended: false,
-                provider_home: None,
-            };
+                Vec::new(),
+            );
             s.owners
                 .insert(owner, crate::platform::owner_process(&process));
             assert!(

@@ -4,8 +4,10 @@
 // changed one is put in its place, so a screen reader, the keyboard's focus
 // and a text selection are not disturbed by the 1 s tick.
 import { providerRole } from "./agents.js";
+import { unseen } from "./cells.js";
 import { tabStop } from "./selection.js";
 import { COLUMNS as PAUSE_COLUMNS } from "./pauses.js";
+import { REACHED } from "./plan.js";
 import { STRIPS, axis } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -29,8 +31,6 @@ const CUT = new Set(["surface", "agent", "project", "model", "last"]);
 const UNKNOWN = /^\s*[—?]\s*$/u;
 /** The signs of lines, meters and sparklines: box drawing and block elements. */
 const LINES = /[\u2500-\u259f]/u;
-/** What a limit line's mark says to a screen reader. @type {Readonly<Partial<Record<string, string>>>} */
-const MARKS = { "✗ ": "reached", "○ ": "read earlier" };
 
 /**
  * `parent`'s children made `children`: one whose key and text are as shown
@@ -156,29 +156,39 @@ export function createDom(doc, at) {
     node.textContent = text;
     return node;
   };
-  /** A mark that a screen reader says as `spoken`. @param {HTMLElement} node @param {string} text @param {string} spoken */
-  const speak = (node, text, spoken) => {
-    const word = element("span", "visually-hidden");
-    word.textContent = spoken;
-    node.replaceChildren(signs(doc.createElement("span"), text), word);
+  /** Text with a sign in it that a screen reader skips, or says as `spoken`. @param {HTMLElement} node @param {string} text @param {string} sign @param {string | undefined} spoken */
+  const speak = (node, text, sign, spoken) => {
+    const at = text.indexOf(sign);
+    const part = (/** @type {string} */ words, className = "") => {
+      const one = element("span", className);
+      one.textContent = words;
+      return words === "" ? [] : [one];
+    };
+    node.replaceChildren(
+      ...part(text.slice(0, at)),
+      signs(doc.createElement("span"), sign),
+      ...part(spoken ?? "", "visually-hidden"),
+      ...part(text.slice(at + sign.length)),
+    );
     return node;
   };
-  /** @param {Seg} seg @param {string} [spoken] What a screen reader says in place of the text. */
-  const span = (seg, spoken) => {
+  /** @param {Seg} seg */
+  const span = (seg) => {
     const [text, role] = seg;
     const flags = /** @type {readonly import("./cells.js").Flag[]} */ (seg.slice(2));
+    const after = (/** @type {string} */ name) => flags.find((flag) => flag.startsWith(name))?.slice(name.length);
+    const [spoken, sign] = [after("as:"), after("sign:")];
     const node = doc.createElement("span");
     if (role !== undefined) {
       const provider = role.startsWith("provider-") ? role.slice("provider-".length) : null;
-      node.className = [provider === null ? `r-${role}` : "r-provider", ...flags.filter((flag) => flag !== "drawn")].join(" ");
+      node.className = [provider === null ? `r-${role}` : "r-provider", ...flags.filter((flag) => !unseen(flag))].join(" ");
       if (provider !== null) node.dataset["provider"] = provider;
     }
-    if (spoken !== undefined) return speak(node, text, spoken);
-    // Meters, sparklines and lines: the numbers and the rows' order say it.
-    // So does the word after a state's mark in HELP.
+    if (spoken !== undefined || sign !== undefined) return speak(node, text, sign ?? text, spoken);
+    // The numbers, the words and the rows' order say it.
     if (flags.includes("drawn")) return signs(node, text);
     // A screen reader says what the mark means.
-    if (role === "shade" && UNKNOWN.test(text)) return speak(node, text, "unknown");
+    if (role === "shade" && UNKNOWN.test(text)) return speak(node, text, text, "unknown");
     node.textContent = text;
     return node;
   };
@@ -319,7 +329,7 @@ export function createDom(doc, at) {
     const note = usage.note.length > 0 ? [["  "], ...usage.note] : [];
     const said = element("span", "said");
     said.replaceChildren(
-      ...(label?.reached ? [span(["✗ ", "red", "bold"], "reached")] : []),
+      ...(label?.reached ? [span(REACHED)] : []),
       ...limit.map((seg) => span(seg)),
       ...usage.state.map((seg) => span(seg)),
       ...note.map((seg) => span(seg)),
@@ -462,7 +472,7 @@ export function createDom(doc, at) {
         said: JSON.stringify([block.asking, block.state, open]),
         make: () => {
           const state = element("span", "b-state");
-          const asking = span(block.asking ? ["◌ ", "dim"] : ["  "], block.asking ? "asking" : undefined);
+          const asking = span(block.asking ? ["◌ ", "dim", "drawn"] : ["  "]);
           state.replaceChildren(asking, ...block.state.map((seg) => span(seg)), span([open ? " ▾" : " ▸", "dim", "drawn"]));
           return state;
         },
@@ -507,7 +517,7 @@ export function createDom(doc, at) {
           slot.replaceChildren(label);
           // Its space keeps the two words apart, also where they are read or copied.
           if (limit.out !== null) slot.append(holding("span", "b-out", [[` out in ${limit.out}`, "yellow"]]));
-          line.replaceChildren(span(limit.mark, MARKS[limit.mark[0]]), slot, holding("span", "b-figure", limit.figure));
+          line.replaceChildren(span(limit.mark), slot, holding("span", "b-figure", limit.figure));
           return line;
         },
       });
@@ -519,7 +529,7 @@ export function createDom(doc, at) {
         said: own,
         make: () => {
           const line = element("div", "b-limit b-own");
-          line.replaceChildren(span(["✗ ", "red", "bold"], "reached"), span([own, "red", "bold"]));
+          line.replaceChildren(span(REACHED), span([own, "red", "bold"]));
           return line;
         },
       });
@@ -793,8 +803,10 @@ export function createDom(doc, at) {
     if (children.length > 0) {
       const make = () =>
         row(({ id, label, align }) => {
-          const node = holding("th", `cell p-${id} a-${align}`, [[label, id === "time" ? "accent" : "subtle", "bold"]]);
+          const sorted = label.endsWith("↓");
+          const node = holding("th", `cell p-${id} a-${align}`, sorted ? [[label.slice(0, -1), "accent", "bold"], ["↓", "accent", "bold", "drawn"]] : [[label, "subtle", "bold"]]);
           node.setAttribute("scope", "col");
+          if (sorted) node.setAttribute("aria-sort", "descending");
           return node;
         });
       children.unshift({ key: "head", said: "", make });
@@ -871,7 +883,7 @@ export function createDom(doc, at) {
             return node;
           }),
         );
-      children.unshift({ key: "head", said: JSON.stringify([order, project !== null]), make });
+      children.unshift({ key: "head", said: JSON.stringify([order, columns]), make });
       if (project) {
         const back = () => {
           const caption = element("caption", "project-trail");
@@ -947,24 +959,7 @@ export function createDom(doc, at) {
     coverage = sync(
       at.coverage,
       coverage,
-      (text.coverage?.lines ?? []).map((line, index) => ({
-        key: String(index),
-        said: JSON.stringify(line),
-        make: () => {
-          const [mark, ...rest] = line.segs;
-          const node = element("li", "note");
-          /** @type {HTMLElement[]} */
-          const parts = [];
-          if (mark !== undefined) {
-            // The mark says the note's severity, and a space may follow it.
-            const glyph = mark[0].trimEnd();
-            parts.push(span(/** @type {Seg} */ (/** @type {unknown} */ ([glyph, ...mark.slice(1)])), line.spoken));
-            if (glyph !== mark[0]) parts.push(span([mark[0].slice(glyph.length)]));
-          }
-          node.replaceChildren(...parts, ...rest.map((seg) => span(seg)));
-          return node;
-        },
-      })),
+      (text.coverage?.lines ?? []).map((line, index) => ({ key: String(index), said: JSON.stringify(line), make: () => holding("li", "note", line) })),
     );
   }
 
