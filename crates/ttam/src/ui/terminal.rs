@@ -247,16 +247,16 @@ impl Input {
     }
 }
 
-/// The terminal's title: how many sessions wait for you and work, as the top
-/// bar counts them, before the name, which a narrow tab cuts. Counts from a
-/// stale snapshot say so first.
+/// The terminal's title: how many sessions wait for you, failed and work, as
+/// the top bar counts them, before the name, which a narrow tab cuts. Counts
+/// from a stale snapshot say so first.
 #[cfg(any(windows, test))]
 pub(super) fn title_text(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> String {
     let mut text = String::new();
     if is_stale(snapshot, at_ms, interval) {
         text += "stale · ";
     }
-    for state in [Shown::Waiting, Shown::Working] {
+    for state in [Shown::Waiting, Shown::Failed, Shown::Working] {
         let of_state = |agent: &&Agent| Shown::of(agent, at_ms) == state;
         let count = snapshot.agents.iter().filter(of_state).count();
         if count > 0 {

@@ -10,7 +10,7 @@
  │ ↑↓ j k       select a session; DETAILS shows it and the list scrolls with it                   │ 
  │ PgUp PgDn    move one page                                                                     │ 
  │ Home End     first or last session                                                             │ 
- │ w            next session shown waiting, and after the last one the first                      │ 
+ │ w            next session shown waiting, else failed, and after the last one the first         │ 
  │ W            pauses in the last hour and time waiting together. ↑↓ picks a pause, Enter        │ 
  │              selects a live session. ▼ ended                                                   │ 
  │ /            match words across name, project, branch, model, effort, state, provider,         │ 
