@@ -14,7 +14,7 @@ use crate::ui::{
     table::{Window, scroll_note},
     text::{
         Align, Seg, clean, fit, put, put_line, seg, take_width, take_width_end, truncate, tw,
-        width_of, wrap,
+        width_of, wrap, wrap_words,
     },
     theme::{Role, Theme},
 };
@@ -62,25 +62,29 @@ fn hint_lines(pairs: &[(&str, String)], width: usize, t: Theme, max: usize) -> V
 /// loses its middle, so the file name at its end stays.
 pub(super) fn path_parts(path: &str, width: usize, max: usize) -> Vec<String> {
     let max = max.max(1);
-    let parts = wrap(path, width);
+    let parts = wrap_words(std::iter::once(path), width);
     if parts.len() <= max || width < 2 {
         return parts.into_iter().take(max).collect();
     }
-    let room = width * max - 1;
-    let (head, used) = take_width(path, room / 3);
-    let (tail, _) = take_width_end(&path[head.len()..], room - used);
-    let cut = format!("{head}…{tail}");
-    let mut rest = cut.as_str();
-    let mut lines = Vec::new();
-    while !rest.is_empty() && lines.len() < max {
-        let (line, used) = take_width(rest, width);
-        if used == 0 {
-            break;
-        }
-        rest = &rest[line.len()..];
-        lines.push(line);
+    // A wide character can leave a cell unused at a line break. Fit from
+    // the end so we never lose the last character or the typing cursor.
+    let mut lines = Vec::with_capacity(max);
+    let mut rest = path;
+    for _ in 1..max {
+        let (tail, _) = take_width_end(rest, width);
+        rest = &rest[..rest.len() - tail.len()];
+        lines.push(tail);
     }
+    let prefix = ((width * max - 1) / 3).min(width - 1);
+    let (head, used) = take_width(rest, prefix);
+    let (tail, _) = take_width_end(&rest[head.len()..], width - 1 - used);
+    lines.push(format!("{head}…{tail}"));
+    lines.reverse();
     lines
+}
+
+fn input(buffer: &str) -> String {
+    format!("{}▏", clean(buffer))
 }
 
 fn section_note(section: &str) -> &'static str {
@@ -119,7 +123,7 @@ fn value_role(kind: Kind, value: &SettingValue) -> Role {
 impl SettingsPage {
     fn path_text(&self) -> String {
         match &self.source.save_path {
-            Some(path) => ttam_core::wire::display_path(path),
+            Some(path) => clean(&ttam_core::wire::display_path(path)),
             None => "none".into(),
         }
     }
@@ -291,9 +295,7 @@ impl SettingsPage {
             let edit = if selected { &self.edit } else { &Edit::None };
             let role = value_role(def.kind, &value);
             let (value_text, value_style) = match edit {
-                Edit::Number(buffer) | Edit::Path(buffer) => {
-                    (format!("{}▏", clean(buffer)), t.bold(Role::Bright))
-                }
+                Edit::Number(buffer) | Edit::Path(buffer) => (input(buffer), t.bold(Role::Bright)),
                 Edit::List { .. } => ("reordering".into(), t.s(Role::Yellow)),
                 Edit::None if broken => ("unknown".into(), t.s(Role::Shade)),
                 Edit::None if differs => (show(&value), t.bold(role)),
@@ -321,8 +323,16 @@ impl SettingsPage {
                 lines.push(Line::from(fit(head, width, Align::Left)));
             } else {
                 lines.push(Line::from(fit(head, width, Align::Left)));
-                for part in wrap(&value_text, rest) {
+                let parts = if matches!(def.kind, Kind::Path) {
+                    wrap_words(std::iter::once(value_text.as_str()), rest)
+                } else {
+                    wrap(&value_text, rest)
+                };
+                for part in parts {
                     lines.push(indented(vec![seg(part, value_style)], width));
+                }
+                if matches!(edit, Edit::Path(_)) {
+                    field.end = lines.len();
                 }
             }
             if let Edit::List { items, cursor } = edit {
@@ -383,7 +393,7 @@ struct SettingLines {
     lines: Vec<Line<'static>>,
     /// The selected setting's lines, kept in view.
     focus: std::ops::Range<usize>,
-    /// The key and first value line, or the reorder cursor.
+    /// The key and first value line, the whole path being edited, or the reorder cursor.
     field: std::ops::Range<usize>,
     /// Lines to highlight.
     marked: Vec<usize>,
@@ -434,9 +444,9 @@ pub(in crate::ui) fn draw_settings(
     let actions = page.hints();
     let mut hints = hint_lines(&actions, width, t, 2);
     let SettingLines {
-        lines,
+        mut lines,
         focus,
-        field,
+        mut field,
         marked,
         starts,
     } = page.list_lines(ctx, content);
@@ -462,7 +472,7 @@ pub(in crate::ui) fn draw_settings(
         }
     }
     if height < 4 {
-        let spare = height.saturating_sub(field.len());
+        let spare = height.saturating_sub(field.len().min(2));
         hints.truncate(spare);
         path.truncate(spare - hints.len());
     }
@@ -500,6 +510,17 @@ pub(in crate::ui) fn draw_settings(
     bottom_lines.extend(hints);
     let bottom = bottom_lines.len();
     let list_h = height.saturating_sub(top.len() + bottom);
+    if field.len() > list_h
+        && list_h >= 2
+        && let Edit::Path(text) = &page.edit
+    {
+        // Keep the key and the end being edited together on a short page.
+        field.end = field.start + list_h;
+        let parts = path_parts(&input(text), width.saturating_sub(INDENT), list_h - 1);
+        for (line, part) in lines[field.start + 1..field.end].iter_mut().zip(parts) {
+            *line = indented(vec![seg(part, t.bold(Role::Bright))], width);
+        }
+    }
     let total = lines.len();
     // Start the view at a setting rather than in the middle of one, at the
     // list's end and in a window of another width too.

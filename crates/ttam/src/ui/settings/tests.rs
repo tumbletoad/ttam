@@ -398,6 +398,55 @@ fn a_long_path_loses_its_middle_and_keeps_the_file_name() {
 }
 
 #[test]
+fn the_file_line_preserves_spaces_and_cleans_controls_before_wrapping() {
+    let path = std::path::Path::new("one  two/bi\u{200e}n\tfile.toml");
+    let mut state = file_page(path);
+    let page = render(&mut state, 60, 16);
+    assert!(page.contains("one  two/bin file.toml"), "{page}");
+    assert_eq!(state.settings.source.save_path.as_deref(), Some(path));
+}
+
+#[test]
+fn wide_characters_at_line_breaks_do_not_cost_the_end_of_a_path() {
+    let path = format!("{}版/x", "資料".repeat(12));
+    let parts = path_parts(&path, 15, 3);
+    assert!(parts.len() <= 3 && parts.iter().all(|part| tw(part) <= 15));
+    assert!(parts.concat().ends_with("版/x"), "{parts:?}");
+}
+
+#[test]
+fn a_short_page_keeps_the_path_key_and_the_end_being_edited() {
+    let mut state = opened();
+    select(&mut state, "claude.binary");
+    press(&mut state, Enter);
+    let path = format!("/opt/{}one  two/too", "資料/".repeat(26));
+    typed(&mut state, &path);
+    press(&mut state, Char('l'));
+    for (w, h) in [(20, 5), (24, 7), (40, 8), (41, 9), (61, 8)] {
+        let page = render(&mut state, w, h);
+        assert!(page.contains("claude.binary"), "{page}");
+        assert!(page.contains('…') && page.contains("/tool▏"), "{page}");
+    }
+    press(&mut state, Backspace);
+    let small = render(&mut state, 40, 8);
+    assert!(small.contains("one  two/too▏"), "{small}");
+    let large = render(&mut state, 200, 30);
+    assert!(large.contains("/opt/") && large.contains("one  two/too▏"));
+    assert_eq!(large.matches('資').count(), 26);
+    assert_eq!(state.settings.edit, Edit::Path(path));
+}
+
+#[test]
+fn a_wrapped_path_keeps_the_spaces_in_its_name() {
+    let mut state = opened();
+    select(&mut state, "claude.binary");
+    press(&mut state, Enter);
+    typed(&mut state, "/opt/test  data/bin/tool");
+    let page = render(&mut state, 40, 12);
+    assert!(page.contains("/opt/test  data/bin/tool▏"), "{page}");
+}
+
+#[test]
 fn lists_are_reordered_in_place() {
     let mut state = opened();
     select(&mut state, "layout.order");
