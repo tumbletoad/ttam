@@ -913,7 +913,6 @@ fn a_pause_label_never_takes_the_last_letter_of_a_name_that_fits() {
     use ttam_core::model::{Stretch, WaitingFor};
     let mut s = overflow_at(NOW, 1);
     let agent = &mut s.agents[0];
-    agent.name = "compiler".into();
     agent.activity = Activity::Waiting;
     agent.waiting_for = Some(WaitingFor::Approval);
     agent.timeline = vec![Stretch {
@@ -921,13 +920,26 @@ fn a_pause_label_never_takes_the_last_letter_of_a_name_that_fits() {
         ..Stretch::new(Activity::Waiting, NOW - 60_000)
     }];
 
-    let mut state = UiState::new();
-    key(&mut state, &s, KeyCode::Char('W'));
-    for width in 32..=40 {
-        let frame = text(&render(&s, &mut state, width, 12));
-        let (_, panel) = frame.split_once("PAUSES").expect(&frame);
-        assert!(panel.contains("compiler"), "{frame}");
-        assert_eq!(panel.contains("◆ approve"), width >= 33, "{frame}");
+    for (name, filter, heading, fits, last) in [
+        ("kit", "", "AGENT", 30, 40),
+        ("kit", "kit", "MATCHES", 32, 40),
+        ("compiler", "", "AGENT", 33, 40),
+        ("longer-title", "", "AGENT", 37, 37),
+    ] {
+        s.agents[0].name = name.into();
+        let mut state = UiState::new();
+        state.filter = filter.into();
+        key(&mut state, &s, KeyCode::Char('W'));
+        for width in fits - 1..=last {
+            let frame = text(&render(&s, &mut state, width, 12));
+            let (_, panel) = frame.split_once("PAUSES").expect(&frame);
+            assert!(panel.contains(heading), "{frame}");
+            assert!(
+                panel.lines().any(|l| l.contains('◆') && l.contains(name)),
+                "{frame}"
+            );
+            assert_eq!(panel.contains("◆ approve"), width >= fits, "{frame}");
+        }
     }
 }
 

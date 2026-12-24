@@ -527,7 +527,7 @@ struct Table {
     columns: Vec<(Field, usize)>,
     folders: Folders,
     gap: usize,
-    filtered: bool,
+    agent_header: &'static str,
 }
 
 impl Table {
@@ -589,8 +589,10 @@ impl Table {
             project += extra;
             free -= extra;
         }
-        // In a narrow list the actual labels and names can all fit before
-        // the usual allowance for "‖ suspended" and eleven name cells.
+        // The title can run out of room for the filter on the last page.
+        let agent_header = if filtered { "MATCHES" } else { "AGENT" };
+        // Use spare cells in a narrow list only if the heading and every
+        // marked name still fit beside the longest pause label.
         if kind == 1 {
             let extra = rows
                 .iter()
@@ -598,7 +600,7 @@ impl Table {
                 .max()
                 .unwrap_or(0);
             let room = free.saturating_sub(extra);
-            if room >= tw("MATCHES") && rows.iter().all(|row| tw(&row.name(view)) <= room.min(11)) {
+            if room >= tw(agent_header) && rows.iter().all(|row| tw(&row.name(view)) <= room) {
                 kind += extra;
                 free = room;
             }
@@ -620,7 +622,7 @@ impl Table {
             columns,
             folders,
             gap,
-            filtered,
+            agent_header,
         }
     }
 
@@ -630,10 +632,7 @@ impl Table {
             Field::Time => ("TIME↓", Align::Right),
             Field::Kind => (if width == 1 { "" } else { "PAUSE" }, Align::Left),
             Field::End => ("END", Align::Right),
-            // At the last page of a long list the range and Tab can
-            // take every spare cell of the title. The column has seven.
-            Field::Agent if self.filtered => ("MATCHES", Align::Left),
-            Field::Agent => ("AGENT", Align::Left),
+            Field::Agent => (self.agent_header, Align::Left),
             Field::Now => ("AT SCAN", Align::Left),
             Field::App => ("APP", Align::Left),
             Field::Host => ("HOST PID", Align::Right),
