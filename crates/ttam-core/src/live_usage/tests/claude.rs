@@ -1239,8 +1239,8 @@ fn a_claude_home_its_own_settings_override_reads_asks_and_starts_nothing() {
 
 /// Settings written while a query is out, in a pass that goes on with
 /// the passive rows it began with, show at once: the answer is never
-/// taken and nothing else starts. Once they are gone the same account is
-/// a new sign-in, asked afresh.
+/// taken and nothing else starts. A home that is gone has none. Once they
+/// are gone the same account is a new sign-in, asked afresh.
 #[test]
 fn settings_that_override_a_claude_sign_in_end_its_query_and_its_reading() {
     use crate::claude_settings::tests::{gateway, save};
@@ -1264,6 +1264,11 @@ fn settings_that_override_a_claude_sign_in_end_its_query_and_its_reading() {
     }
     assert_eq!((anthropic.asked().len(), code.started()), (asked, 0));
 
+    let away = temp.path().join("away");
+    fs::rename(&home.path, &away).unwrap();
+    let gone = service.poll(3_600_000, false, &[]).remove(0);
+    assert_eq!(gone.status.unusable, None, "{gone:?}");
+    fs::rename(&away, &home.path).unwrap();
     fs::remove_file(home.path.join("settings.json")).unwrap();
     let row = service.poll(3_600_001, false, &[]).remove(0);
     assert!(row.windows.is_empty() && row.status.refreshing, "{row:?}");

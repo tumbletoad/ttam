@@ -32,7 +32,7 @@ use crate::claude_usage::ClaudeReader;
 use crate::cursor_usage::UsageReader;
 use crate::grok_usage::BillingReader;
 use crate::homes::{Looks, Presence};
-use crate::model::{AccountReading, AccountUsage, Home, Moment, PerProvider, Provider, now_ms};
+use crate::model::{AccountReading, Home, Moment, PerProvider, Provider, now_ms};
 use crate::settings::LiveQuery;
 use crate::sign_in::{Account, AccountId, SignIns};
 use crate::token_usage::{self, Failure, Query, Service, Unread, Words};
@@ -57,7 +57,7 @@ mod state;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use attempt::{Done, TO_CHILD, jitter};
+use attempt::{TO_CHILD, jitter};
 #[cfg(test)]
 use child::script_query;
 use child::{CLAUDE_EXIT_GRACE, credentials, launcher_query};
@@ -383,8 +383,7 @@ impl LiveUsageService {
         let (kept, gone): (Vec<Slot>, Vec<Slot>) = std::mem::take(&mut self.slots)
             .into_iter()
             .partition(|slot| {
-                slot.provider != provider
-                    || wanted.iter().any(|(id, _)| *id == slot.home.id(provider))
+                slot.provider != provider || wanted.iter().any(|(id, _)| *id == slot.id)
             });
         self.slots = kept;
         for task in gone.into_iter().filter_map(|slot| slot.task) {
@@ -397,7 +396,7 @@ impl LiveUsageService {
             let listed = self
                 .slots
                 .iter_mut()
-                .find(|slot| slot.provider == provider && slot.home.id(provider) == id);
+                .find(|slot| slot.provider == provider && slot.id == id);
             match listed {
                 Some(slot) => slot.home = home.clone(),
                 None => self
@@ -433,94 +432,23 @@ impl LiveUsageService {
         passive: &[AccountReading],
         working: &Working,
     ) -> Vec<AccountReading> {
-        let passive_row = |slot: &Slot| {
-            let id = slot.home.id(slot.provider);
-            passive
-                .iter()
-                .find(|passive| passive.row.provider == slot.provider && passive.row.home_id == id)
-        };
         // Reaped first, so the check sees a sign-in written before the
         // answer was sent.
-        for slot in &mut self.slots {
-            slot.reap();
-        }
-        let (ended, ending): (Vec<Task>, Vec<Task>) = std::mem::take(&mut self.ending)
-            .into_iter()
-            .partition(|task| task.worker.is_finished());
-        self.ending = ending;
-        // A worker ends only after its process has.
-        for task in ended {
-            let _ = task.worker.join();
-        }
-        let threshold = match self.one_shot {
-            Some(_) => 1,
-            None => UNREACHABLE_TO_CHILD,
+        self.reap();
+        let now = Moment {
+            at,
+            at_ms: (self.clock)(),
         };
-        let jitter = self.jitter;
-        let now_ms = (self.clock)();
-        let now = Moment { at, at_ms: now_ms };
+        self.check(sign_ins, looks, working, now);
         for slot in &mut self.slots {
-            if working.contains(&(slot.provider, slot.home.id(slot.provider))) {
-                slot.active_until = Some(at + ACTIVE_FOR);
-            }
-            slot.presence = looks.presence(&slot.home.path);
-            match slot.presence {
-                Presence::There => {}
-                // A file beside the home, such as the default Claude home's
-                // account file, can outlive it: nothing of the home is read.
-                Presence::Gone => {
-                    slot.forget();
-                    slot.unknown = None;
-                    slot.overridden = None;
-                    slot.finished = None;
-                    continue;
-                }
-                Presence::Unknown => {
-                    // The provider may not have read the sign-in either.
-                    slot.unread |= slot.task.is_some() || slot.finished.is_some();
-                    continue;
-                }
-            }
-            let sign_in = sign_ins.check(slot.provider, &slot.home);
-            slot.checked(sign_in, at);
-            if let Some(seen) = slot.seen.filter(|_| slot.unknown.is_none())
-                && let Some((asked, started, attempt)) = slot.finished.take()
-            {
-                // A pass may take an attempt long after it ended. Dated by its
-                // start, what it read is asked again no later than it shows as
-                // cached; a wait it asks for runs from this pass, so it never
-                // ends before the service's own wait.
-                let (usage, resets, turn) = match attempt {
-                    Done::Claude(claude) => (claude.usage, claude.resets, Some(claude.turn)),
-                    Done::Attempt(attempt) | Done::Renewed(attempt) => (Some(attempt), None, None),
-                    Done::Resets(attempt) => (None, Some(attempt), None),
-                };
-                let (unread, program) = (slot.unread, slot.programs());
-                let state = &mut slot.state;
-                let read_again =
-                    state.take(seen, unread, asked, started, usage, resets, now, jitter);
-                if let Some(turn) = turn
-                    && asked == seen.generation
-                    && state.mode.take(turn, at, threshold, jitter(), program)
-                {
-                    state.usage.soon = Some(at);
-                }
-                if read_again {
-                    sign_ins.forget(slot.provider, &slot.home);
-                    let sign_in = sign_ins.check(slot.provider, &slot.home);
-                    slot.checked(sign_in, at);
-                }
-            }
-        }
-        for slot in &mut self.slots {
-            let passive = passive_row(slot);
+            let passive = passive.iter().find(|passive| slot.is_for(&passive.row));
             if slot.provider == Provider::Claude
                 && let Some(row) =
                     passive.filter(|r| r.row.sign_in == slot.seen.map(|s| s.generation))
             {
                 slot.state.apply_profile(row.unbilled_profile_ms);
             }
-            slot.passive_fresh_until = passive_fresh_until(slot, passive, at, now_ms);
+            slot.passive_fresh_until = passive_fresh_until(slot, passive, at, now.at_ms);
         }
         if starts == Starts::All {
             for slot in self.slots.iter_mut().filter(|slot| slot.task.is_none()) {
@@ -532,37 +460,67 @@ impl LiveUsageService {
         }
         self.unhold(sign_ins, at);
         self.admit(sign_ins, at, starts, admission);
-        let of_row = |row: &AccountUsage| {
-            self.slots.iter().find(|slot| {
-                slot.provider == row.provider && slot.home.id(slot.provider) == row.home_id
-            })
+        self.readings(passive, now)
+    }
+
+    /// Take the results of the queries that have finished, and let those of
+    /// homes no longer listed go.
+    fn reap(&mut self) {
+        for slot in &mut self.slots {
+            slot.reap();
+        }
+        let (ended, ending): (Vec<Task>, Vec<Task>) = std::mem::take(&mut self.ending)
+            .into_iter()
+            .partition(|task| task.worker.is_finished());
+        self.ending = ending;
+        // A worker ends only after its process has.
+        for task in ended {
+            let _ = task.worker.join();
+        }
+    }
+
+    /// Look at each home, check its sign-in and weigh a finished query with
+    /// what the check saw.
+    fn check(&mut self, sign_ins: &mut SignIns, looks: &mut Looks, working: &Working, now: Moment) {
+        let threshold = match self.one_shot {
+            Some(_) => 1,
+            None => UNREACHABLE_TO_CHILD,
         };
-        let mut readings: Vec<AccountReading> = passive
-            .iter()
-            .map(|passive| {
-                of_row(&passive.row).map_or_else(
-                    || passive.clone(),
-                    |slot| slot.show(Some(passive), at, now_ms),
-                )
-            })
-            .collect();
-        for slot in &self.slots {
-            if passive_row(slot).is_none() {
-                readings.push(slot.show(None, at, now_ms));
+        for slot in &mut self.slots {
+            if working.contains(&(slot.provider, slot.id.clone())) {
+                slot.active_until = Some(now.at + ACTIVE_FOR);
+            }
+            if !slot.look(looks.presence(&slot.home.path)) {
+                continue;
+            }
+            slot.checked(sign_ins.check(slot.provider, &slot.home), now.at);
+            if slot.weigh(now, threshold, self.jitter) {
+                sign_ins.forget(slot.provider, &slot.home);
+                slot.checked(sign_ins.check(slot.provider, &slot.home), now.at);
             }
         }
-        for reading in &mut readings {
-            reading.row.status.retry_at_ms = of_row(&reading.row)
-                .filter(|slot| slot.state.holds(at))
-                .and_then(|slot| Some(slot.state.held_until?.at_ms));
+    }
+
+    /// The `passive` readings as their homes' slots show them, then the homes
+    /// that have none, and those past [`HOMES_MAX`].
+    fn readings(&self, passive: &[AccountReading], now: Moment) -> Vec<AccountReading> {
+        let shown = passive.iter().map(|passive| {
+            let slot = self.slots.iter().find(|slot| slot.is_for(&passive.row));
+            slot.map_or_else(
+                || passive.clone(),
+                |slot| slot.show(Some(passive), now.at, now.at_ms),
+            )
+        });
+        let mut readings: Vec<AccountReading> = shown.collect();
+        for slot in &self.slots {
+            if !passive.iter().any(|passive| slot.is_for(&passive.row)) {
+                readings.push(slot.show(None, now.at, now.at_ms));
+            }
         }
         for (provider, homes) in self.capped.iter() {
             for home in homes {
                 let id = home.id(provider);
-                if !passive
-                    .iter()
-                    .any(|p| p.row.provider == provider && p.row.home_id == id)
-                {
+                if !passive.iter().any(|passive| passive.row.home_id == id) {
                     readings.push(crate::account_usage::capped(provider, home));
                 }
             }
