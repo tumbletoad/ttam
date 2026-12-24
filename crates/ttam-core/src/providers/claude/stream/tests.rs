@@ -41,7 +41,7 @@ fn streams_kept_from_earlier_cycles_cannot_lock_out_new_paths() {
         format!(
             "{}
 ",
-            json!({"type":"user","timestamp":1})
+            json!({"type":"user","sessionId":SESSION,"agentId":"late","timestamp":1})
         ),
     )
     .unwrap();
@@ -459,8 +459,8 @@ fn first_poll_partial_record_is_baseline_when_completed_later() {
 #[test]
 fn a_cut_record_after_the_opening_does_not_hide_new_output() {
     let f = Fixture::new();
-    f.native("small", None, 2000, false);
-    let path = f.session.join("subagents/agent-small.jsonl");
+    f.native("child", None, 2000, false);
+    let path = f.session.join("subagents/agent-child.jsonl");
     let mut stream = Stream::new(StreamKind::Transcript);
     let mut out = ProviderResult::default();
     stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
@@ -487,8 +487,8 @@ fn a_cut_record_after_the_opening_does_not_hide_new_output() {
 fn a_small_first_read_can_defer_the_date_without_counting_a_copy() {
     for suffix in ["", "{\"type\":\"custom-title\",\"customTitle\":\"demo\"}\n"] {
         let f = Fixture::new();
-        f.native("small", None, 2000, false);
-        let path = f.session.join("subagents/agent-small.jsonl");
+        f.native("child", None, 2000, false);
+        let path = f.session.join("subagents/agent-child.jsonl");
         let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
         write!(
             file,
@@ -523,8 +523,8 @@ fn a_small_first_read_can_defer_the_date_without_counting_a_copy() {
 fn child_tools_stay_inside_the_opening_sample_window_even_after_compaction() {
     for (tail, expected) in [(43_000, Some("Read")), (53_000, None)] {
         let f = Fixture::new();
-        f.native("small", None, 2000, false);
-        let path = f.session.join("subagents/agent-small.jsonl");
+        f.native("child", None, 2000, false);
+        let path = f.session.join("subagents/agent-child.jsonl");
         append(&path, &filler(3000, 60_000));
         append(&path, &tool_call("first", 5000, "Read"));
         let note = json!({"type":"attachment","attachment":{"content":"x".repeat(tail)}});
@@ -555,8 +555,8 @@ fn resume_child(opening: &str, last: &str, update: &str, check: impl Fn(&StreamD
         (512, 0, last.len(), true),
     ] {
         let f = Fixture::new();
-        f.native("small", None, 2000, false);
-        let path = f.session.join("subagents/agent-small.jsonl");
+        f.native("child", None, 2000, false);
+        let path = f.session.join("subagents/agent-child.jsonl");
         append(&path, opening);
         append(&path, &last[..split]);
         let mut stream = Stream::new(StreamKind::Transcript);
@@ -599,8 +599,8 @@ fn a_tool_before_a_large_result_survives_a_deferred_first_scan() {
 #[test]
 fn a_result_larger_than_one_read_does_not_hide_a_half_written_call() {
     let f = Fixture::new();
-    f.native("small", None, 2000, false);
-    let path = f.session.join("subagents/agent-small.jsonl");
+    f.native("child", None, 2000, false);
+    let path = f.session.join("subagents/agent-child.jsonl");
     let mut stream = Stream::new(StreamKind::Transcript);
     let mut out = ProviderResult::default();
     stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
@@ -636,8 +636,8 @@ fn a_delayed_sample_keeps_tool_order_and_ignores_copied_usage() {
         (Some(6001), "Write", 20),
     ] {
         let f = Fixture::new();
-        f.native("small", None, 2000, false);
-        let path = f.session.join("subagents/agent-small.jsonl");
+        f.native("child", None, 2000, false);
+        let path = f.session.join("subagents/agent-child.jsonl");
         append(&path, &filler(3000, 60_000));
         append(&path, &filler(4000, 20_000));
         append(&path, &tool_call("first", 6000, "Read"));
@@ -875,6 +875,28 @@ fn eight_and_half_mib_child_header_streams_identity_at_end_without_retaining_con
 }
 
 #[test]
+fn a_child_whose_header_is_read_later_misses_no_record() {
+    let f = Fixture::new();
+    f.native("child", None, 2000, false);
+    let path = f.session.join("subagents/agent-child.jsonl");
+    append(&path, &tool_call("first", 5000, "Read"));
+    let mut stream = Stream::new(StreamKind::Transcript);
+    let mut out = ProviderResult::default();
+    let mut expired = roomy_startup();
+    expired.headers.time = Duration::ZERO;
+    stream.update_scoped(&path, &mut small_share(), &mut expired, &mut out);
+    assert!(stream.data().interrupted);
+    append(&path, &tool_call("second", 6000, "Edit"));
+    stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+    let child = stream.data();
+    assert_eq!(child.last_at, Some(6000));
+    assert_eq!(child.last_tool.as_deref(), Some("Edit"));
+    assert_eq!(child.usage.output_tokens, Some(20));
+    // The first call stood there before.
+    assert_eq!(child.usage.output_since_start, Some(10));
+}
+
+#[test]
 fn over_limit_or_deferred_child_identity_never_comes_from_recent_tail() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("synthetic.jsonl");
@@ -890,8 +912,9 @@ fn over_limit_or_deferred_child_identity_never_comes_from_recent_tail() {
     let mut startup = roomy_startup();
     stream.update_scoped(&path, &mut Budget::default(), &mut startup, &mut out);
     assert_eq!(startup.headers.remaining, 0);
+    // Nor is the call at the end known to be this child's.
     assert_eq!(stream.state.first_at, None);
-    assert_eq!(stream.data().usage.input_tokens, Some(75));
+    assert_eq!(stream.data().usage.input_tokens, None);
     let mut next_startup = StartupBudget::default();
     stream.update_scoped(&path, &mut Budget::default(), &mut next_startup, &mut out);
     assert_eq!(
@@ -916,7 +939,7 @@ fn over_limit_or_deferred_child_identity_never_comes_from_recent_tail() {
     deferred.update_scoped(&path, &mut Budget::default(), &mut expired, &mut out);
     assert_eq!(expired.bytes_read(), 0);
     assert_eq!(deferred.state.first_at, None);
-    assert_eq!(deferred.data().usage.input_tokens, Some(75));
+    assert_eq!(deferred.data().usage.input_tokens, None);
 }
 
 #[test]

@@ -212,6 +212,12 @@ pub(super) fn observed_then_evicted(path: &Path, first: &str) -> ClaudeCollector
     collector
 }
 
+/// Records of this module, which name the subagent `child`, as the same of
+/// the subagent `id`.
+pub(super) fn of(id: &str, records: &str) -> String {
+    records.replace(r#""agentId":"child""#, &format!(r#""agentId":"{id}""#))
+}
+
 pub(super) fn append(path: &Path, text: &str) {
     fs::OpenOptions::new()
         .append(true)
@@ -236,7 +242,7 @@ pub(super) fn small_share() -> Budget {
 pub(super) fn sized_call(id: &str, input: u64, at: u64) -> String {
     format!(
         "{}\n",
-        json!({"type":"assistant","timestamp":at,"message":{"id":id,"model":"synthetic-model",
+        json!({"type":"assistant","sessionId":SESSION,"agentId":"child","timestamp":at,"message":{"id":id,"model":"synthetic-model",
                 "content":[],"usage":{"input_tokens":input,"output_tokens":1}}})
     )
 }
@@ -274,7 +280,7 @@ pub(super) fn assistant(id: &str, input: u64) -> String {
     let at = AT.with(|at| at.replace(at.get() + 1));
     format!(
         "{}\n",
-        json!({"type":"assistant","timestamp":at,"message":{"id":id,"model":"synthetic-model","content":[{"type":"text","text":"ignored"}],"usage":{"input_tokens":input,"cache_read_input_tokens":20,"cache_creation_input_tokens":50,"output_tokens":10}}})
+        json!({"type":"assistant","sessionId":SESSION,"agentId":"child","timestamp":at,"message":{"id":id,"model":"synthetic-model","content":[{"type":"text","text":"ignored"}],"usage":{"input_tokens":input,"cache_read_input_tokens":20,"cache_creation_input_tokens":50,"output_tokens":10}}})
     )
 }
 
@@ -316,7 +322,7 @@ pub(super) fn huge_first_record(path: &Path, bytes: usize, agent: &str, started:
     write!(
         file,
         "\"}}]}},\"sessionId\":\"{SESSION}\",\"agentId\":\"{agent}\",\"timestamp\":{started}}}\n{}",
-        assistant("fresh-after-huge", 5)
+        assistant("fresh-after-huge", 5).replace(r#""child""#, &format!("\"{agent}\""))
     )
     .unwrap();
 }
@@ -340,7 +346,7 @@ pub(super) fn transcript(f: &Fixture, records: &[String]) -> PathBuf {
 pub(super) fn call(id: &str, at: u64, model: &str, input: u64) -> String {
     format!(
         "{}\n",
-        json!({"type":"assistant","timestamp":at,"message":{"id":id,"model":model,
+        json!({"type":"assistant","sessionId":SESSION,"agentId":"child","timestamp":at,"message":{"id":id,"model":model,
                 "content":[{"type":"text","text":"ignored"}],
                 "usage":{"input_tokens":input,"cache_read_input_tokens":1000,"cache_creation_input_tokens":100,"output_tokens":10}}})
     )
@@ -356,7 +362,7 @@ pub(super) fn tool_call(id: &str, at: u64, tool: &str) -> String {
 pub(super) fn boundary(at: u64, post: u64) -> String {
     format!(
         "{}\n",
-        json!({"type":"system","subtype":"compact_boundary","timestamp":at,"content":"ignored",
+        json!({"type":"system","subtype":"compact_boundary","sessionId":SESSION,"agentId":"child","timestamp":at,"content":"ignored",
                 "compactMetadata":{"trigger":"manual","preTokens":999_999,"postTokens":post,"preservedSegment":{"x":"y"}}})
     )
 }
@@ -364,7 +370,7 @@ pub(super) fn boundary(at: u64, post: u64) -> String {
 pub(super) fn filler(at: u64, bytes: usize) -> String {
     format!(
         "{}\n",
-        json!({"type":"attachment","timestamp":at,"attachment":{"content":"x".repeat(bytes)}})
+        json!({"type":"attachment","sessionId":SESSION,"agentId":"child","timestamp":at,"attachment":{"content":"x".repeat(bytes)}})
     )
 }
 

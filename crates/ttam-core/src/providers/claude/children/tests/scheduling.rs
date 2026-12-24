@@ -177,10 +177,13 @@ fn one_workflow_cannot_spend_anothers_share_on_its_members() {
             for id in ids {
                 let path = journal.parent().unwrap().join(format!("agent-{id}.jsonl"));
                 if large {
-                    append(&path, &filler(old, 60_000));
-                    append(&path, &filler(old, 56_000));
+                    append(&path, &of(&id, &filler(old, 60_000)));
+                    append(&path, &of(&id, &filler(old, 56_000)));
                 }
-                append(&path, &filler(now - 1000, if large { 4000 } else { 1000 }));
+                append(
+                    &path,
+                    &of(&id, &filler(now - 1000, if large { 4000 } else { 1000 })),
+                );
                 expected += 1;
             }
         }
@@ -212,10 +215,10 @@ fn completed_members_do_not_take_a_share_of_the_remaining_logs() {
     for (i, id) in ids.iter().enumerate() {
         let log = path.parent().unwrap().join(format!("agent-{id}.jsonl"));
         let state = if i < 9 {
-            append(&log, &filler(now - 1000, 50_000));
+            append(&log, &of(id, &filler(now - 1000, 50_000)));
             "running"
         } else {
-            append(&log, &filler(old, 60_000));
+            append(&log, &of(id, &filler(old, 60_000)));
             "completed"
         };
         progress.push(json!({"agentId":id,"startedAt":old,"state":state}));
@@ -247,8 +250,8 @@ fn newly_opened_logs_get_their_turn_alongside_cached_logs() {
         let journal = f.run_after_result(run, 210_000, &members);
         for id in ids {
             let path = journal.parent().unwrap().join(format!("agent-{id}.jsonl"));
-            append(&path, &filler(old, 59_000));
-            append(&path, &filler(now - 1000, 1000));
+            append(&path, &of(&id, &filler(old, 59_000)));
+            append(&path, &of(&id, &filler(now - 1000, 1000)));
         }
     }
     let mut collector = ClaudeCollector::new();
@@ -287,7 +290,8 @@ fn finished_workflows_leave_room_for_the_active_transcripts() {
             .map(|i| {
                 let id = format!("k{i:04}");
                 f.native(&id, None, old, false);
-                f.session.join(format!("subagents/agent-{id}.jsonl"))
+                let log = f.session.join(format!("subagents/agent-{id}.jsonl"));
+                (id, log)
             })
             .collect::<Vec<_>>();
         let journals = ["run-a", "run-b"].map(|run| f.unsummarized(run, LAUNCHED, &[]));
@@ -299,8 +303,8 @@ fn finished_workflows_leave_room_for_the_active_transcripts() {
         for journal in journals {
             append(&journal, &results);
         }
-        for log in logs {
-            append(&log, &filler(now - 1000, size));
+        for (id, log) in logs {
+            append(&log, &of(&id, &filler(now - 1000, size)));
         }
         let result = collector.collect_with(&f.home, procs, &[], now);
         let children = result.agents.iter().filter(|a| a.child_id.is_some());
@@ -331,13 +335,13 @@ fn busy_log(now: u64, workflows: bool) -> (Fixture, PathBuf) {
             let id = format!("k{i:04}");
             f.native(&id, None, old, false);
             let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
-            append(&path, &filler(now - 1000, 59_035));
+            append(&path, &of(&id, &filler(now - 1000, 59_035)));
         }
     }
     f.native("k0008", None, old, false);
     let log = f.session.join("subagents/agent-k0008.jsonl");
-    append(&log, &filler(old, 60_000));
-    append(&log, &filler(old, 56_000));
+    append(&log, &of("k0008", &filler(old, 60_000)));
+    append(&log, &of("k0008", &filler(old, 56_000)));
     (f, log)
 }
 
@@ -355,7 +359,7 @@ fn a_busy_first_scan_still_finds_the_childs_last_tool_before_an_undated_attachme
     let now = 1_700_000_000_000;
     for (workflows, attachment) in [(true, 0), (true, 160), (false, 0), (false, 1200)] {
         let (f, log) = busy_log(now, workflows);
-        append(&log, &tool_call("call", now - 1000, "Read"));
+        append(&log, &of("k0008", &tool_call("call", now - 1000, "Read")));
         if attachment > 0 {
             let note = json!({"type":"attachment","attachment":{"content":"x".repeat(attachment)}});
             append(&log, &format!("{note}\n"));
@@ -373,11 +377,11 @@ fn a_busy_first_scan_still_finds_the_childs_last_tool_before_an_undated_attachme
 #[test]
 fn a_busy_first_scan_keeps_a_partial_tool_and_the_call_before_a_partial_attachment() {
     let now = 1_700_000_000_000;
-    let mut write: serde_json::Value =
-        serde_json::from_str(&tool_call("call", now - 1000, "Write")).unwrap();
+    let call = |tool| of("k0008", &tool_call("call", now - 1000, tool));
+    let mut write: serde_json::Value = serde_json::from_str(&call("Write")).unwrap();
     write["message"]["content"][0]["input"] = json!({"comment":"x".repeat(4096)});
     let attachment = json!({"type":"attachment","attachment":{"content":"x".repeat(4096)}});
-    let read = format!("{}{attachment}\n", tool_call("call", now - 1000, "Read"));
+    let read = format!("{}{attachment}\n", call("Read"));
     for (record, split, tool) in [
         (format!("{write}\n"), 3000, "Write"),
         (read.clone(), read.len() - 1, "Read"),
@@ -414,8 +418,8 @@ fn a_busy_first_scan_only_counts_growth_of_an_existing_call() {
                 ("call", repeat, 25, 15),
                 ("new", now + 3000, 10, 25),
             ] {
-                let mut msg: serde_json::Value =
-                    serde_json::from_str(&tool_call(id, stamp, "Read")).unwrap();
+                let call = of("k0008", &tool_call(id, stamp, "Read"));
+                let mut msg: serde_json::Value = serde_json::from_str(&call).unwrap();
                 msg["message"]["usage"]["output_tokens"] = json!(output);
                 append(&log, &format!("{msg}\n"));
                 let child = last_child(&f, &mut collector, at);
@@ -469,11 +473,11 @@ fn full_records_and_tail_samples_fit_together_on_the_first_scan() {
                 dir.clone()
             };
             let path = path.join(format!("agent-{id}.jsonl"));
-            append(&path, &filler(old, 60_000));
+            append(&path, &of(&id, &filler(old, 60_000)));
             if i > 0 {
-                append(&path, &filler(old, 56_000));
+                append(&path, &of(&id, &filler(old, 56_000)));
             }
-            append(&path, &filler(now - 1000, 3000));
+            append(&path, &of(&id, &filler(now - 1000, 3000)));
         }
         let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
         let children = result.agents.iter().filter(|a| a.child_id.is_some());
@@ -511,9 +515,9 @@ fn opening_native_tails_leave_room_for_the_journal_and_its_members() {
             let id = format!("n{i}");
             f.native(&id, None, old, false);
             let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
-            append(&path, &filler(old, 60_000));
-            append(&path, &filler(old, 56_000));
-            append(&path, &filler(now - 1000, 4000));
+            append(&path, &of(&id, &filler(old, 60_000)));
+            append(&path, &of(&id, &filler(old, 56_000)));
+            append(&path, &of(&id, &filler(now - 1000, 4000)));
         }
         let ids: Vec<_> = (0..members).map(|i| format!("m{i}")).collect();
         let entries: Vec<_> = ids.iter().map(|id| (id.as_str(), old, old)).collect();
@@ -530,9 +534,9 @@ fn opening_native_tails_leave_room_for_the_journal_and_its_members() {
         for id in ids {
             let log = path.parent().unwrap().join(format!("agent-{id}.jsonl"));
             if members == 3 {
-                append(&log, &filler(old, 19_000));
+                append(&log, &of(&id, &filler(old, 19_000)));
             }
-            append(&log, &filler(now - 1000, 1000));
+            append(&log, &of(&id, &filler(now - 1000, 1000)));
         }
         let mut collector = ClaudeCollector::new();
         if pass == 2 {
@@ -568,7 +572,7 @@ fn medium_records_fit_once_the_small_siblings_return_their_spare_bytes() {
             11.. => 100,
             _ => 55_000,
         };
-        append(&path, &filler(now - 1000, bytes));
+        append(&path, &of(&id, &filler(now - 1000, bytes)));
     }
     let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
     for id in ["k0001", "k0010"] {
@@ -594,14 +598,12 @@ fn finishing_short_logs_leaves_a_sample_for_the_last_child() {
             f.native(&id, None, old, false);
             let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
             if i < 8 {
-                append(
-                    &path,
-                    &filler(now - 1000, if i == 0 { first } else { other }),
-                );
+                let bytes = if i == 0 { first } else { other };
+                append(&path, &of(&id, &filler(now - 1000, bytes)));
             } else {
-                append(&path, &filler(old, 60_000));
-                append(&path, &filler(old, 56_000));
-                append(&path, &filler(now - 1000, 640));
+                append(&path, &of(&id, &filler(old, 60_000)));
+                append(&path, &of(&id, &filler(old, 56_000)));
+                append(&path, &of(&id, &filler(now - 1000, 640)));
                 let note = json!({"type":"attachment","attachment":{"content":"x".repeat(75)}});
                 append(&path, &format!("{note}\n"));
             }

@@ -64,6 +64,8 @@ TTAM leaves the title alone, because not every terminal there can bring back the
   age alone never puts a child in AGENTS.
   If a scan runs out of time while reading long transcripts, a child's latest tool can still
   be missing. Check COVERAGE. The live view can catch up and find more children on later scans.
+  A subagent that was killed at work can show again, at first as `working`, if you open its
+  session with `/resume` in a Claude Code that already ran then.
 - **Unknown** means the source cannot safely establish the answer. COVERAGE and `ttam explain`
   say why: missing permissions, an unsupported format, a truncated read or another limit.
 
