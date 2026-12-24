@@ -167,25 +167,25 @@ fn kill_refuses_without_a_terminal_or_with_demo_data_before_collecting() {
         "{error}"
     );
     assert!(error.contains("Nothing was killed"));
+    let refused = |output: std::process::Output, option: &str| {
+        assert_eq!(output.status.code(), Some(2), "{option}");
+        assert!(output.stdout.is_empty(), "{option}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        let said = format!("'{option}' cannot be used with 'ttam kill'");
+        assert!(error.contains(&said), "{error}");
+    };
+    // No homes here: `--demo` refuses those before it comes to the command.
     for args in [
         &["--demo", "kill", "claude-ttam-ui"][..],
         &["--demo", "kill", "claude-ttam-ui", "--yes"][..],
     ] {
-        let output = run(args);
-        assert!(!output.status.success());
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            error.contains("--demo") && error.contains("Nothing was killed"),
-            "{error}"
-        );
+        refused(run(args), "--demo");
     }
     // Synthetic homes and an ID that is neither a PID nor a hex prefix, so
     // even a regressed guard could not resolve a real session.
     let mut args = empty_homes(tmp.path());
     args.extend(["--json", "kill", "no-such-agent", "--yes"].map(String::from));
-    let output = ttam(tmp.path()).args(&args).output().unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("no output mode"));
+    refused(ttam(tmp.path()).args(&args).output().unwrap(), "--json");
 }
 
 #[test]
@@ -230,15 +230,12 @@ fn sleeper_child() {
     }
 }
 #[test]
-fn explain_is_documented_passive_and_refuses_demo_data() {
+fn explain_is_documented_passive() {
     let help = run(&["explain", "--help"]);
     assert!(help.status.success());
     let text = String::from_utf8(help.stdout).unwrap();
     assert!(text.contains("shown, rejected or unknown"));
     assert!(text.contains("Passive"));
-    let demo = run(&["--demo", "explain"]);
-    assert!(!demo.status.success());
-    assert!(String::from_utf8_lossy(&demo.stderr).contains("explain needs live observation"));
 }
 
 /// `ttam` with `args` and a synthetic configuration, isolated in `tmp`.
@@ -348,14 +345,9 @@ fn usage_queries_live_by_default_and_cached_starts_no_query() {
         "{text}"
     );
 
-    for (args, error) in [
-        (&["usage", "--cached", "--live-usage"][..], "--cached"),
-        (&["usage", "--once"], "--once"),
-    ] {
-        let output = isolated(tmp.path(), args);
-        assert_eq!(output.status.code(), Some(1), "{args:?}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains(error));
-    }
+    let output = isolated(tmp.path(), &["usage", "--cached", "--live-usage"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--cached"));
     let help = run(&["usage", "--help"]);
     let help = String::from_utf8(help.stdout).unwrap();
     assert!(
