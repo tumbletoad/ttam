@@ -175,15 +175,19 @@ test("tied project sessions sort by name and then by identity, regardless of sca
   const held = line({ captured_at_ms: START_MS }, (snapshot) => {
     const source = snapshot.agents.find((/** @type {any} */ a) => a.row_id === "claude-ttam-ui");
     snapshot.ended_sessions = [];
-    // The earliest ID has the last name. The two matching names arrive in reverse ID order.
-    snapshot.agents = [["a", "Zebra"], ["c", "Atlas"], ["b", "Atlas"]].map(([row_id, name]) => ({ ...source, row_id, name }));
+    // The matching names arrive in reverse ID order. Rust puts fullwidth Z
+    // before emoji, including after a shared prefix outside the BMP.
+    snapshot.agents = [
+      ["a", "Zebra"], ["c", "Atlas"], ["b", "Atlas"],
+      ["d", "📁💾"], ["e", "📁Ｚ"], ["f", "📁"], ["g", "Ｚ"],
+    ].map(([row_id, name]) => ({ ...source, row_id, name }));
   });
   const view = { state: /** @type {const} */ ("live"), line: held, setup: setup(), now_ms: START_MS };
   const project = present(view, UTC, NOTHING, false, { projects: true }).projects?.rows[0]?.key;
   assert.ok(project);
   for (const projects of /** @type {const} */ (["worked", "wrote", "waited"])) {
     const session = present(view, UTC, NOTHING, false, { projects: true, project, order: { projects } });
-    assert.deepEqual(session.projects?.rows.map((row) => row.row_id), ["b", "c", "a"], projects);
+    assert.deepEqual(session.projects?.rows.map((row) => row.row_id), ["b", "c", "a", "g", "f", "e", "d"], projects);
   }
 });
 
