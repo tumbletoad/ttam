@@ -4,10 +4,10 @@
 [TumbleToad](https://tumbletoad.com).
 
 TTAM shows the coding agent sessions running on your machine: Claude Code, Codex, Antigravity, the
-Cursor CLI and the Grok CLI, with their subagents and workflow members, what each is doing, its model and
-context, and the CPU and memory of its process. It also shows how much of each account's plan is
-left, for Claude, Codex, Antigravity, Cursor and Grok. It runs beside the agents, also beside
-hosts such as T3 Code, and needs nothing installed into them.
+Cursor CLI and the Grok CLI, with their subagents and workflow members, what each is doing, its
+model and context, and the CPU and memory of its process. It also shows how much of each account's
+plan is left, for Claude, Codex, Antigravity, Cursor and Grok. It runs beside the agents, also
+beside hosts such as T3 Code, and needs nothing installed into them.
 
 An app of your own can use the same: TTAM Core, the program `ttam-core`, finds the sessions and
 plan usage and answers in JSON Lines. See [TTAM Core in your app](docs/embedding.md).
@@ -33,7 +33,7 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
  │ ❯ shell    3m   Release checklist                   ━━━━━  372k  93%           1s  shell       │
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │
  │ ✗ failed        Garden planner                      ╌╌╌╌╌   80k    ?          50m  usage limit │
- ╰─────────────────────────────────────────────────────────── t timeline · U usage · R resources ─╯
+ ╰────────────────────────────────────────────── t timeline · U usage · R resources · P projects ─╯
   q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  s settings  ? help     C 2 gaps
 ```
 
@@ -110,6 +110,7 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 | `E` | all events, and from one to its session. Tab switches between events and pauses |
 | `U` | every usage window with its source |
 | `R` | agent hosts and helpers by CPU or memory, Tab to switch |
+| `P` | what each project did in the last hour, and by which sessions |
 | `C` | all coverage notes, gaps first |
 | `t` | show or hide what each session did in the last hour |
 | `u` | refresh account usage now |

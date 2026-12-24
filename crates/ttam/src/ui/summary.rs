@@ -7,54 +7,121 @@ use super::{
         Align, Seg, age, bytes, clean, clock, cpu_text, cut_middle, line_of, put, seg, state_age,
         total_cpu, truncate, tw, width_of,
     },
-    theme::Role,
+    theme::{Role, Theme},
     view::{Shown, View},
     waiting,
 };
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
+use ttam_core::{model::Snapshot, watch::Stall};
 
-/// One `label value` pair in the summary bar.
+/// What the top bar gives up until it fits, in this order. Agents, working,
+/// waiting and the collection status always stay.
+#[derive(Clone, Copy)]
+enum Cut {
+    Brand,
+    Host,
+    Load,
+    /// The gaps, from 3 columns to 2, where the layout adds no spacing.
+    Gap,
+    // The counts that are rarely above zero go before CPU and memory.
+    Unknown,
+    Quiet,
+    Mem,
+    Shell,
+    Idle,
+    Cpu,
+    Subagents,
+    Suspended,
+    Failed,
+    /// The clock's seconds.
+    Seconds,
+    /// The counts' labels, for their short ones, from the right.
+    Labels,
+    /// The clock: the dot alone says that the snapshot is fresh.
+    Clock,
+    /// The gaps, to 1 column.
+    Tight,
+    /// The ◆ at the start.
+    Mark,
+    /// What a stalled read says besides its time and subject.
+    Stall,
+    /// `work` and `wait`, for their glyphs (`⠹5 ◆2`). `CUTS` counts up to
+    /// this step, so it stays the last.
+    Glyphs,
+}
+
+/// All of `Cut`.
+const CUTS: usize = Cut::Glyphs as usize + 1;
+
+/// How much of the bar is drawn.
+#[derive(Clone, Copy)]
+struct Fit {
+    /// So many of `Cut` are gone.
+    cuts: usize,
+    /// So many of the counts, from the right, have their short label.
+    shortened: usize,
+    /// Blank columns at each end.
+    inset: usize,
+}
+
+impl Fit {
+    fn gone(self, cut: Cut) -> bool {
+        (cut as usize) < self.cuts
+    }
+}
+
+/// What becomes of a pair when space runs out.
+#[derive(Clone, Copy)]
+enum Narrow {
+    Stays,
+    Goes(Cut),
+    /// It stays, in the end with this state's glyph for its label.
+    Glyph(Shown),
+}
+
+/// One `label value` pair of the bar.
 struct Stat {
-    key: &'static str,
     label: &'static str,
     /// The label when space runs out; empty leaves the bare value.
     short: &'static str,
-    /// The state glyph that replaces `short` in the last resort, attached to
-    /// the value (`⠹5`); empty leaves the bare value.
-    glyph: &'static str,
     value: String,
     style: Style,
+    narrow: Narrow,
 }
 
-/// What the summary bar gives up, in order, until it fits. Agents, working,
-/// waiting and collection status always stay. `gap` narrows the spacing between
-/// groups from 3 to 2 when the layout adds no spacing, and `tight` to 1, `clock` shortens it to HH:MM, `short`
-/// abbreviates the count labels from the right, and `dot` keeps only the
-/// status dot for a fresh snapshot. Rarely nonzero counts go before CPU and memory.
-/// Before replacing `work` and `wait` with glyphs (`⠹5 ◆2`), lose the ◆
-/// mark and shorten a stalled read to its time and subject.
-const SUMMARY_DROPS: [&str; 20] = [
-    "brand",
-    "host",
-    "load",
-    "gap",
-    "unknown",
-    "quiet",
-    "mem",
-    "shell",
-    "idle",
-    "cpu",
-    "subagents",
-    "suspended",
-    "failed",
-    "clock",
-    "short",
-    "dot",
-    "tight",
-    "mark",
-    "brief",
-    "glyphs",
-];
+impl Stat {
+    fn segs(&self, label: &str, t: Theme) -> Vec<Seg> {
+        let mut segs = Vec::new();
+        if !label.is_empty() {
+            segs.push(seg(format!("{label} "), t.s(Role::Dim)));
+        }
+        segs.push(seg(self.value.clone(), self.style));
+        segs
+    }
+}
+
+/// What the bar says of the collection.
+enum Status<'a> {
+    Stalled(&'a Stall),
+    Collecting,
+    /// The snapshot's age.
+    Stale(u64),
+    Fresh,
+}
+
+impl<'a> Status<'a> {
+    fn of(s: &Snapshot, ctx: &'a ViewContext, at_ms: u64) -> Self {
+        if let Some(stall) = &ctx.waiting {
+            Self::Stalled(stall)
+        } else if s.generation == 0 {
+            Self::Collecting
+        } else if is_stale(s, at_ms, ctx.interval) {
+            Self::Stale(at_ms.saturating_sub(s.captured_at_ms))
+        } else {
+            Self::Fresh
+        }
+    }
+}
 
 /// Inset of the summary and footer bars on both sides: two columns when
 /// cards are drawn, one otherwise.
@@ -115,28 +182,27 @@ pub(super) fn short_status(
     room: usize,
     show_key: bool,
 ) -> Option<Seg> {
-    if let Some(stall) = &ctx.waiting {
-        let text = short_wait(stall, view.at_ms, room, show_key);
-        return Some(seg(text, ctx.theme.bold(Role::Yellow)));
-    }
-    if !is_stale(view.s, view.at_ms, ctx.interval) {
-        return None;
-    }
-    let elapsed = view.at_ms.saturating_sub(view.s.captured_at_ms);
-    let status = format!("stale {}", age(elapsed));
-    let text = if tw(&status) <= room {
-        &status
-    } else if room >= 5 {
-        "stale"
-    } else {
-        "!"
+    let (text, role) = match Status::of(view.s, ctx, view.at_ms) {
+        Status::Stalled(stall) => (short_wait(stall, view.at_ms, room, show_key), Role::Yellow),
+        Status::Stale(ms) => {
+            let whole = format!("stale {}", age(ms));
+            let text = if tw(&whole) <= room {
+                whole
+            } else if room >= 5 {
+                "stale".into()
+            } else {
+                "!".into()
+            };
+            (text, Role::Red)
+        }
+        Status::Collecting | Status::Fresh => return None,
     };
-    Some(seg(text, ctx.theme.bold(Role::Red)))
+    Some(seg(text, ctx.theme.bold(role)))
 }
 
 /// Keep the elapsed time and point to the full subject when the
 /// dashboard accepts C and the name itself would be cut.
-fn short_wait(stall: &ttam_core::watch::Stall, at_ms: u64, room: usize, show_key: bool) -> String {
+fn short_wait(stall: &Stall, at_ms: u64, room: usize, show_key: bool) -> String {
     let elapsed = at_ms.saturating_sub(stall.since_ms);
     let time = format!("◌ {}s", elapsed / 1000);
     let subject = clean(&stall.subject);
@@ -169,113 +235,228 @@ pub(super) fn summary(
     (compact, spacing): (bool, usize),
     width: usize,
 ) -> (Vec<Seg>, Vec<Seg>, usize) {
-    let t = ctx.theme;
-    let s = view.s;
-    let c = view.counts();
-    let collecting = s.generation == 0;
-    let margin = bar_margin(width, compact);
-    let stat = |key, label, short, value: String, style| Stat {
-        key,
-        label,
-        short,
-        glyph: match key {
-            "working" => Shown::Working.glyph(),
-            "waiting" => Shown::Waiting.glyph(),
-            _ => "",
-        },
-        value,
-        style,
+    let bar = Bar::of(view, ctx, at_ms, spacing);
+    let warns = matches!(bar.status, Status::Stalled(_) | Status::Stale(_));
+    let mut fit = Fit {
+        cuts: 0,
+        shortened: 0,
+        inset: bar_margin(width, compact),
     };
-    let mut counts: Vec<Stat> = Vec::new();
-    if !collecting {
-        counts.push(stat(
-            "agents",
-            "agents",
-            "",
-            c.agents.to_string(),
-            t.bold(Role::Bright),
-        ));
-        counts.push(stat(
-            "working",
-            "working",
-            "work",
-            c.working.to_string(),
-            if c.working > 0 {
-                t.bold(Role::Green)
+    loop {
+        let (l, r, gap) = bar.parts(fit);
+        let needed = width_of(&l) + gap + width_of(&r);
+        if needed <= width {
+            return (l, r, gap);
+        }
+        // Keep the compact bar's warning and labels when cards appear.
+        if warns && fit.inset == 2 && needed <= width + 2 {
+            return bar.parts(Fit { inset: 1, ..fit });
+        }
+        if fit.cuts == Cut::Labels as usize && fit.shortened < bar.counts.len() {
+            fit.shortened += 1;
+        } else if fit.cuts < CUTS {
+            fit.cuts += 1;
+        } else {
+            return (l, r, gap);
+        }
+    }
+}
+
+/// All that the bar can say.
+struct Bar<'a> {
+    counts: Vec<Stat>,
+    resources: Vec<Stat>,
+    host: String,
+    status: Status<'a>,
+    /// All that a stalled read says. Made once, as it can be long and `parts`
+    /// is asked for at every step.
+    stalled: String,
+    ctx: &'a ViewContext,
+    at_ms: u64,
+    spacing: usize,
+}
+
+impl<'a> Bar<'a> {
+    fn of(view: &View<'_>, ctx: &'a ViewContext, at_ms: u64, spacing: usize) -> Self {
+        let s = view.s;
+        let status = Status::of(s, ctx, at_ms);
+        Self {
+            counts: if s.generation == 0 {
+                Vec::new()
             } else {
-                t.s(Role::Bright)
+                counts(view, ctx.theme)
             },
-        ));
-        if c.waiting > 0 {
-            counts.push(stat(
-                "waiting",
-                "waiting",
-                "wait",
-                c.waiting.to_string(),
-                t.bold(Role::Yellow),
-            ));
+            resources: resources(s, ctx.theme),
+            host: truncate(&line_of(&s.host), 30),
+            stalled: match status {
+                Status::Stalled(stall) => format!("◌ {}", waiting(stall, at_ms)),
+                _ => String::new(),
+            },
+            status,
+            ctx,
+            at_ms,
+            spacing,
         }
-        if c.shell > 0 {
-            counts.push(stat(
-                "shell",
-                "shell",
-                "sh",
-                c.shell.to_string(),
-                t.s(Role::Accent),
-            ));
+    }
+
+    fn parts(&self, fit: Fit) -> (Vec<Seg>, Vec<Seg>, usize) {
+        let gap = if fit.gone(Cut::Tight) {
+            1
+        } else if fit.gone(Cut::Gap) && self.spacing == 0 {
+            2
+        } else {
+            3 + self.spacing
+        };
+        (self.left(fit, gap), self.right(fit, gap), gap)
+    }
+
+    fn left(&self, fit: Fit, gap: usize) -> Vec<Seg> {
+        let t = self.ctx.theme;
+        let mark = !fit.gone(Cut::Mark);
+        let mut l = vec![blank(fit.inset)];
+        if mark {
+            l.push(seg("◆", t.s(Role::Accent)));
         }
-        if c.failed > 0 {
-            counts.push(stat(
-                "failed",
-                "failed",
-                "fail",
-                c.failed.to_string(),
-                t.bold(Role::Red),
-            ));
+        if !fit.gone(Cut::Brand) {
+            l.push(blank(1));
+            l.push(seg(APP_TITLE, t.bold(Role::Bright)));
         }
-        counts.push(stat(
-            "idle",
-            "idle",
-            "idle",
-            c.idle.to_string(),
-            t.s(Role::Bright),
-        ));
-        if c.suspended > 0 {
-            counts.push(stat(
-                "suspended",
-                "suspended",
-                "susp",
-                c.suspended.to_string(),
-                t.s(Role::Purple),
-            ));
+        let stays = |stat: &&Stat| !matches!(stat.narrow, Narrow::Goes(cut) if fit.gone(cut));
+        let counts: Vec<&Stat> = self.counts.iter().filter(stays).collect();
+        let first_short = counts.len().saturating_sub(fit.shortened);
+        for (index, stat) in counts.iter().enumerate() {
+            // Without the ◆ the first count follows the margin directly.
+            if mark || index > 0 {
+                l.push(blank(gap));
+            }
+            match stat.narrow {
+                Narrow::Glyph(shown) if fit.gone(Cut::Glyphs) => {
+                    l.push(seg(format!("{}{}", shown.glyph(), stat.value), stat.style));
+                }
+                _ if index >= first_short => l.extend(stat.segs(stat.short, t)),
+                _ => l.extend(stat.segs(stat.label, t)),
+            }
         }
-        if c.quiet > 0 {
-            counts.push(stat(
-                "quiet",
-                "quiet",
-                "quiet",
-                c.quiet.to_string(),
-                t.s(Role::Orange),
-            ));
+        for (index, stat) in self.resources.iter().filter(stays).enumerate() {
+            if index == 0 && !counts.is_empty() {
+                l.push(blank(gap));
+                l.push(seg("│", t.s(Role::Track)));
+            }
+            l.push(blank(gap));
+            l.extend(stat.segs(stat.label, t));
         }
-        if c.unknown > 0 {
-            counts.push(stat(
-                "unknown",
-                "unknown",
-                "unk",
-                c.unknown.to_string(),
-                t.s(Role::Subtle),
-            ));
+        l
+    }
+
+    fn right(&self, fit: Fit, gap: usize) -> Vec<Seg> {
+        let t = self.ctx.theme;
+        let mut r = Vec::new();
+        if !self.host.is_empty() && !fit.gone(Cut::Host) {
+            r.push(seg(self.host.clone(), t.s(Role::Dim)));
+            r.push(blank(gap));
         }
-        counts.push(stat(
-            "subagents",
+        match self.status {
+            Status::Stalled(stall) => {
+                let text = if fit.gone(Cut::Stall) {
+                    short_wait(stall, self.at_ms, usize::MAX, false)
+                } else {
+                    self.stalled.clone()
+                };
+                r.push(seg(text, t.bold(Role::Yellow)));
+            }
+            Status::Collecting => r.push(seg("◌ collecting…", t.s(Role::Dim))),
+            // Only the live clock can shrink to a dot. Keep stale legible in mono.
+            Status::Stale(ms) => {
+                r.push(seg(format!("● stale {}", age(ms)), t.bold(Role::Red)));
+            }
+            Status::Fresh => {
+                r.push(seg("●", t.s(Role::Green)));
+                if !fit.gone(Cut::Clock) {
+                    let time = clock(self.at_ms, self.ctx.utc_offset_s);
+                    let end = if fit.gone(Cut::Seconds) {
+                        5
+                    } else {
+                        time.len()
+                    };
+                    r.push(seg(format!(" {}", &time[..end]), t.bold(Role::Bright)));
+                }
+            }
+        }
+        r.push(blank(fit.inset));
+        r
+    }
+}
+
+fn blank(width: usize) -> Seg {
+    seg(" ".repeat(width), Style::default())
+}
+
+/// The counts, with those that are usually zero only when they are not.
+fn counts(view: &View<'_>, t: Theme) -> Vec<Stat> {
+    let c = view.counts();
+    let stat = |label, short, count: usize, style, narrow| {
+        Some(Stat {
+            label,
+            short,
+            value: count.to_string(),
+            style,
+            narrow,
+        })
+    };
+    let rare = |label, short, count, style, cut| match count {
+        0 => None,
+        _ => stat(label, short, count, style, Narrow::Goes(cut)),
+    };
+    let working_glyph = Narrow::Glyph(Shown::Working);
+    let waiting_glyph = Narrow::Glyph(Shown::Waiting);
+    let working = match c.working {
+        0 => t.s(Role::Bright),
+        _ => t.bold(Role::Green),
+    };
+    let waiting = match c.waiting {
+        0 => None,
+        n => stat("waiting", "wait", n, t.bold(Role::Yellow), waiting_glyph),
+    };
+    let plain = t.s(Role::Bright);
+    [
+        stat("agents", "", c.agents, t.bold(Role::Bright), Narrow::Stays),
+        stat("working", "work", c.working, working, working_glyph),
+        waiting,
+        rare("shell", "sh", c.shell, t.s(Role::Accent), Cut::Shell),
+        rare("failed", "fail", c.failed, t.bold(Role::Red), Cut::Failed),
+        stat("idle", "idle", c.idle, plain, Narrow::Goes(Cut::Idle)),
+        rare(
+            "suspended",
+            "susp",
+            c.suspended,
+            t.s(Role::Purple),
+            Cut::Suspended,
+        ),
+        rare("quiet", "quiet", c.quiet, t.s(Role::Orange), Cut::Quiet),
+        rare("unknown", "unk", c.unknown, t.s(Role::Subtle), Cut::Unknown),
+        stat(
             "subagents",
             "sub",
-            c.subagents.to_string(),
-            t.s(Role::Bright),
-        ));
-    }
-    let mut resources: Vec<Stat> = Vec::new();
+            c.subagents,
+            plain,
+            Narrow::Goes(Cut::Subagents),
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// What all processes use, and the machine's load.
+fn resources(s: &Snapshot, t: Theme) -> Vec<Stat> {
+    let stat = |label, value, role, cut| Stat {
+        label,
+        short: label,
+        value,
+        style: t.s(role),
+        narrow: Narrow::Goes(cut),
+    };
+    let mut all = Vec::new();
     if !s.resources.is_empty() {
         let cpu = total_cpu(s.resources.iter().map(|r| r.cpu_percent));
         let mem = s
@@ -283,152 +464,17 @@ pub(super) fn summary(
             .iter()
             .map(|r| r.rss_bytes)
             .fold(0, u64::saturating_add);
-        resources.push(stat(
-            "cpu",
-            "cpu",
-            "cpu",
-            cpu_text(cpu),
-            t.s(if cpu.is_some() {
-                Role::Text
-            } else {
-                Role::Shade
-            }),
-        ));
-        resources.push(stat("mem", "mem", "mem", bytes(mem), t.s(Role::Text)));
-    }
-    if let Some(load) = s.load_average {
-        resources.push(stat(
-            "load",
-            "load",
-            "load",
-            format!("{:.2} {:.2} {:.2}", load[0], load[1], load[2]),
-            t.s(Role::Text),
-        ));
-    }
-    let host = truncate(&line_of(&s.host), 30);
-    let stale = is_stale(s, at_ms, ctx.interval);
-    let stalled = ctx
-        .waiting
-        .as_ref()
-        .map(|stall| seg(format!("◌ {}", waiting(stall, at_ms)), t.bold(Role::Yellow)));
-    // Only the live clock can shrink to a dot. Keep stale legible in mono.
-    let status = |mode: u8| -> Vec<Seg> {
-        if let Some(stall) = &stalled {
-            vec![stall.clone()]
-        } else if collecting {
-            vec![seg("◌ collecting…", t.s(Role::Dim))]
-        } else if stale {
-            let text = format!("● stale {}", age(at_ms.saturating_sub(s.captured_at_ms)));
-            vec![seg(text, t.bold(Role::Red))]
+        let known = if cpu.is_some() {
+            Role::Text
         } else {
-            let mut segs = vec![seg("●", t.s(Role::Green))];
-            let time = clock(at_ms, ctx.utc_offset_s);
-            match mode {
-                0 => segs.push(seg(format!(" {time}"), t.bold(Role::Bright))),
-                1 => segs.push(seg(format!(" {}", &time[..5]), t.bold(Role::Bright))),
-                _ => {}
-            }
-            segs
-        }
-    };
-    let render = |level: usize, shortened: usize, inset: usize| {
-        let dropped = |key: &str| SUMMARY_DROPS[..level].contains(&key);
-        // Extra spacing keeps the wide gap until the tight one.
-        let gap = if dropped("tight") {
-            1
-        } else if dropped("gap") && spacing == 0 {
-            2
-        } else {
-            3 + spacing
+            Role::Shade
         };
-        let space = || seg(" ".repeat(gap), Style::default());
-        let glyphs = dropped("glyphs");
-        let pair = |stat: &Stat, label: &str| {
-            if glyphs && !stat.glyph.is_empty() {
-                return vec![seg(format!("{}{}", stat.glyph, stat.value), stat.style)];
-            }
-            let mut segs = Vec::new();
-            if !label.is_empty() {
-                segs.push(seg(format!("{label} "), t.s(Role::Dim)));
-            }
-            segs.push(seg(stat.value.clone(), stat.style));
-            segs
-        };
-        let mark = !dropped("mark");
-        let mut l = vec![seg(" ".repeat(inset), Style::default())];
-        if mark {
-            l.push(seg("◆", t.s(Role::Accent)));
-        }
-        if !dropped("brand") {
-            l.push(seg(" ", Style::default()));
-            l.push(seg(APP_TITLE, t.bold(Role::Bright)));
-        }
-        let shown: Vec<&Stat> = counts.iter().filter(|st| !dropped(st.key)).collect();
-        let first_short = shown.len().saturating_sub(shortened);
-        for (index, st) in shown.iter().enumerate() {
-            // Without the ◆ the first count follows the margin directly.
-            if mark || index > 0 {
-                l.push(space());
-            }
-            l.extend(pair(
-                st,
-                if index >= first_short {
-                    st.short
-                } else {
-                    st.label
-                },
-            ));
-        }
-        let extra: Vec<&Stat> = resources.iter().filter(|st| !dropped(st.key)).collect();
-        if !extra.is_empty() {
-            if !shown.is_empty() {
-                l.push(space());
-                l.push(seg("│", t.s(Role::Track)));
-            }
-            for st in extra {
-                l.push(space());
-                l.extend(pair(st, st.label));
-            }
-        }
-        let mut r = Vec::new();
-        if !host.is_empty() && !dropped("host") {
-            r.push(seg(host.clone(), t.s(Role::Dim)));
-            r.push(space());
-        }
-        let mode = if dropped("dot") {
-            2
-        } else if dropped("clock") {
-            1
-        } else {
-            0
-        };
-        if dropped("brief")
-            && let Some(stall) = &ctx.waiting
-        {
-            let text = short_wait(stall, at_ms, usize::MAX, false);
-            r.push(seg(text, t.bold(Role::Yellow)));
-        } else {
-            r.extend(status(mode));
-        }
-        r.push(seg(" ".repeat(inset), Style::default()));
-        (l, r, gap)
-    };
-    let mut level = 0;
-    let mut shortened = 0;
-    loop {
-        let (l, r, gap) = render(level, shortened, margin);
-        let needed = width_of(&l) + gap + width_of(&r);
-        if needed <= width {
-            return (l, r, gap);
-        }
-        // Keep the compact bar's warning and labels when cards appear.
-        if (stalled.is_some() || stale) && margin == 2 && needed <= width + 2 {
-            return render(level, shortened, 1);
-        }
-        match SUMMARY_DROPS.get(level) {
-            Some(&"short") if shortened < counts.len() => shortened += 1,
-            Some(_) => level += 1,
-            None => return (l, r, gap),
-        }
+        all.push(stat("cpu", cpu_text(cpu), known, Cut::Cpu));
+        all.push(stat("mem", bytes(mem), Role::Text, Cut::Mem));
     }
+    if let Some([one, five, fifteen]) = s.load_average {
+        let load = format!("{one:.2} {five:.2} {fifteen:.2}");
+        all.push(stat("load", load, Role::Text, Cut::Load));
+    }
+    all
 }

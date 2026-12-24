@@ -373,6 +373,45 @@ fn details_that_outrank_the_table_shrink_it_first() {
     );
 }
 
+/// In a wide window EVENTS and HELPERS share a row, unless a pane stands
+/// between them.
+#[test]
+fn a_pane_between_two_cards_shrinks_a_line_at_a_time() {
+    use Pane::*;
+    let s = demo();
+    let details = |buf: &Buffer| {
+        let rows = lines(buf);
+        let card = rows.iter().skip_while(|row| !row.contains("DETAILS ·"));
+        card.take_while(|row| !row.contains('╰')).count()
+    };
+    let check = |order, priority, size: fn(&Buffer) -> usize| {
+        let layout = LayoutSettings {
+            order,
+            priority,
+            ..LayoutSettings::default()
+        };
+        let mut state = UiState::with_layout(layout);
+        key(&mut state, &s, KeyCode::Char('h'));
+        select(&mut state, &s, "Debug Bluetooth pairing");
+        let sizes: Vec<_> = (30..=80)
+            .map(|height| size(&render(&s, &mut state, 160, height)))
+            .collect();
+        // The smallest table shows four sessions, and DETAILS four lines.
+        let steps = sizes.windows(2).all(|pair| pair[1] <= 4.max(pair[0] + 1));
+        assert!(steps && sizes[0] < sizes[50], "{order:?}: {sizes:?}");
+    };
+    check(
+        [Events, Agents, Helpers, Details, Plan, Coverage],
+        [Events, Helpers, Agents, Details, Plan, Coverage],
+        visible_names,
+    );
+    check(
+        [Agents, Events, Details, Helpers, Plan, Coverage],
+        [Agents, Events, Helpers, Details, Plan, Coverage],
+        details,
+    );
+}
+
 /// Its sizes are set for the Claude and Codex content.
 #[test]
 fn helpers_and_coverage_stack_next_to_events_when_there_is_room() {
@@ -659,6 +698,66 @@ fn a_first_selection_says_when_details_do_not_fit() {
 }
 
 #[test]
+fn the_details_notice_keeps_the_key_to_open_the_session_when_resizing() {
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Down);
+    for width in [100, 80, 60, 41] {
+        let frame = text(&render(&s, &mut state, width, 13));
+        let footer = frame.lines().last().unwrap();
+        assert!(
+            footer.contains("DETAILS") && footer.contains("Enter opens") && !footer.contains('…'),
+            "{width}: {footer}"
+        );
+    }
+    key(&mut state, &s, KeyCode::Enter);
+    let frame = text(&render(&s, &mut state, 41, 13));
+    assert!(frame.contains("DETAILS · dev-72"), "{frame}");
+}
+
+#[test]
+fn the_details_notice_only_offers_enter_while_it_opens_the_session() {
+    let s = demo();
+    let mut state = UiState::new();
+    let footer = |state: &mut UiState, w| lines(&render(&s, state, w, 24)).pop().unwrap();
+    key(&mut state, &s, KeyCode::Down);
+    assert!(footer(&mut state, 100).contains("Enter opens"));
+    key(&mut state, &s, KeyCode::Char('/'));
+    let filter = footer(&mut state, 80);
+    assert!(
+        filter.contains("keep") && !filter.contains("DETAILS"),
+        "{filter}"
+    );
+    key(&mut state, &s, KeyCode::Enter);
+    assert!(footer(&mut state, 80).contains("Enter opens"));
+    key(&mut state, &s, KeyCode::Char('?'));
+    assert!(!footer(&mut state, 100).contains("DETAILS"));
+    key(&mut state, &s, KeyCode::Esc);
+    assert!(footer(&mut state, 100).contains("Enter opens"));
+    assert!(!footer(&mut state, 40).contains("DETAILS"));
+}
+
+#[test]
+fn the_first_selection_in_a_filter_offers_details_once_enter_can_open_them() {
+    let s = demo();
+    let mut state = UiState::new();
+    let c = ctx(Palette::Dark, false);
+    let footer = |state: &mut UiState, at| {
+        lines(&render_with(&s, state, &c, 80, 24, at))
+            .pop()
+            .unwrap()
+    };
+    key(&mut state, &s, KeyCode::Char('/'));
+    key(&mut state, &s, KeyCode::Down);
+    assert!(footer(&mut state, NOW).contains("keep"));
+    assert!(!footer(&mut state, NOW + 6_000).contains("Enter opens"));
+    key(&mut state, &s, KeyCode::Enter);
+    assert!(footer(&mut state, NOW + 6_100).contains("Enter opens"));
+    assert!(footer(&mut state, NOW + 11_099).contains("Enter opens"));
+    assert!(!footer(&mut state, NOW + 11_100).contains("Enter opens"));
+}
+
+#[test]
 fn narrow_summaries_keep_stale_in_words_and_counts_whole() {
     let s = crowded();
     let context = ctx(Palette::Mono, false);
@@ -735,6 +834,24 @@ fn a_taller_window_keeps_the_stalled_source_before_widening_the_margins() {
     for height in [12, 13] {
         let buf = render_with(&s, &mut UiState::new(), &context, 69, height, NOW + 12_000);
         assert!(lines(&buf)[0].contains(&subject));
+    }
+}
+
+#[test]
+fn a_warning_gives_up_nothing_more_when_cards_widen_the_margins() {
+    let s = demo();
+    let mut context = ctx(Palette::Mono, false);
+    context.waiting = Some(ttam_core::watch::Stall::told("codex:spare", NOW));
+    for width in 60..=140 {
+        let [compact, cards] = [12, 13].map(|height| {
+            let mut state = UiState::new();
+            let buf = render_with(&s, &mut state, &context, width, height, NOW + 9_000);
+            let top = lines(&buf).remove(0);
+            top.split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(cards, compact, "{width}");
     }
 }
 

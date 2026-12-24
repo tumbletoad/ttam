@@ -333,9 +333,15 @@ impl Message {
             let usage = usage.filter(|(_, until)| *until > view.at_ms);
             settings_action
                 .or_else(|| usage.map(|(text, _)| text.clone()))
-                .or_else(|| state.pane_hint.as_ref().map(|(_, text, _)| text.clone()))
-                .into_iter()
-                .collect()
+                .map(|text| vec![text])
+                .or_else(|| {
+                    state
+                        .pane_hint
+                        .as_ref()
+                        .filter(|_| state.on_dashboard())
+                        .map(|(_, forms, _)| forms.clone())
+                })
+                .unwrap_or_default()
         };
         Self { done, save, hint }
     }
