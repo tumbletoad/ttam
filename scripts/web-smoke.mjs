@@ -1923,6 +1923,8 @@ async function wholePage(session) {
   const first = await waitFor(one, `document.querySelector("#agents [data-row-id]")?.dataset.rowId ?? null`, LIVE_MS);
   check(first === FIRST_ROW, `the demo's first row, ${FIRST_ROW}, leads the AGENTS pane (${first})`);
   note(`AGENTS: ${await evaluate(one, `document.querySelectorAll("#agents [data-row-id]").length`)} rows; ${await evaluate(one, HEADERS)}`);
+  const copied = await evaluate(one, `(() => { const all = getSelection(); all.selectAllChildren(document.querySelector('[data-row-id="claude-ttam-ui-scout"] .c-agent')); const text = all.toString(); all.removeAllRanges(); return text; })()`);
+  check(copied === "└─ scout · scan fixtures", `the name of a subagent is copied as it is seen (${copied})`);
   const renders = [];
   for (let tick = 0; tick < 5; tick += 1) {
     renders.push(await evaluate(one, `performance.getEntriesByName("render").at(-1)?.duration ?? null`));

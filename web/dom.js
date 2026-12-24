@@ -4,6 +4,7 @@
 // changed one is put in its place, so a screen reader, the keyboard's focus
 // and a text selection are not disturbed by the 1 s tick.
 import { providerRole } from "./agents.js";
+import { unseen } from "./cells.js";
 import { tabStop } from "./selection.js";
 import { COLUMNS as PAUSE_COLUMNS } from "./pauses.js";
 import { REACHED } from "./plan.js";
@@ -155,29 +156,39 @@ export function createDom(doc, at) {
     node.textContent = text;
     return node;
   };
-  /** A mark that a screen reader says as `spoken`. @param {HTMLElement} node @param {string} text @param {string} spoken */
-  const speak = (node, text, spoken) => {
-    const word = element("span", "visually-hidden");
-    word.textContent = spoken;
-    node.replaceChildren(signs(doc.createElement("span"), text), word);
+  /** Text with a sign in it that a screen reader skips, or says as `spoken`. @param {HTMLElement} node @param {string} text @param {string} sign @param {string | undefined} spoken */
+  const speak = (node, text, sign, spoken) => {
+    const at = text.indexOf(sign);
+    const part = (/** @type {string} */ words, className = "") => {
+      const one = element("span", className);
+      one.textContent = words;
+      return words === "" ? [] : [one];
+    };
+    node.replaceChildren(
+      ...part(text.slice(0, at)),
+      signs(doc.createElement("span"), sign),
+      ...part(spoken ?? "", "visually-hidden"),
+      ...part(text.slice(at + sign.length)),
+    );
     return node;
   };
   /** @param {Seg} seg */
   const span = (seg) => {
     const [text, role] = seg;
     const flags = /** @type {readonly import("./cells.js").Flag[]} */ (seg.slice(2));
-    const spoken = flags.find((flag) => flag.startsWith("as:"))?.slice("as:".length);
+    const after = (/** @type {string} */ name) => flags.find((flag) => flag.startsWith(name))?.slice(name.length);
+    const [spoken, sign] = [after("as:"), after("sign:")];
     const node = doc.createElement("span");
     if (role !== undefined) {
       const provider = role.startsWith("provider-") ? role.slice("provider-".length) : null;
-      node.className = [provider === null ? `r-${role}` : "r-provider", ...flags.filter((flag) => flag !== "drawn" && !flag.startsWith("as:"))].join(" ");
+      node.className = [provider === null ? `r-${role}` : "r-provider", ...flags.filter((flag) => !unseen(flag))].join(" ");
       if (provider !== null) node.dataset["provider"] = provider;
     }
-    if (spoken !== undefined) return speak(node, text, spoken);
+    if (spoken !== undefined || sign !== undefined) return speak(node, text, sign ?? text, spoken);
     // The numbers, the words and the rows' order say it.
     if (flags.includes("drawn")) return signs(node, text);
     // A screen reader says what the mark means.
-    if (role === "shade" && UNKNOWN.test(text)) return speak(node, text, "unknown");
+    if (role === "shade" && UNKNOWN.test(text)) return speak(node, text, text, "unknown");
     node.textContent = text;
     return node;
   };
@@ -461,7 +472,7 @@ export function createDom(doc, at) {
         said: JSON.stringify([block.asking, block.state, open]),
         make: () => {
           const state = element("span", "b-state");
-          const asking = span(block.asking ? ["◌ ", "dim"] : ["  "]);
+          const asking = span(block.asking ? ["◌ ", "dim", "drawn"] : ["  "]);
           state.replaceChildren(asking, ...block.state.map((seg) => span(seg)), span([open ? " ▾" : " ▸", "dim", "drawn"]));
           return state;
         },

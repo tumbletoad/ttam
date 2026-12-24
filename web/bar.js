@@ -72,9 +72,9 @@ export function topBar(table, setup, atMs, offsetMinutes, waiting = null) {
 
   /** @returns {Seg[]} */
   function status() {
-    if (waiting !== null) return [seg(`◌ ${waitingText(waiting, atMs)}`, "yellow", "bold")];
-    if (collecting) return [seg("◌ collecting…", "dim")];
-    if (atMs - snapshot.captured_at_ms > setup.stale_after_ms) return [seg(`● stale ${age(atMs - snapshot.captured_at_ms)}`, "red", "bold")];
+    if (waiting !== null) return [seg(`◌ ${waitingText(waiting, atMs)}`, "yellow", "bold", "sign:◌")];
+    if (collecting) return [seg("◌ collecting…", "dim", "sign:◌")];
+    if (atMs - snapshot.captured_at_ms > setup.stale_after_ms) return [seg(`● stale ${age(atMs - snapshot.captured_at_ms)}`, "red", "bold", "sign:●")];
     return [seg("●", "green", "drawn"), seg(` ${clock(atMs, offsetMinutes)}`, "bright", "bold")];
   }
 }

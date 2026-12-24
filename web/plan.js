@@ -698,7 +698,7 @@ function groupUsageOf(account, homeId, providers, atMs) {
     share: figure[0],
     reset: figure[1],
     state: [...(asking ? [seg("◌ ", "dim", "as:asking")] : []), ...stateSegs(shown, readMs)],
-    note: limits.length === 0 ? [] : [seg(`✗ ${limits[0]}`, "red", "bold"), ...(limits.length > 1 ? [seg(` +${limits.length - 1}`, "dim")] : [])],
+    note: limits.length === 0 ? [] : [seg(`✗ ${limits[0]}`, "red", "bold", "sign:✗", "as:limited:"), ...(limits.length > 1 ? [seg(` +${limits.length - 1}`, "dim")] : [])],
     cue: first === undefined ? null : homes.length === 1 ? `also ${first}` : `also ${first} +${homes.length - 1}`,
   };
 }
@@ -766,7 +766,7 @@ function reachedSegs(entry, atMs) {
     const text = limitText(reason);
     if (!texts.includes(text)) texts.push(text);
   }
-  return texts.flatMap((text) => [seg(" · ", "dim"), seg(`✗ ${text}`, "red", "bold")]);
+  return texts.flatMap((text) => [seg(" · ", "dim"), seg(`✗ ${text}`, "red", "bold", "sign:✗", "as:limited:")]);
 }
 
 /**
@@ -823,9 +823,9 @@ function detailsOf(account, snapshot, providers, atMs) {
   const read = entry.observed_at_ms;
   const readMs = read === null || state === "live" ? null : Math.max(atMs - read, 0);
   lines.push(["status", [...(asking ? [seg("◌ ", "dim", "as:asking")] : []), ...stateSegs(state, readMs), ...reachedSegs(entry, atMs)]]);
-  const field = (/** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ role) => lines.push([label, [seg(text, role)]]);
+  const field = (/** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ role, /** @type {import("./cells.js").Flag[]} */ ...flags) => lines.push([label, [seg(text, role, ...flags)]]);
   const own = ownLimit(entry);
-  if (own !== null) field("account", `✗ ${limitText(own)}`, "red");
+  if (own !== null) field("account", `✗ ${limitText(own)}`, "red", "sign:✗", "as:limited:");
   const trouble = troubleOf(entry, atMs);
   if (trouble !== null) field(trouble[0], trouble[1], "yellow");
   const windowLine = (/** @type {string} */ label, /** @type {UsageWindow | null} */ window) => {
@@ -885,7 +885,7 @@ function detailsOf(account, snapshot, providers, atMs) {
         const resets = resetsText(home.entry, atMs);
         if (resets !== null && !sameResets(home.entry, entry)) parts.push(`resets: ${resets}`);
       }
-      field(index === 0 ? "homes" : "", parts.join(" · "), "subtle");
+      field(index === 0 ? "homes" : "", parts.join(" · "), "subtle", `sign:${STATES[home.state].mark}`);
     });
   }
   const credits = creditsCell(entry);

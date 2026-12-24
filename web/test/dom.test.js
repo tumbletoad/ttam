@@ -357,6 +357,7 @@ test("a screen reader hears what a sign stands for, and no sign that a word foll
   const said = (/** @type {string} */ id, /** @type {string} */ column) => heard(cellIn(rows.get(id), column));
   assert.equal(said("claude-ttam-ui", "state"), "working 26m");
   assert.equal(said("codex-work-migration", "state"), "unknown");
+  assert.equal(said("claude-ttam-ui-scout", "state"), "working 4m");
   assert.equal(said("claude-ttam-ui", "agent"), "ttam-ui");
   assert.equal(said("claude-ttam-ui-scout", "agent"), "subagent scout · scan fixtures");
   assert.equal(said("codex-work-migration", "cpu"), "in process 7700");
@@ -372,6 +373,32 @@ test("a screen reader hears what a sign stands for, and no sign that a word foll
   assert.match(heard(at.helpers.children[0]), /^Codex app server /);
   const pauses = at.pauses.children.map((row) => heard(row.children[3]));
   assert.ok(pauses.includes("subagent scan fixtures"), String(pauses));
+});
+
+test("a screen reader hears the top bar and an open account without their signs", () => {
+  const { at, show } = page((snapshot) => {
+    const [one, two] = snapshot.account_usage.filter((account) => account.provider === "codex");
+    assert.ok(one !== undefined && two !== undefined);
+    one.same_account = two.same_account = "one";
+    two.status.refreshing = true;
+    two.status.limited = "credits_used";
+    two.status.limit_from_window = false;
+  });
+  const top = () => [at.barLeft.children[0], at.barRight.children.at(-1)].map(heard);
+  show(START_MS);
+  assert.equal(top()[0], "Agent Monitor");
+  const block = at.plan.children[1];
+  show(START_MS, 1, NOTHING, new Set([block?.dataset["block"] ?? ""]));
+  const lines = block?.children.at(-1)?.children.map(heard) ?? [];
+  assert.deepEqual(lines.slice(1, 3), ["status asking live · limited: weekly limit", "account limited: credits used"]);
+  const usage = at.agents.children.find((row) => row.className === "group" && row.textContent.includes("codex-personal"));
+  assert.match(heard(partIn(usage, "usage")), / limited: account /);
+  const homes = lines.findIndex((text) => text.startsWith("homes "));
+  assert.deepEqual(lines.slice(homes, homes + 2).map((text) => text.split(" · ").slice(0, 2)), [["homes codex-work", "cached"], ["codex-personal", "live"]]);
+  show(START_MS + 600_000);
+  assert.equal(top()[1], "stale 10m");
+  show(START_MS, 0);
+  assert.equal(top()[1], "collecting…");
 });
 
 test("a session named like a meter is read, while drawn runs are not", () => {
@@ -597,7 +624,7 @@ test("an open block shows the terminal's usage details of its account, and its h
   const details = block.children.at(-1);
   assert.equal(details?.className, "b-details");
   assert.deepEqual(
-    details?.children.map((line) => line.children.map((part) => part.textContent)),
+    details?.children.map((line) => line.children.map(wide)),
     [
       ["codex-personal", "  Plus"],
       ["status", "● live · ✗ weekly limit"],
