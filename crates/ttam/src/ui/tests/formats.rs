@@ -345,6 +345,15 @@ fn cuts_keep_grapheme_clusters_whole_and_within_the_width() {
 }
 
 #[test]
+fn a_long_word_starts_its_own_line_and_shares_its_last_one() {
+    assert_eq!(
+        wrap("in ~/設計/e\u{301}x/ab c", 5),
+        ["in", "~/設", "計/e\u{301}x", "/ab c"]
+    );
+    assert_eq!(wrap("x abcdefgh y", 5), ["x", "abcde", "fgh y"]);
+}
+
+#[test]
 fn credit_balances_are_whole_numbers_with_separators() {
     for (raw, shown) in [
         ("53137.25257", "53,137"),
