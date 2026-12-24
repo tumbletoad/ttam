@@ -384,13 +384,15 @@ pub(super) fn bytes(value: u64) -> String {
     }
 }
 
+// Switch precision when a tenth would read "100.0". Compare in f64 so
+// the f32 just below 99.95 still rounds to 99.9.
 pub(super) fn percent(value: f32) -> String {
     let value = value.max(0.0);
     if value == 0.0 {
         "0.0".into()
     } else if value < 0.05 {
         "<0.1".into()
-    } else if value < 100.0 {
+    } else if f64::from(value) < 99.95 {
         format!("{value:.1}")
     } else {
         format!("{value:.0}")

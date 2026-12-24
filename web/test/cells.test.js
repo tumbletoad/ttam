@@ -59,7 +59,10 @@ test("a second host with a wide CPU rate lines up with other rows only while sho
   const snapshot = structuredClone(snapshotOf("wide"));
   const resource = snapshot.resources.find((r) => r.owner.pid === 7900);
   assert.ok(resource);
-  resource.cpu_percent = 99.96;
+  resource.cpu_percent = 12500;
+  const unknown = snapshot.resources.find((r) => r.owner.pid === 3812);
+  assert.ok(unknown);
+  unknown.cpu_percent = null;
   const at = CELLS.cases[0];
   const setup = setupOf(at);
   const readings = (filter = "") => {
@@ -70,7 +73,8 @@ test("a second host with a wide CPU rate lines up with other rows only while sho
     });
   };
   const all = readings();
-  assert.ok(all.some((cell) => cell.endsWith(" 100.0")));
+  assert.ok(all.some((cell) => cell.endsWith(" 12500")));
+  assert.ok(all.some((cell) => /\S     —$/u.test(cell)));
   assert.ok(all.some((cell) => cell.endsWith("  23.4")));
   assert.ok(readings("ttam-ui").some((cell) => /\S 23\.4$/u.test(cell)));
 });

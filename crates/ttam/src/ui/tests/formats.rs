@@ -955,15 +955,17 @@ fn shared_hosts_alone_still_get_the_mem_and_pid_columns() {
 #[test]
 fn agents_keep_the_whole_rate_and_memory_unit_on_each_kind_of_process_line() {
     // A group head, an individual agent and a second host on its own line.
-    for (pid, cpu, rate) in [
-        (7700, 99.96, "100.0"),
-        (7801, 12500.0, "12500"),
-        (7900, 99.96, "100.0"),
-    ] {
+    for pid in [7700, 7801, 7900] {
+        let rate = "12500";
         let mut s = ttam_core::demo::wide_at(NOW);
         let resource = s.resources.iter_mut().find(|r| r.owner.pid == pid).unwrap();
-        resource.cpu_percent = Some(cpu);
+        resource.cpu_percent = Some(12500.0);
         resource.rss_bytes = 128 << 30;
+        s.resources
+            .iter_mut()
+            .find(|r| r.owner.pid == 3812)
+            .unwrap()
+            .cpu_percent = None;
         let buf = render(&s, &mut UiState::new(), 320, 60);
         let rows = lines(&buf);
         let line = rows
@@ -983,11 +985,42 @@ fn agents_keep_the_whole_rate_and_memory_unit_on_each_kind_of_process_line() {
             last_bar(other, "23.4"),
             "{line}\n{other}"
         );
+        let unknown = rows.iter().find(|line| line.contains("380M")).unwrap();
+        assert_eq!(end_col(line, rate), end_col(unknown, "—"), "{unknown}");
+        assert_eq!(last_bar(line, rate), last_bar(unknown, "—"), "{unknown}");
         let labels = header(&buf);
         assert_eq!(end_col(line, "128.0G"), end_col(&labels, "MEM"), "{line}");
         assert_eq!(
             end_col(line, &pid.to_string()),
             end_col(&labels, "PID"),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn crossing_one_full_core_does_not_shift_the_columns() {
+    let mut s = ttam_core::demo::wide_at(NOW);
+    let mut heading = None;
+    for (cpu, expected) in [
+        (99.9, "99.9"),
+        (99.95, "99.9"),
+        (99.97, "100"),
+        (100.2, "100"),
+    ] {
+        s.resources
+            .iter_mut()
+            .find(|r| r.owner.pid == 41230)
+            .unwrap()
+            .cpu_percent = Some(cpu);
+        let buf = render(&s, &mut UiState::new(), 192, 32);
+        let labels = header(&buf);
+        let reference = heading.get_or_insert_with(|| labels.clone());
+        assert_eq!(&labels, reference, "{cpu}");
+        let rows = lines(&buf);
+        let line = rows.iter().find(|line| line.contains("ttam-ui")).unwrap();
+        assert!(
+            line.split_whitespace().any(|cell| cell == expected),
             "{line}"
         );
     }
@@ -1002,7 +1035,7 @@ fn a_wide_reading_does_not_push_a_column_out_of_agents() {
         .iter_mut()
         .find(|r| r.owner.pid == 7900)
         .unwrap();
-    host.cpu_percent = Some(99.96);
+    host.cpu_percent = Some(12500.0);
     host.rss_bytes = 128 << 30;
     let before = View::build(&s, "", NOW);
     let after = View::build(&wide, "", NOW);
