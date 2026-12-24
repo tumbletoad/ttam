@@ -219,6 +219,7 @@ impl CodexCollector {
                 activity: Activity::Unknown,
                 activity_source: "exact live owner; turn state unavailable".into(),
                 failure: None,
+                waiting_for: None,
                 activity_since_ms: None,
                 timeline: Vec::new(),
                 evidence: owner.evidence.clone(),

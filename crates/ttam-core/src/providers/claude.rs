@@ -6,7 +6,7 @@ use crate::claude_status::StatuslineReading;
 use crate::explain::{OUTPUT_DETAIL, row_details};
 use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, ProcessKey, Prompt, Provider,
-    ProviderResult, RowKind, TurnFailure, Usage, Verdict, VerdictStatus, now_ms,
+    ProviderResult, RowKind, TurnFailure, Usage, Verdict, VerdictStatus, WaitingFor, now_ms,
 };
 use crate::output::Written;
 use crate::platform::PidDomain;
@@ -2362,6 +2362,16 @@ fn writer_rank(root: &Root) -> WriterRank {
     )
 }
 
+/// What a waiting session's registration says it is blocked on.
+fn asked(waiting_for: &serde_json::Value) -> Option<WaitingFor> {
+    Some(match waiting_for.as_str()? {
+        "permission prompt" | "sandbox request" => WaitingFor::Approval,
+        "input needed" => WaitingFor::Question,
+        "dialog open" => WaitingFor::Dialog,
+        _ => return None,
+    })
+}
+
 fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
     let mut agent = session_agent(home, root, root.process.started_at_ms, &root.evidence);
     if let Some(reg) = &root.registration {
@@ -2378,6 +2388,9 @@ fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
             Some("shell") => Activity::Shell,
             _ => Activity::Unknown,
         };
+        if agent.activity == Activity::Waiting {
+            agent.waiting_for = reg.waiting_for.as_ref().and_then(asked);
+        }
         agent.activity_source = "persisted session registration status".into();
         (agent.surface, agent.surface_source) = claude_surface(reg).unzip();
         agent.last_activity_ms = reg.status_updated_at.as_ref().and_then(Scalar::timestamp);
@@ -2399,6 +2412,7 @@ fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
     }
     if root.process.suspended {
         agent.activity = Activity::Suspended;
+        agent.waiting_for = None;
         agent.activity_since_ms = None;
     }
     if root.resumed {
@@ -2455,6 +2469,7 @@ fn session_agent(home: &Home, root: &Root, started: u64, evidence: &str) -> Agen
         },
         activity_source: "unknown".into(),
         failure: None,
+        waiting_for: None,
         activity_since_ms: None,
         timeline: Vec::new(),
         evidence: evidence.into(),
@@ -3310,6 +3325,8 @@ struct Registration {
     kind: Option<String>,
     entrypoint: Option<String>,
     status: Option<String>,
+    #[serde(default)]
+    waiting_for: Option<serde_json::Value>,
     started_at: Option<Scalar>,
     status_updated_at: Option<Scalar>,
 }
@@ -9753,6 +9770,40 @@ mod tests {
         let of_error = agent.failure.map(|_| 3000);
         assert_eq!(agent.activity_since_ms, of_error.or(Some(since_ms)));
         (agent.activity, agent.failure)
+    }
+
+    #[test]
+    fn a_waiting_session_says_what_it_asks_of_you() {
+        let mut f = Fixture::new();
+        let mut collector = ClaudeCollector::default();
+        for (waiting_for, asks) in [
+            (json!("permission prompt"), Some(WaitingFor::Approval)),
+            (json!("sandbox request"), Some(WaitingFor::Approval)),
+            (json!("input needed"), Some(WaitingFor::Question)),
+            (json!("dialog open"), Some(WaitingFor::Dialog)),
+            (json!("something of a later build"), None),
+            (json!({"kind": "permission prompt"}), None),
+            (json!(null), None),
+        ] {
+            for (status, suspended, expected) in [
+                ("waiting", false, (Activity::Waiting, asks)),
+                ("waiting", true, (Activity::Suspended, None)),
+                ("busy", false, (Activity::Working, None)),
+            ] {
+                register(
+                    &f,
+                    json!({"pid":55,"procStart":"900","sessionId":SESSION,"cwd":"/fixture","status":status,"waitingFor":waiting_for,"statusUpdatedAt":4000}),
+                );
+                f.process.suspended = suspended;
+                let result = f.collect(&mut collector);
+                let agent = &result.agents[0];
+                assert_eq!(
+                    (agent.activity, agent.waiting_for),
+                    expected,
+                    "{waiting_for}"
+                );
+            }
+        }
     }
 
     #[test]

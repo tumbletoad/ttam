@@ -615,6 +615,7 @@ pub mod test_support {
             activity: crate::model::Activity::Idle,
             activity_source: "synthetic".into(),
             failure: None,
+            waiting_for: None,
             activity_since_ms: None,
             timeline: Vec::new(),
             evidence: "synthetic".into(),

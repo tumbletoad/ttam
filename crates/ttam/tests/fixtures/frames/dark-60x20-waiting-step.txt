@@ -1,20 +1,20 @@
   12 work 7 wait 2          ◌ 12s a step after codex:spare  
  ╭───────────────────────────────────────────── W pauses ─╮ 
- │ STATE           AGENT                CONTEXT      LAST │ 
+ │ STATE            AGENT               CONTEXT      LAST │ 
  │ ────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 
- │ ○ idle          dev-72                646k  65%    12h │ 
- │ ‖ suspended     notes                  12k   6%   2h00 │ 
- │ ⠋ working 26m   ttam-ui               182k  18%    15s │ 
- │ … quiet         ├─ general-purpos…     41k   4%    18m │ 
- │ ⠇ working 10m   └─ Explore · Audi…     64k   6%    13s │ 
- │ ⠸ working  4m      └─ scout · sca…     18k   9%    13s │ 
- │ ◆ waiting 12m   sdk-docs-6f           185k  18%    12m │ 
- │ ◆ waiting 28m   dev-72               ↳ 3812          — │ 
+ │ ○ idle           dev-72               646k  65%    12h │ 
+ │ ‖ suspended      notes                 12k   6%   2h00 │ 
+ │ ⠋ working  26m   ttam-ui              182k  18%    15s │ 
+ │ … quiet          ├─ general-purpo…     41k   4%    18m │ 
+ │ ⠇ working  10m   └─ Explore · Aud…     64k   6%    13s │ 
+ │ ⠸ working   4m      └─ scout · sc…     18k   9%    13s │ 
+ │ ◆ approval 12m   sdk-docs-6f          185k  18%    12m │ 
+ │ ◆ question 28m   dev-72              ↳ 3812          — │ 
  │ ▍CODEX · codex-work           week  71%  ○ 3h00        │ 
- │ ? unknown       Old migration plan       —          1d │ 
- │ ○ idle          Debug Bluetooth p…     50k  12%   3h57 │ 
- │ ⠦ working  9m   API documentation     121k  30%    14s │ 
- │ ⠋ working  5m   └─ explorer · Map…     33k   8%    16s │ 
+ │ ? unknown        Old migration pl…       —          1d │ 
+ │ ○ idle           Debug Bluetooth…      50k  12%   3h57 │ 
+ │ ⠦ working   9m   API documentation    121k  30%    14s │ 
+ │ ⠋ working   5m   └─ explorer · Ma…     33k   8%    16s │ 
  ╰──── t timeline · U usage · R resources · 1–14 of 21 ↓ ─╯ 
   q quit  ↑↓ select  / filter  E events  ? help   C 2 gaps  

@@ -149,7 +149,7 @@ mod tests {
         assert_eq!(value["live_usage"], "off: the demo has no account to ask");
         assert_eq!(
             value["legend"]["states"][1],
-            json!({"mark": "◆", "word": "waiting", "role": "yellow", "text": "waiting for you (approval or input)"})
+            json!({"mark": "◆", "word": "waiting", "role": "yellow", "text": "waiting for you; STATE says approval, question or dialog where the app records which"})
         );
         // One entry per provider, so a new provider reaches the page without
         // a change here.

@@ -31,7 +31,10 @@ const STATES: [(Shown, &str); 8] = [
         Shown::Working,
         "the provider last recorded a turn in progress",
     ),
-    (Shown::Waiting, "waiting for you (approval or input)"),
+    (
+        Shown::Waiting,
+        "waiting for you; STATE says approval, question or dialog where the app records which",
+    ),
     (Shown::Shell, "running a shell command you started"),
     (
         Shown::Failed,

@@ -142,6 +142,13 @@
         { "type": "string" }
       ]
     },
+    "WaitingFor": {
+      "description": "What a waiting row asks of you. Open set.",
+      "anyOf": [
+        { "enum": ["approval", "question", "dialog"] },
+        { "type": "string" }
+      ]
+    },
     "Stretch": {
       "type": "object",
       "required": ["activity", "since_ms"],
@@ -282,6 +289,7 @@
         "activity",
         "activity_source",
         "failure",
+        "waiting_for",
         "activity_since_ms",
         "timeline",
         "evidence",
@@ -336,6 +344,10 @@
         "failure": {
           "anyOf": [{ "$ref": "#/$defs/TurnFailure" }, { "type": "null" }],
           "description": "The error that ended the row's last turn. null unless activity is failed."
+        },
+        "waiting_for": {
+          "anyOf": [{ "$ref": "#/$defs/WaitingFor" }, { "type": "null" }],
+          "description": "What the row asks of you. null unless activity is waiting, and where the provider's record of the wait does not say it."
         },
         "activity_since_ms": {
           "$ref": "#/$defs/NullableSafeUInt",

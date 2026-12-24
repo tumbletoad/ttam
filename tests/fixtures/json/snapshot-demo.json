@@ -63,6 +63,7 @@
       "activity": "working",
       "activity_source": "persisted session registration status",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794384240000,
       "timeline": [
         {
@@ -159,6 +160,7 @@
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385200000,
       "timeline": [
         {
@@ -223,6 +225,7 @@
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385560000,
       "timeline": [
         {
@@ -287,6 +290,7 @@
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794384300000,
       "timeline": [
         {
@@ -352,6 +356,7 @@
       "activity": "idle",
       "activity_source": "persisted session registration status",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794342600000,
       "timeline": [
         {
@@ -417,6 +422,7 @@
       "activity": "waiting",
       "activity_source": "persisted session registration status",
       "failure": null,
+      "waiting_for": "approval",
       "activity_since_ms": 1794385080000,
       "timeline": [
         {
@@ -509,6 +515,7 @@
       "activity": "suspended",
       "activity_source": "process stopped (SIGSTOP)",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794378600000,
       "timeline": [
         {
@@ -576,6 +583,7 @@
       "activity": "waiting",
       "activity_source": "persisted session registration status",
       "failure": null,
+      "waiting_for": "question",
       "activity_since_ms": 1794384120000,
       "timeline": [
         {
@@ -645,6 +653,7 @@
       "activity": "failed",
       "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
       "failure": "usage_limit",
+      "waiting_for": null,
       "activity_since_ms": 1794382800000,
       "timeline": [
         {
@@ -713,6 +722,7 @@
       "activity": "working",
       "activity_source": "rollout turn events",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385260000,
       "timeline": [
         {
@@ -813,6 +823,7 @@
       "activity": "working",
       "activity_source": "rollout turn events",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385500000,
       "timeline": [
         {
@@ -877,6 +888,7 @@
       "activity": "idle",
       "activity_source": "rollout turn events",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794371580000,
       "timeline": [
         {
@@ -941,6 +953,7 @@
       "activity": "shell",
       "activity_source": "rollout user shell command",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385620000,
       "timeline": [
         {
@@ -1009,6 +1022,7 @@
       "activity": "unknown",
       "activity_source": "exact live owner; turn state unavailable",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": null,
       "timeline": [
         {
@@ -1074,6 +1088,7 @@
       "activity": "idle",
       "activity_source": "agy summary status \"CASCADE_RUN_STATUS_IDLE\", not_fully_idle 0, killed 0; newest step done",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385440000,
       "timeline": [
         {
@@ -1190,6 +1205,7 @@
       "activity": "working",
       "activity_source": "agy's newest step is running",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385560000,
       "timeline": [
         {
@@ -1291,6 +1307,7 @@
       "activity": "working",
       "activity_source": "agy's newest step, a run_command call, is running",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385620000,
       "timeline": [
         {

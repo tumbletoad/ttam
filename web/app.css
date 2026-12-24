@@ -388,7 +388,7 @@ main {
 
 /* Room for a state and its time, also while no row has one: a lone
    session's turns move no column. */
-.c-state { grid-column: state; min-width: 13ch; padding-inline-start: 0; }
+.c-state { grid-column: state; min-width: 14ch; padding-inline-start: 0; }
 /* The terminal's narrowest width for a column it narrows, and the gap. A
    long path keeps its end, where the project's name is. It and its branch
    share the cell: what one does not need the other has. */

@@ -209,6 +209,20 @@ export const documents = {
           }
         ]
       },
+      "WaitingFor": {
+        "anyOf": [
+          {
+            "enum": [
+              "approval",
+              "question",
+              "dialog"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "Stretch": {
         "type": "object",
         "required": [
@@ -423,6 +437,7 @@ export const documents = {
           "activity",
           "activity_source",
           "failure",
+          "waiting_for",
           "activity_since_ms",
           "timeline",
           "evidence",
@@ -505,6 +520,16 @@ export const documents = {
             "anyOf": [
               {
                 "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/TurnFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waiting_for": {
+            "anyOf": [
+              {
+                "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/WaitingFor"
               },
               {
                 "type": "null"
@@ -1544,6 +1569,7 @@ export const refs = {
   "Liveness": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Liveness",
   "Activity": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Activity",
   "TurnFailure": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/TurnFailure",
+  "WaitingFor": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/WaitingFor",
   "Stretch": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Stretch",
   "Severity": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Severity",
   "WindowKind": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/WindowKind",

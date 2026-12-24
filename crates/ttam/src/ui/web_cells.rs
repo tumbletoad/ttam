@@ -32,7 +32,7 @@ use std::{collections::HashMap, panic, time::Duration};
 use ttam_core::demo::{FROZEN_NOW_MS as NOW, HOME, snapshot_at, wide_at};
 use ttam_core::model::{
     AccountOutput, AccountUsage, Activity, Agent, EventKind, Liveness, ProcessKey, Provider,
-    ResourceUsage, SessionOutput, Snapshot, TurnFailure, UsageWindow,
+    ResourceUsage, SessionOutput, Snapshot, TurnFailure, UsageWindow, WaitingFor,
 };
 
 const FIXTURE: &str = "crates/ttam/tests/fixtures/web/cells.json";
@@ -1018,6 +1018,19 @@ fn edges() -> Snapshot {
                 a.failure = Some(failure);
                 a.activity_since_ms = Some(ago(QUIET_AFTER_MS));
                 a.last_activity_ms = (failure != Other).then(|| ago(QUIET_AFTER_MS));
+                a.last_tool = Some("Bash".into());
+            }),
+        ));
+    }
+    // What a session asks of you, also of a time that is not known.
+    use WaitingFor::{Approval, Dialog, Question};
+    for (n, asks) in [Approval, Question, Dialog].into_iter().enumerate() {
+        rows.push((
+            format!("edge-asks-{n}"),
+            Box::new(move |a, _| {
+                a.activity = Activity::Waiting;
+                a.waiting_for = Some(asks);
+                a.activity_since_ms = (asks != Dialog).then(|| ago(QUIET_AFTER_MS));
                 a.last_tool = Some("Bash".into());
             }),
         ));

@@ -10,6 +10,7 @@ use super::held::{
 };
 use crate::model::{
     Activity, Home, ProcessInfo, ProcessKey, Prompt, Provider, ProviderResult, VerdictStatus,
+    WaitingFor,
 };
 use crate::platform::FileOwners;
 use crate::token_usage::lenient;
@@ -469,6 +470,9 @@ fn fill(row: &mut Row<'_>) -> bool {
                 Some(state) => (state.activity, state.source.into()),
                 None => (Activity::Unknown, "events.jsonl shows no turn yet".into()),
             };
+            // Grok records no other wait than for an approval.
+            agent.waiting_for =
+                (agent.activity == Activity::Waiting).then_some(WaitingFor::Approval);
             agent.activity_since_ms = tail.state.as_ref().and_then(|state| state.since_ms);
             agent.last_activity_ms = tail.last_ms;
             agent.last_tool = tail.tool.clone();
@@ -484,6 +488,7 @@ fn fill(row: &mut Row<'_>) -> bool {
     }
     if process.suspended {
         agent.activity = Activity::Suspended;
+        agent.waiting_for = None;
         agent.activity_source = "its process is suspended".into();
         agent.activity_since_ms = None;
     }
@@ -892,12 +897,17 @@ mod tests {
                 events(&dir, all);
                 let (result, _) = f.pass(&mut collector, std::slice::from_ref(&cli), &held);
                 let row = &result.agents[0];
-                (row.activity, row.last_tool.clone())
+                (row.activity, row.waiting_for, row.last_tool.clone())
             };
             let tool = tool.map(String::from);
-            assert_eq!(shown(&all), (Activity::Waiting, tool.clone()), "{name}");
+            let approval = Some(WaitingFor::Approval);
+            assert_eq!(
+                shown(&all),
+                (Activity::Waiting, approval, tool.clone()),
+                "{name}"
+            );
             all.push(json!({"ts": TS, "type": "permission_resolved", "tool_name": name}));
-            assert_eq!(shown(&all), (Activity::Working, tool), "{name}");
+            assert_eq!(shown(&all), (Activity::Working, None, tool), "{name}");
         }
     }
 

@@ -1,12 +1,12 @@
  ◆    agents 12    working 7    waiting 2    failed 1                ● 08:30:00 
- STATE           AGENT                     CONTEXT            LAST ACTIVITY     
+ STATE            AGENT                    CONTEXT            LAST ACTIVITY     
  ─── t timeline · U usage · R resources · W pauses · P projects · 1–8 of 21 ↓ ─ 
  ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m           
- ○ idle          dev-72                    ━━━━━  646k  65%    12h  Bash        
- ‖ suspended     notes                     ━━━━━   12k   6%   2h00  Write       
- ⠦ working 26m   ttam-ui                   ━━━━━  182k  18%     3s  Edit        
- … quiet         ├─ general-purpose · C…   ━━━━━   41k   4%    18m  Bash        
- ⠼ working 10m   └─ Explore · Audit ren…   ━━━━━   64k   6%     1s  Read        
- ⠏ working  4m      └─ scout · scan fix…   ━━━━━   18k   9%     1s  Grep        
- ◆ waiting 12m   sdk-docs-6f               ━━━━━  185k  18%    12m  playwright… 
+ ○ idle           dev-72                   ━━━━━  646k  65%    12h  Bash        
+ ‖ suspended      notes                    ━━━━━   12k   6%   2h00  Write       
+ ⠦ working  26m   ttam-ui                  ━━━━━  182k  18%     3s  Edit        
+ … quiet          ├─ general-purpose · …   ━━━━━   41k   4%    18m  Bash        
+ ⠼ working  10m   └─ Explore · Audit re…   ━━━━━   64k   6%     1s  Read        
+ ⠏ working   4m      └─ scout · scan fi…   ━━━━━   18k   9%     1s  Grep        
+ ◆ approval 12m   sdk-docs-6f              ━━━━━  185k  18%    12m  playwright… 
  q quit  ↑↓ select  w waiting  / filter  E events  s settings  ? help  C 2 gaps 
