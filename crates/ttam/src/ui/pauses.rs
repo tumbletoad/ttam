@@ -3,14 +3,13 @@
 
 use super::{
     SPARK, ViewContext,
-    dashboard::{card_title, compact_layout, panel_body},
+    dashboard::card_title,
     panels::{
-        ScrollTitle, draw_scroll_panel, panel_area, panel_rects, panel_table_width, scroll_area,
+        Picker, ScrollTitle, draw_scroll_panel, mark_picked, panel_area, panel_table_width,
+        scroll_area,
     },
     project::Folders,
-    session::{header_rows, panel_split},
-    state::{PanelScroll, Scroll, UiState, page_step},
-    table::Window,
+    state::{PanelScroll, Scroll, UiState},
     text::{Align, Seg, clean, cut_middle, fit, plural, put_line, seg, state_age, tw, width_of},
     theme::{Role, Theme},
     timeline,
@@ -54,7 +53,7 @@ struct Pause {
 #[derive(Default, Debug)]
 pub(super) struct Cursor {
     picked: Option<Choice>,
-    top: usize,
+    page: Picker,
     pub(super) has_rows: bool,
 }
 
@@ -106,18 +105,6 @@ impl Cursor {
             .then_some(choice.session)
     }
 
-    fn window(&mut self, total: usize, height: usize, picked: Option<usize>) -> Window {
-        if let Some(row) = picked {
-            self.top = self.top.min(row).max((row + 1).saturating_sub(height));
-        }
-        self.top = self.top.min(total.saturating_sub(height));
-        Window {
-            start: self.top,
-            end: (self.top + height).min(total),
-            sticky: None,
-        }
-    }
-
     pub(super) fn step(&mut self, view: &View<'_>, size: Option<Size>, step: Scroll, demo: bool) {
         let list = List::of(view);
         let n = list.rows.len();
@@ -125,27 +112,10 @@ impl Cursor {
             *self = Self::default();
             return;
         }
-        let height = size.map_or(1, |size| list.height(view, size));
         let picked = self.locate(view, &list);
-        let win = self.window(n, height, picked);
-        let next = match step {
-            Scroll::Home => 0,
-            Scroll::End => n - 1,
-            Scroll::Down => picked.map_or(win.start, |row| row + 1),
-            Scroll::Up => picked.map_or(win.end - 1, |row| row.saturating_sub(1)),
-            Scroll::PageDown => {
-                self.top += page_step(height);
-                picked.unwrap_or(win.start) + page_step(height)
-            }
-            Scroll::PageUp => {
-                self.top = self.top.saturating_sub(page_step(height));
-                picked
-                    .unwrap_or(win.start)
-                    .saturating_sub(page_step(height))
-            }
-        }
-        .min(n - 1);
-        self.window(n, height, Some(next));
+        let next = self
+            .page
+            .step(view, size, list.has_summary(), n, picked, step);
         let row = &list.rows[next];
         self.picked = Some(Choice {
             session: row.source.id(view.s).into(),
@@ -354,21 +324,6 @@ impl List {
         self.waits > 0
     }
 
-    /// Also used before the first draw, for example W, Page Down, Enter
-    /// received together.
-    fn height(&self, view: &View<'_>, size: Size) -> usize {
-        let body = panel_body(Rect::new(0, 0, size.width, size.height));
-        let (_, panel) = panel_split(
-            body,
-            view,
-            compact_layout(size),
-            self.table_lines(),
-            self.has_summary(),
-        );
-        let content = panel_rects(panel).1;
-        usize::from(content.height) - header_rows(content, 1 + usize::from(self.has_summary()))
-    }
-
     pub(super) fn draw(
         &self,
         buf: &mut Buffer,
@@ -431,7 +386,7 @@ impl List {
             title,
             &headers,
             self.rows.len(),
-            |n, h| cursor.window(n, h, picked),
+            |n, h| cursor.page.window(n, h, picked),
             t,
         );
         for (i, row) in self.rows[win.start..win.end].iter().enumerate() {
@@ -439,16 +394,7 @@ impl List {
             let y = area.y + i as u16;
             put_line(buf, area.x, y, width, &line);
             if picked == Some(win.start + i) {
-                // Use the left inset. Only the narrowest table has none,
-                // and even there a full TIME has a gap after it.
-                let left = area.x.saturating_sub(1).max(rect.x);
-                let x = if buf[(left, y)].symbol() == " " {
-                    left
-                } else {
-                    area.x + table.columns[0].1 as u16
-                };
-                buf.set_style(Rect::new(left, y, area.right() - left, 1), t.selected());
-                buf[(x, y)].set_symbol("›").set_style(t.bold(Role::Bright));
+                mark_picked(buf, rect, area, y, table.columns[0].1, t);
             }
         }
     }
