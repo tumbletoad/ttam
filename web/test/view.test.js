@@ -179,7 +179,7 @@ test("tied project sessions sort by name and then by identity, regardless of sca
     // before emoji, including after a shared prefix outside the BMP.
     snapshot.agents = [
       ["a", "Zebra"], ["c", "Atlas"], ["b", "Atlas"],
-      ["d", "📁💾"], ["e", "📁Ｚ"], ["f", "📁"], ["g", "Ｚ"],
+      ["d", "📁💾"], ["e", "📁Ｚ"], ["f", "📁"], ["g", "Ｚ"], ["h", "📁Ａ"],
     ].map(([row_id, name]) => ({ ...source, row_id, name }));
   });
   const view = { state: /** @type {const} */ ("live"), line: held, setup: setup(), now_ms: START_MS };
@@ -187,7 +187,7 @@ test("tied project sessions sort by name and then by identity, regardless of sca
   assert.ok(project);
   for (const projects of /** @type {const} */ (["worked", "wrote", "waited"])) {
     const session = present(view, UTC, NOTHING, false, { projects: true, project, order: { projects } });
-    assert.deepEqual(session.projects?.rows.map((row) => row.row_id), ["b", "c", "a", "g", "f", "e", "d"], projects);
+    assert.deepEqual(session.projects?.rows.map((row) => row.row_id), ["b", "c", "a", "g", "f", "h", "e", "d"], projects);
   }
 });
 
