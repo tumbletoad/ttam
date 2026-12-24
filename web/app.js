@@ -134,7 +134,7 @@ function render() {
   filterClear.hidden = filter.value === "";
   if (waiting.length > 0) write(notice, "");
   const focus = document.activeElement;
-  const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("details") ?? null];
+  const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("details, #events-pane") ?? null];
   const listed = buttonsOf(list);
   const seen = (row !== null || list !== null) && inView();
   draw.render(text, selection, open);
@@ -233,7 +233,7 @@ function inView() {
 }
 const intoView = () => document.activeElement?.scrollIntoView({ block: "nearest" });
 
-/** The session that a line of TIMELINE, PAUSES or PROJECTS led to last, and that line's button. @type {{ row: string, line: string } | null} */
+/** The session that a line of EVENTS, TIMELINE, PAUSES or PROJECTS led to last, and that line's button. @type {{ row: string, line: string } | null} */
 let led = null;
 
 /**
@@ -337,7 +337,7 @@ function leads(name) {
     buttons[next]?.focus();
   });
   rows.addEventListener("click", (event) => {
-    const button = event.target instanceof Element ? event.target.closest("tr")?.querySelector("button.leads") : null;
+    const button = event.target instanceof Element ? event.target.closest("tr, li")?.querySelector("button.leads") : null;
     if (!(button instanceof HTMLElement) || dragged(event)) return;
     const folder = button.dataset["folder"];
     if (folder !== undefined) return showProject(folder);
@@ -347,6 +347,7 @@ function leads(name) {
     choose({ focus: row, chosen: row }, event.detail > 0 ? "details" : "both");
   });
 }
+leads("events");
 leads("timeline");
 leads("pauses");
 leads("projects");

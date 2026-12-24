@@ -297,6 +297,10 @@ and `‖` a suspension. A narrow line can leave out the provider and, if space i
 show just the mark and the session name. A short provider label stays when it helps tell
 similar names apart. Models appear when every line fits with them at your chosen spacing.
 
+`↑` `↓` picks an event, which stays picked while newer ones come in, and AGENTS shows its session.
+Enter selects that session. An event of a session that ended, or that the filter leaves out, leads
+nowhere.
+
 ### Resources
 
 Press `R` to see the busiest hosts and helpers, even when AGENTS is filtered. A host is a
@@ -376,7 +380,7 @@ an open confirmation takes the key.
 | `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
-| `E` | all events, newest first. Tab switches between events and pauses |
+| `E` | all events, newest first. ↑ or ↓ then Enter to select a session. Tab switches between events and pauses |
 | `R` | processes by CPU or memory, Tab to switch |
 | `P` | [projects](#projects) in the last hour. Tab or Shift+Tab to sort, ↑ or ↓ then Enter for sessions and again to select a match |
 | `C` | the current stalled read, if any, then all coverage notes, gaps first |
@@ -973,10 +977,10 @@ The filter stands above the sessions, and `/` goes to it. It finds what the live
 finds. TIMELINE and PAUSES follow it, and the other panes stay about every session. Enter goes on
 to the matches, and Escape clears the filter before it hides DETAILS.
 
-A line of TIMELINE or PAUSES leads to its session, even when it is back at work. A click
-shows DETAILS. The arrow keys move between live sessions, and Enter goes to the session's row
-with as much of DETAILS as fits below it. `t` or `W` goes back to the line. An ended session
-in PAUSES has no link.
+A line of EVENTS, TIMELINE or PAUSES leads to its session, even when it is back at work. A click
+shows DETAILS. The arrow keys move between live sessions, and Enter goes to the session's row with
+as much of DETAILS as fits below it. `t` goes back to the line of TIMELINE and `W` to that of
+PAUSES. An ended session has no link.
 
 A pass runs only while a visible page asks for one, at `--interval`: a hidden or closed tab asks
 nothing, and open pages share each pass. Ending a session is the page's one action: it cannot change

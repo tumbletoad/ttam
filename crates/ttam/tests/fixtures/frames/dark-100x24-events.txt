@@ -21,4 +21,4 @@
  │  15m  ▼  Claude · sonnet-5.5·med · Lint the workspace ended                                    │ 
  │  25m  ▲  Claude · opus-5.5·high · Check resize behaviour started                               │ 
  ╰────────────────────────────────────────────────────────────────────────────────── 1–9 of 22 ↓ ─╯ 
-   q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  pick    PgUp PgDn  page    Esc  back    ?  help   ◐ 2 coverage gaps · scan 38 ms  

@@ -1,7 +1,7 @@
 //! The EVENTS, HELPERS and COVERAGE cards.
 
 use super::{
-    COVERAGE_MAX, EVENTS_MAX, GAP, HELPERS_MAX, ViewContext,
+    COVERAGE_MAX, GAP, HELPERS_MAX, ViewContext,
     dashboard::{card_block, card_inner, card_title},
     plan::source_name,
     state::{MIN_WIDTH, UiState},
@@ -453,31 +453,6 @@ pub(super) fn draw_coverage_card(
         );
     }
     block.render(rect, buf);
-}
-
-pub(super) fn event_lines(
-    view: &View<'_>,
-    at_ms: u64,
-    width: usize,
-    t: Theme,
-    spacing: usize,
-) -> Vec<Line<'static>> {
-    let events = sorted_events(view.s);
-    if events.is_empty() {
-        return vec![Line::from(fit(
-            vec![seg(
-                "No starts or exits since TTAM opened.",
-                t.s(Role::Shade),
-            )],
-            width,
-            Align::Left,
-        ))];
-    }
-    let events = &events[..events.len().min(EVENTS_MAX)];
-    event_segs(events, at_ms, t, spacing, width)
-        .into_iter()
-        .map(|segs| Line::from(fit(segs, width, Align::Left)))
-        .collect()
 }
 
 pub(super) fn coverage_label(severity: Severity) -> &'static str {

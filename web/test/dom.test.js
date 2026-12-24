@@ -698,6 +698,21 @@ test("each run of a TIMELINE strip has its cells in any font", () => {
   }
 });
 
+test("a line of EVENTS leads to its session while the page shows it, and Tab stops at the first that does", () => {
+  const { at, show } = page((snapshot) => {
+    const first = snapshot.events[0].row_id;
+    snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => agent.row_id !== first);
+  });
+  show(START_MS);
+  const [gone, next] = at.events.children;
+  assert.equal(gone?.textContent, "  3m ▲ Antigravity · gemini-4-flash · Review the cache eviction started");
+  assert.equal(next?.textContent, "  4m ▲ Claude · haiku-5.5·low · scan fixtures started");
+  const leads = at.events.children.map((line) => line.children[2]?.children[0]).map((part) => (part?.tag === "button" ? [part.dataset["row"], part.attributes["tabindex"]] : null));
+  assert.deepEqual(leads.slice(0, 3), [null, ["claude-ttam-ui-scout", "0"], ["codex-work-api-explorer", "-1"]]);
+  // Draft the tile format notes, which ended.
+  assert.equal(leads[4], null);
+});
+
 test("Tab stops at the first line of TIMELINE that leads to a session", () => {
   const { at, show } = page();
   show(START_MS);

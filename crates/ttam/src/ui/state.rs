@@ -4,7 +4,7 @@
 use super::{
     ViewContext,
     dashboard::key_note,
-    details, pauses, projects, resources,
+    details, events, pauses, projects, resources,
     settings::SettingsPage,
     start_kill,
     table::Window,
@@ -160,6 +160,7 @@ pub(super) struct UiState {
     pub(super) panel: Panel,
     pub(super) panel_scroll: PanelScroll,
     pub(super) details: details::Reading,
+    pub(super) events: events::Cursor,
     pub(super) pauses: pauses::Cursor,
     pub(super) projects: projects::Cursor,
     /// Whether the table shows what its rows did in the last hour.
@@ -571,6 +572,7 @@ impl UiState {
             (Panel::Events, Panel::Pauses) | (Panel::Pauses, Panel::Events)
         ) {
             self.panel_scroll = PanelScroll::default();
+            self.events = events::Cursor::default();
             self.pauses = pauses::Cursor::default();
         }
         self.panel = panel;
@@ -770,6 +772,13 @@ impl UiState {
                         self.panel = Panel::None;
                     }
                 }
+                KeyCode::Enter if self.panel == Panel::Events => {
+                    let view = View::build(snapshot, &self.filter, at_ms);
+                    if let Some(id) = self.events.session(&view) {
+                        self.select(Some(id.to_owned()));
+                        self.panel = Panel::None;
+                    }
+                }
                 KeyCode::Enter if matches!(self.panel, Panel::Projects(_)) => {
                     let view = View::build(snapshot, &self.filter, at_ms);
                     if let Some(id) = self.projects.enter(&view) {
@@ -827,12 +836,16 @@ impl UiState {
                         self.projects.step(&view, self.visible.size, order, step);
                     }
                 }
-                code if self.panel == Panel::Pauses => {
+                code if matches!(self.panel, Panel::Events | Panel::Pauses) => {
                     let Some(step) = Scroll::from_key(code) else {
                         return InputResult::Ignored;
                     };
                     let view = View::build(snapshot, &self.filter, at_ms);
-                    self.pauses.step(&view, self.visible.size, step, self.demo);
+                    let (size, demo) = (self.visible.size, self.demo);
+                    match self.panel {
+                        Panel::Events => self.events.step(&view, size, step, demo),
+                        _ => self.pauses.step(&view, size, step, demo),
+                    }
                 }
                 code if self.panel_scroll.key(code) => {
                     if self.panel == Panel::Details {

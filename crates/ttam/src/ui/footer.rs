@@ -109,7 +109,16 @@ pub(super) fn draw_footer(
         right.push(seg(view.filter_count(width, width), t.s(Role::Dim)));
     } else if state.panel != Panel::None {
         let projects = matches!(state.panel, Panel::Projects(_)) && state.projects.has_rows;
-        let picking = state.panel == Panel::Pauses && state.pauses.has_rows || projects;
+        let picking = match state.panel {
+            Panel::Events => !s.events.is_empty(),
+            Panel::Pauses => state.pauses.has_rows,
+            _ => projects,
+        };
+        let agent = match state.panel {
+            Panel::Events => state.events.session(view).is_some(),
+            Panel::Pauses => state.pauses.session().is_some(),
+            _ => projects && state.projects.agent(view).is_some(),
+        };
         keys.push(("q".into(), "quit".into(), u8::MAX));
         if picking {
             can_shorten_exits = true;
@@ -117,9 +126,7 @@ pub(super) fn draw_footer(
             if projects && state.projects.folder_picked() {
                 let action = if width < 24 { "open" } else { "sessions" };
                 keys.push(("Enter".into(), action.into(), 10));
-            } else if (projects && state.projects.agent(view).is_some())
-                || (!projects && state.pauses.session().is_some())
-            {
+            } else if agent {
                 keys.push(("Enter".into(), "agent".into(), 10));
             }
         } else {
