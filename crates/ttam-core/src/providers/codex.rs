@@ -13,6 +13,7 @@ mod thread;
 
 use super::MAX_DIAGNOSTICS;
 use crate::diagnostics::Diagnostics;
+use crate::explain::row_details;
 use crate::model::{
     Home, ProcessInfo, Provider, ProviderResult, SessionOwner, Verdict, VerdictStatus,
 };
@@ -23,7 +24,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use thread::{Pass, context_details};
+use thread::Pass;
 
 const MAX_SESSIONS: usize = 256;
 const MAX_HOME_ENTRIES: usize = 4096;
@@ -100,7 +101,7 @@ impl CodexCollector {
                 VerdictStatus::Shown,
                 "exact live process ownership",
             );
-            verdicts.push(context_details(shown.row(agent.id.clone()), agent));
+            verdicts.push(row_details(shown.row(agent.id.clone()), agent));
         }
         verdicts.truncate(crate::model::MAX_VERDICTS);
         let unlinked = parents::link(&mut threads, &mut diagnostics);
