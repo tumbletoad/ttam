@@ -661,6 +661,21 @@ async function filterByKey(tab, dir) {
   check((await evaluate(tab, state)) === `${from} |  |  | 17 | 1`, `Escape clears the filter and goes back to the row (${await evaluate(tab, state)})`);
   await press(tab, "/");
   await type("scout");
+  const intercepted = await evaluate(tab, `(() => {
+    const field = document.getElementById("filter");
+    for (const key of ["ArrowDown", "Enter"]) {
+      for (const flag of ["shiftKey", "altKey", "ctrlKey", "metaKey", "isComposing"]) {
+        const event = new KeyboardEvent("keydown", { key, [flag]: true, bubbles: true, cancelable: true });
+        if (!field.dispatchEvent(event) || document.activeElement !== field) return flag + " " + key;
+      }
+    }
+    return null;
+  })()`);
+  check(intercepted === null, `the filter keeps focus through modified keys and composition${intercepted ? ", lost on " + intercepted : ""}`);
+  await press(tab, "ArrowDown");
+  check((await evaluate(tab, FOCUSED)) === "claude-ttam-ui-scout", "plain ArrowDown goes from the filter to the match");
+  await press(tab, "/");
+  check((await evaluate(tab, state)).startsWith("filter | scout |"), "/ returns to the filter with the same search");
   await press(tab, "Enter");
   const found = await evaluate(tab, state);
   check(found === "claude-ttam-ui-scout | scout | 1 of 17 + 2 parents | 3 | 1", `Enter goes to the match, below two parents that are not to choose (${found})`);
