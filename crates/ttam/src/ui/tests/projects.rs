@@ -205,6 +205,31 @@ fn projects_distinguish_brief_waits_from_zero_and_keep_the_whole_hour() {
 }
 
 #[test]
+fn the_project_heading_keeps_the_output_when_seconds_do_not_fit() {
+    use Activity::{Waiting, Working};
+    let mut s = placed(&[(
+        "ttam-ui",
+        Some("/aa"),
+        &[(Working, 58), (Waiting, 29)],
+        Some(9_500),
+    )]);
+    let agent = &mut s.agents[0];
+    agent.timeline[0].since_ms -= 20_000;
+    agent.timeline[1].since_ms -= 14_000;
+    agent.activity_since_ms = Some(agent.timeline[1].since_ms);
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('P'));
+    for (width, times) in [
+        (77, "worked 29m · waited 29m"),
+        (78, "worked 29m06s · waited 29m14s"),
+    ] {
+        let heading = &panel(&s, &mut state, width, 20)[0];
+        let expected = format!("{times} · wrote 9.5k in 23m");
+        assert!(heading.contains(&expected), "{width} {heading}");
+    }
+}
+
+#[test]
 fn projects_show_seconds_in_the_wait_that_puts_a_folder_first() {
     let mut s = placed(&[
         ("ttam-ui", Some("/a"), &[(Activity::Waiting, 15)], None),
