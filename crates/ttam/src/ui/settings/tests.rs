@@ -1315,39 +1315,52 @@ fn theme_and_layout_apply_to_the_running_view() {
     assert!(!page.contains("EVENTS"), "{page}");
 }
 
-/// A setting that is written changes that one on the page and no other.
+/// A setting that is written reads as what it was changed to, and no other
+/// changes. A choice goes round all of its values, each as Enter names it.
 #[test]
 fn every_setting_reads_what_it_writes() {
-    let before = FileSettings::default();
-    for def in DEFS.iter() {
-        let written = match (def.kind, def.value(&before)) {
-            (Kind::Bool, SettingValue::Bool(on)) => SettingValue::Bool(!on),
-            (Kind::Choice(..), _) => def.next_choice(&before).unwrap().1.unwrap(),
-            (Kind::Number { step, whole, .. }, _) => {
-                let next = def.number(&before) + step;
-                if whole {
-                    SettingValue::Integer(next as i64)
-                } else {
-                    SettingValue::Float(next)
-                }
-            }
-            (Kind::List, SettingValue::List(mut panes)) => {
-                panes.reverse();
-                SettingValue::List(panes)
-            }
-            (Kind::Path, _) => SettingValue::Text("/synthetic/agent".into()),
-            (Kind::ReadOnly, _) => continue,
-            (kind, value) => panic!("{}: {kind:?} {value:?}", def.key),
+    for def in DEFS
+        .iter()
+        .filter(|def| !matches!(def.kind, Kind::ReadOnly))
+    {
+        let (mut text, mut before) = (String::new(), FileSettings::default());
+        let steps = match def.kind {
+            Kind::Choice(choices, _) => choices.len(),
+            _ => 1,
         };
-        let (_, after) = crate::config::edit_config_text("", &def.key, Some(&written)).unwrap();
-        let changed: Vec<&str> = DEFS
-            .iter()
-            .filter(|other| other.value(&before) != other.value(&after))
-            .map(|other| other.key.as_str())
-            .collect();
-        assert_eq!(changed, [def.key.as_str()]);
-        if !matches!(def.kind, Kind::Choice(..)) {
-            assert_eq!(def.value(&after), written, "{}", def.key);
+        for _ in 0..steps {
+            let (shown, written) = if let Some((label, written)) = def.next_choice(&before) {
+                (SettingValue::Text(label.into()), written)
+            } else {
+                let next = match (def.kind, def.value(&before)) {
+                    (Kind::Bool, SettingValue::Bool(on)) => SettingValue::Bool(!on),
+                    (Kind::Number { step, whole, .. }, _) => {
+                        let next = def.number(&before) + step;
+                        if whole {
+                            SettingValue::Integer(next as i64)
+                        } else {
+                            SettingValue::Float(next)
+                        }
+                    }
+                    (Kind::List, SettingValue::List(mut panes)) => {
+                        panes.reverse();
+                        SettingValue::List(panes)
+                    }
+                    (Kind::Path, _) => SettingValue::Text("/synthetic/agent".into()),
+                    (kind, value) => panic!("{}: {kind:?} {value:?}", def.key),
+                };
+                (next.clone(), Some(next))
+            };
+            let (edited, after) =
+                crate::config::edit_config_text(&text, &def.key, written.as_ref()).unwrap();
+            let changed: Vec<&str> = DEFS
+                .iter()
+                .filter(|other| other.value(&before) != other.value(&after))
+                .map(|other| other.key.as_str())
+                .collect();
+            assert_eq!(changed, [def.key.as_str()]);
+            assert_eq!(def.value(&after), shown, "{}", def.key);
+            (text, before) = (edited, after);
         }
     }
 }
