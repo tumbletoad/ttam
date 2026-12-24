@@ -5,7 +5,7 @@ use super::{
     cards::{coverage_detail_lines, coverage_title},
     dashboard::{bottom_note, card_block, card_inner, card_title, compact_layout, panel_body},
     details, events, pauses,
-    plan::usage_detail_lines,
+    plan::details::usage_detail_lines,
     projects, resources,
     session::{header_rows, panel_split},
     state::{Panel, PanelScroll, Scroll, UiState, page_step},

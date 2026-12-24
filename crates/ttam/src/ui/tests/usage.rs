@@ -1592,7 +1592,7 @@ fn usage_details_say_which_sessions_wrote_on_an_account() {
             entry.output = output;
         }
         let accounts = accounts(&s.account_usage, &s.homes);
-        let said = accounts.iter().map(|account| plan::writers(account, &s));
+        let said = accounts.iter().map(|account| writers(account, &s));
         said.collect::<Vec<_>>()
     };
     assert_eq!(

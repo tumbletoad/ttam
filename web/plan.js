@@ -428,7 +428,7 @@ function passedOf(window) {
   return length > 0 && left >= 0 && left <= length ? (length - left) / length : null;
 }
 
-/** A share of the time in whole percent, never none or all of it (crates/ttam/src/ui/plan.rs, whole_share). @param {number} share */
+/** A share of the time in whole percent, never none or all of it (crates/ttam/src/ui/plan/details.rs, whole_share). @param {number} share */
 function wholeShare(share) {
   const percent = fixed(share * 100, 0);
   return percent === "0" ? "under 1%" : percent === "100" ? "over 99%" : `${percent}%`;
@@ -462,7 +462,7 @@ function runsOut(entry, window, atMs) {
   return entry.windows.some(stops) ? null : { at, over };
 }
 
-/** `, +18.0% in 48m`: how much was used since the reading of the last hour, never rounded to nothing or all (crates/ttam/src/ui/plan.rs, recent_use). @param {UsageWindow} window */
+/** `, +18.0% in 48m`: how much was used since the reading of the last hour, never rounded to nothing or all (crates/ttam/src/ui/plan/details.rs, recent_use). @param {UsageWindow} window */
 function recentUse(window) {
   if (window.earlier === null) return "";
   const gained = Math.max(window.used_percent - window.earlier.used_percent, 0);
@@ -617,7 +617,7 @@ export function planPane(snapshot, providers, atMs) {
 }
 
 /**
- * Who wrote on an account in the last hour (crates/ttam/src/ui/plan.rs, writers): all its
+ * Who wrote on an account in the last hour (crates/ttam/src/ui/plan/details.rs, writers): all its
  * tokens, and the share of each session that wrote most of them or whose agents did.
  * @param {Account} account @param {Snapshot} snapshot
  */
@@ -650,8 +650,8 @@ function writersText(account, { agents, captured_at_ms: end, ended_sessions: end
 }
 
 /**
- * The main limit of an account (crates/ttam/src/ui/plan.rs, main_window): the week, then
- * the month, then any other period, then five hours, the account-wide window
+ * The main limit of an account (crates/ttam/src/ui/plan/group.rs, main_window): the week,
+ * then the month, then any other period, then five hours, the account-wide window
  * before a scoped one, and among scoped ones the provider's first.
  * @param {AccountUsage} entry
  */
@@ -663,7 +663,7 @@ function mainWindow(entry) {
 }
 
 /**
- * What a group line of AGENTS says of its home's account (crates/ttam/src/ui/plan.rs,
+ * What a group line of AGENTS says of its home's account (crates/ttam/src/ui/plan/group.rs,
  * GroupUsage): the main limit's label, its share and reset, the state, the
  * other reached limits, and the account's other homes.
  * @param {Account} account @param {string} homeId @param {readonly ProviderInfo[]} providers @param {number} atMs
@@ -729,7 +729,7 @@ function absoluteUtc(ms) {
 }
 
 /**
- * What is known of a Claude account's usage resets, in words (crates/ttam/src/ui/plan.rs,
+ * What is known of a Claude account's usage resets, in words (crates/ttam/src/ui/plan/details.rs,
  * resets_text, as the `U` panel asks it).
  * @param {AccountUsage} account @param {number} atMs
  */
@@ -780,7 +780,7 @@ function waitsUntil(entry, atMs) {
 
 /**
  * Why a home's latest read gave nothing, and when TTAM may ask again: the line's label, then its
- * text (crates/ttam/src/ui/plan.rs, trouble).
+ * text (crates/ttam/src/ui/plan/details.rs, trouble).
  * @param {AccountUsage} entry @param {number} atMs @returns {[string, string] | null}
  */
 function troubleOf(entry, atMs) {
@@ -806,7 +806,7 @@ function noteOf(entry) {
 }
 
 /**
- * What the terminal's `U` panel says of one account (crates/ttam/src/ui/plan.rs,
+ * What the terminal's `U` panel says of one account (crates/ttam/src/ui/plan/details.rs,
  * account_details): each line's label, `null` for a line of its own, and
  * its segments.
  * @param {Account} account @param {Snapshot} snapshot @param {readonly ProviderInfo[]} providers @param {number} atMs
