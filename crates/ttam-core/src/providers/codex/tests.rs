@@ -559,12 +559,10 @@ fn an_unavailable_parent_read_keeps_a_lone_thread_from_being_killed() {
         )
         .unwrap();
     let result = fixture.collect(&["solo"]);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("parent metadata could not be read"))
-    );
+    assert!(result.diagnostics.iter().any(|d| {
+        d.message
+            .contains("parent of a Codex session could not be read")
+    }));
     let check = kill_check(result);
     assert!(refused_as_unchecked(&check), "{check:?}");
 
@@ -590,7 +588,7 @@ fn a_skipped_parent_read_keeps_a_lone_thread_from_being_killed() {
         result.agents[0]
             .notes
             .iter()
-            .any(|n| n.contains("time budget"))
+            .any(|n| n.contains("ran out before this session"))
     );
     let check = kill_check(result);
     assert!(refused_as_unchecked(&check), "{check:?}");
@@ -680,12 +678,10 @@ fn ownership_requires_exact_process_creation_identity() {
         &[owner],
     );
     assert!(result.agents.is_empty());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("creation identity"))
-    );
+    assert!(result.diagnostics.iter().any(|d| {
+        d.message
+            .contains("process that held a Codex session was gone")
+    }));
 }
 
 /// A home without the state and history databases, as an older Codex
@@ -737,7 +733,7 @@ fn a_home_without_databases_keeps_the_row_with_unknown_activity_and_parent() {
         agent
             .notes
             .iter()
-            .any(|n| n.contains("no readable indexed turn history"))
+            .any(|n| n.contains("TTAM read no turns of its home"))
     );
     assert!(
         !serde_json::to_string(agent)
@@ -783,7 +779,7 @@ fn caps_live_rows_and_deduplicates_coverage_diagnostics() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("limit reached (256)"))
+            .any(|d| d.message.contains("More than 256 live Codex sessions"))
     );
 }
 

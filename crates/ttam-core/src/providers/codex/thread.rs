@@ -43,7 +43,7 @@ impl<'a> Pass<'a> {
             .state
             .and_then(|path| read_state(&path, &ids, deadline, &mut diagnostics).ok_or(UNREAD));
         if files.history == Err(databases::NOT_FOUND) {
-            diagnostics.info("history-absent", "No indexed Codex turn-history database was found; native activity remains unknown.");
+            diagnostics.info("history-absent", "This Codex home has no database of turns, so TTAM cannot tell if its sessions are working.");
         }
         let history = files
             .history
@@ -100,11 +100,11 @@ impl<'a> Pass<'a> {
             context: None,
         };
         if Instant::now() >= self.deadline {
-            self.diagnostics.warn("deadline", "Codex metadata collection reached its time budget; remaining live owners have unknown metadata.");
+            self.diagnostics.warn("deadline", databases::TIME_UP);
             thread
                 .agent
                 .notes
-                .push("Metadata collection time budget reached.".into());
+                .push("The time for reading its home ran out before this session.".into());
             if let Err(why) = &mut prompt {
                 why.push("rollout: not looked at".into());
             }
@@ -176,21 +176,19 @@ impl<'a> Pass<'a> {
         path: Option<&Path>,
     ) -> Result<Tail, String> {
         if self.history.is_err() {
-            return Err("no readable indexed turn history".into());
+            return Err("TTAM read no turns of its home".into());
         }
         let Some(turn) = turn else {
-            return Err("the thread has no persisted turn".into());
+            return Err("Codex has no turn of it on record".into());
         };
         let Some(started) = turn.started else {
-            return Err("the latest persisted turn has no start time".into());
+            return Err("its latest turn has no start time".into());
         };
         let Some(turn_id) = turn.turn_id else {
-            return Err(
-                "the latest persisted turn has no identity to recheck after the read".into(),
-            );
+            return Err("its latest turn has no ID".into());
         };
         let Some(path) = path else {
-            return Err("no rollout path is recorded for this thread".into());
+            return Err("no rollout is recorded for it".into());
         };
         let telemetry = self.rollout(thread, path)?;
         Ok(Tail {
@@ -265,8 +263,11 @@ impl<'a> Thread<'a> {
                 Err(reason) => Some(reason),
             };
             if let Some(reason) = unknown {
-                agent.notes.push(format!("Native context unknown: {reason}. Stored tokens_used is cumulative and never shown as context."));
-                diagnostics.info("native-context", "Native Codex context is unavailable without a fresh session-matched rollout token_count covering the latest persisted turn; startup snapshots and stored totals are excluded.");
+                agent.notes.push(format!("Context unknown: {reason}."));
+                diagnostics.info(
+                    "native-context",
+                    format!("The context of a Codex session is unknown: {reason}."),
+                );
             }
         }
         if agent.name.is_empty() {
@@ -330,8 +331,8 @@ impl Tail {
             {
                 Ok(current_reading(self.usage, self.started))
             }
-            Some(_) => Err("the latest persisted turn changed before its recheck".into()),
-            None => Err("the latest turn could not be read again after the read".into()),
+            Some(_) => Err("its latest turn changed while its rollout was read".into()),
+            None => Err("its latest turn could not be read again after its rollout".into()),
         }
     }
 }
@@ -350,12 +351,10 @@ fn current_reading(mut usage: Usage, started: u64) -> (Usage, Option<String>) {
         usage.observed_at_ms = None;
     }
     let unknown = match usage.context_observed_at_ms {
-        None => {
-            Some("the readable rollout tail has no timestamped token_count with last_token_usage")
+        None => Some("what TTAM read of its rollout has no dated context size"),
+        Some(at) if at < started => {
+            Some("its rollout has no context size from its latest turn yet")
         }
-        Some(at) if at < started => Some(
-            "the newest token_count predates the latest persisted turn start, so the current turn has no completed model call yet",
-        ),
         Some(_) => None,
     };
     if unknown.is_some() {

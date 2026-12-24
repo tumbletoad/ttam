@@ -433,14 +433,8 @@ fn paginated_rollouts_with_thread_and_root_session_ids_supply_native_context() {
     paginated(&fixture);
     let result = fixture.collect(&[ROOT, CHILD]);
     no_private_content(&result);
-    assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("session identity")),
-        "{:?}",
-        result.diagnostics
-    );
+    // Nothing is missing, so no note says that something is.
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
     let root = &result.agents[0];
     // This schema has no originator column, and `vscode` names no client.
     assert_eq!(root.surface.as_deref(), Some("app-server"));
@@ -516,10 +510,10 @@ fn cached_reading_is_rechecked_against_each_new_turn_and_explains_unknown() {
     let note = agent
         .notes
         .iter()
-        .find(|n| n.starts_with("Native context unknown"))
+        .find(|n| n.starts_with("Context unknown"))
         .unwrap();
     assert!(
-        note.contains("predates the latest persisted turn start"),
+        note.contains("no context size from its latest turn yet"),
         "{note}"
     );
     let details = &waiting.verdicts[0].details;
@@ -577,10 +571,7 @@ fn rollout_is_read_once_per_change_and_reverified_when_replaced() {
     )
     .unwrap();
     let mut budget = ROLLOUT_BYTE_BUDGET;
-    assert_eq!(
-        read(&mut budget),
-        Err("the rollout identity differs from the verified owner")
-    );
+    assert_eq!(read(&mut budget), Err("the rollout is of another session"));
     // A session_meta line beyond the bounded header stays unknown.
     let oversized = format!(
         "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{ROOT}\",\"session_id\":\"{ROOT}\",\"base_instructions\":{{\"text\":\"{}\"}}}}}}\n{}",
@@ -591,7 +582,7 @@ fn rollout_is_read_once_per_change_and_reverified_when_replaced() {
     let mut budget = ROLLOUT_BYTE_BUDGET;
     assert_eq!(
         read(&mut budget),
-        Err("the rollout has no readable session identity in its bounded header")
+        Err("the start of the rollout does not say which session it is of")
     );
 }
 
@@ -625,7 +616,7 @@ fn a_read_goes_on_where_the_last_one_stopped() {
     assert_eq!(read(&mut rollout, later), (Ok((Some(42), false)), 150));
     assert_eq!(read(&mut rollout, later), (Ok((Some(42), false)), 0));
     append(&path, &line[150..]);
-    let late = "the rollout byte/time budget for this cycle was reached";
+    let late = "this scan reached its limit for reading Codex rollouts";
     assert_eq!(read(&mut rollout, Instant::now()), (Err(late), 0));
     assert_eq!(
         read(&mut rollout, later),
@@ -709,10 +700,7 @@ fn a_rollout_that_got_shorter_is_verified_again() {
         let mut other = session.replace("\"session\"", "\"another\"");
         other.push_str(&line[..line.len() - 2]);
         fs::write(&path, other).unwrap();
-        assert_eq!(
-            read(later),
-            Err("the rollout identity differs from the verified owner")
-        );
+        assert_eq!(read(later), Err("the rollout is of another session"));
     }
 }
 
@@ -752,10 +740,7 @@ fn a_long_record_does_not_hide_the_newest_reading() {
         assert_eq!(read(rollout, ROLLOUT_BYTE_BUDGET), Ok(Some(43)));
     }
     let messages: Vec<_> = diagnostics.items.iter().map(|d| &*d.message).collect();
-    assert_eq!(
-        messages,
-        ["Codex rollout telemetry byte/time budget reached; coverage is incomplete."]
-    );
+    assert_eq!(messages, [BUDGET_SPENT]);
 }
 
 /// Each has a context in the first pass, which is the only one of a one-shot

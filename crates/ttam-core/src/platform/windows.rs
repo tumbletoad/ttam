@@ -1003,25 +1003,19 @@ pub(super) fn codex_owners(
         Ok(path) => path,
         Err(error) => {
             result.unchecked_owners.extend(candidates);
-            result.diagnostics.push(query_error(
-                "Writer resource directory could not be resolved",
-                &error,
-            ));
+            result.diagnostics.push(locks_unread(&error));
             return result;
         }
     };
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            result.diagnostics.push(Diagnostic::info("codex ownership", "No per-thread writer resource directory is present; Windows legacy rollout ownership is not available."));
+            result.diagnostics.push(Diagnostic::info("codex ownership", "This Codex home has no folder that says which process holds a session, so TTAM finds no sessions there."));
             return result;
         }
         Err(error) => {
             result.unchecked_owners.extend(candidates);
-            result.diagnostics.push(query_error(
-                "Writer resource directory could not be read",
-                &error,
-            ));
+            result.diagnostics.push(locks_unread(&error));
             return result;
         }
     };
@@ -1090,16 +1084,16 @@ pub(super) fn codex_owners(
         result.diagnostics.push(Diagnostic::warning(
             "codex ownership",
             format!(
-                "{} native writer resource queries failed; ownership coverage is incomplete ({failure}).",
+                "Windows did not say who holds {} of the Codex sessions ({failure}), so sessions can be missing.",
                 found.failed
             ),
         ));
     }
     if directory_errors > 0 || found.unverified > 0 {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("{directory_errors} resource entries and {} process identity reads were inaccessible; ownership coverage is incomplete.", found.unverified)));
+        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("TTAM could not read {directory_errors} files and {} processes that can tell of a Codex session, so sessions can be missing.", found.unverified)));
     }
     if limited {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("Writer resource discovery reached its limit of {MAX_DIRECTORY_ENTRIES} directory entries; coverage is incomplete.")));
+        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("The folder that says which process holds a Codex session has more than {MAX_DIRECTORY_ENTRIES} entries, so sessions can be missing.")));
     }
     if !all {
         result.diagnostics.push(Diagnostic::warning(
@@ -1113,10 +1107,13 @@ pub(super) fn codex_owners(
     result
 }
 
-fn query_error(message: &str, error: &io::Error) -> Diagnostic {
+fn locks_unread(error: &io::Error) -> Diagnostic {
+    let why = os_error_text(error);
     Diagnostic::warning(
         "codex ownership",
-        format!("{message} ({}).", os_error_text(error)),
+        format!(
+            "The folder that says which process holds a Codex session could not be read ({why}), so sessions can be missing."
+        ),
     )
 }
 
@@ -1400,7 +1397,7 @@ mod tests {
     #[test]
     fn diagnostics_do_not_format_path_bearing_os_errors() {
         let error = io::Error::new(io::ErrorKind::PermissionDenied, "secret/path and argument");
-        let diagnostic = query_error("Resource query failed", &error);
+        let diagnostic = locks_unread(&error);
         assert!(!diagnostic.message.contains("secret"));
         assert!(diagnostic.message.contains("PermissionDenied"));
     }

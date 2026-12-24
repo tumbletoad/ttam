@@ -21,6 +21,12 @@ pub(crate) const TURN_STATUS: &str =
 pub(super) const NOT_FOUND: &str = "none was found";
 const NOT_LISTED: &str = "the home's files were not all listed";
 
+/// The note on a home whose sessions were not all read in time.
+pub(super) const TIME_UP: &str = "The time for reading this Codex home ran out, so the model, state and context of some of its sessions can be unknown.";
+
+/// The note on a home of which TTAM did not look at every file.
+const UNLISTED: &str = "TTAM could not look at every file of this Codex home, so it read none of its databases. The model, state and context of its sessions can be unknown.";
+
 /// The newest version of each database, or why there is none to read.
 pub(super) struct DatabaseFiles {
     pub(super) state: Result<PathBuf, &'static str>,
@@ -34,10 +40,7 @@ pub(super) fn discover_databases(home: &Path, diagnostics: &mut Diagnostics) -> 
         history: Err(NOT_LISTED),
     };
     let Ok(entries) = fs::read_dir(home) else {
-        diagnostics.warn(
-            "home-unreadable",
-            "Codex home cannot be enumerated; session metadata coverage is incomplete.",
-        );
+        diagnostics.warn("home-files", UNLISTED);
         return partial;
     };
     let mut state: Option<(u32, PathBuf)> = None;
@@ -47,15 +50,12 @@ pub(super) fn discover_databases(home: &Path, diagnostics: &mut Diagnostics) -> 
         if count >= MAX_HOME_ENTRIES {
             diagnostics.warn(
                 "home-cap",
-                "Codex home enumeration reached its entry limit; database discovery is incomplete.",
+                format!("This Codex home holds more than {MAX_HOME_ENTRIES} files and folders, so TTAM read none of its databases. The model, state and context of its sessions can be unknown."),
             );
             return partial;
         }
         let Ok(entry) = entry else {
-            diagnostics.warn(
-                "home-entry",
-                "A Codex home entry could not be read; database discovery is incomplete.",
-            );
+            diagnostics.warn("home-files", UNLISTED);
             return partial;
         };
         let name = entry.file_name();
@@ -70,7 +70,7 @@ pub(super) fn discover_databases(home: &Path, diagnostics: &mut Diagnostics) -> 
             continue;
         };
         let Ok(metadata) = fs::metadata(entry.path()) else {
-            diagnostics.warn("database-entry", "A Codex database candidate could not be inspected; latest-version discovery is incomplete.");
+            diagnostics.warn("home-files", UNLISTED);
             return partial;
         };
         if metadata.is_file() && newest.as_ref().is_none_or(|newest| version > newest.0) {
@@ -105,16 +105,17 @@ fn read<T>(
 
 /// `query` on the database at `path`, as one moment of it, with the
 /// diagnostics of the attempt that gave the answer. `None`, with a
-/// diagnostic, when the budget is gone or the database gave no answer.
+/// diagnostic, when the budget is gone or the database gave no answer:
+/// `lacks` says what is then unknown of a session.
 fn read_database<T>(
     path: &Path,
     deadline: Instant,
     diagnostics: &mut Diagnostics,
-    key: &'static str,
+    lacks: &'static str,
     mut query: impl FnMut(&Connection, &mut Diagnostics) -> T,
 ) -> Option<T> {
     if Instant::now() >= deadline {
-        diagnostics.warn("deadline", "Codex metadata collection reached its time budget; remaining live owners have unknown metadata.");
+        diagnostics.warn("deadline", TIME_UP);
         return None;
     }
     let answer = read(path, deadline, |conn| {
@@ -127,22 +128,16 @@ fn read_database<T>(
             *diagnostics = attempt;
             Some(value)
         }
-        Err(Unread::Changing) => {
-            diagnostics.warn(key, "A Codex metadata database changed during each read of this pass; affected fields remain unknown until a later pass reads it.");
-            None
-        }
-        Err(Unread::Failed) => {
-            diagnostics.warn(
-                key,
-                "A Codex metadata database could not be read; affected fields remain unknown.",
+        Err(unread) => {
+            let why = match unread {
+                Unread::Changing => "changed during each read of this scan",
+                Unread::Failed => "could not be read",
+                Unread::NotWal => "is not in a mode that TTAM reads",
+            };
+            let message = format!(
+                "A database of this Codex home {why}. The {lacks} of its sessions can be unknown."
             );
-            None
-        }
-        Err(Unread::NotWal) => {
-            diagnostics.warn(
-                key,
-                "A Codex metadata database is not in a mode TTAM reads, WAL without a rollback journal; affected fields remain unknown.",
-            );
+            diagnostics.warn(lacks, message);
             None
         }
     }
@@ -160,7 +155,7 @@ pub(super) fn read_state(
         path,
         deadline,
         diagnostics,
-        "state-open",
+        "name, model and parent",
         |conn, diagnostics| {
             let state = StateDatabase::new(conn, diagnostics);
             let mut rows = HashMap::new();
@@ -190,7 +185,7 @@ pub(super) fn read_history(
         path,
         deadline,
         diagnostics,
-        "history-open",
+        "state, latest tool and context",
         |conn, diagnostics| {
             let history = HistoryDatabase::new(conn, diagnostics);
             let mut rows = HashMap::new();
@@ -366,7 +361,6 @@ impl<'a> StateDatabase<'a> {
         const TEXT: &[(&str, usize)] = &[
             ("cwd", 4096),
             ("source", 256),
-            ("agent_path", 1024),
             ("agent_nickname", 128),
             ("agent_role", 128),
             ("model", 128),
@@ -398,14 +392,14 @@ impl<'a> StateDatabase<'a> {
             }) || !thread_columns.contains("tokens_used")
                 || !thread_columns.contains("updated_at_ms")
             {
-                diagnostics.info("thread-columns", "Codex thread schema omits some supported metadata columns; those fields remain unknown.");
+                diagnostics.info("thread-columns", "The database of this Codex home lacks some of the details that TTAM shows of a session.");
             }
             indexed(conn, &sql).then_some(sql)
         } else {
             None
         };
         if thread_sql.is_none() {
-            diagnostics.warn("thread-schema", "Codex threads schema has no usable indexed identity lookup; thread metadata was skipped.");
+            diagnostics.warn("thread-schema", "TTAM cannot look up sessions in the database of this Codex home. Their names and models can be unknown.");
         }
         let edges = columns(conn, "thread_spawn_edges").unwrap_or_default();
         let parent_sql = if edges.contains("child_thread_id") && edges.contains("parent_thread_id")
@@ -421,7 +415,7 @@ impl<'a> StateDatabase<'a> {
         if parent_sql.is_none() {
             diagnostics.info(
                 "edge-schema",
-                "Codex parent metadata is unavailable through an indexed child lookup.",
+                "TTAM cannot look up which session started another in the database of this Codex home. A subagent can show on its own.",
             );
         }
         Self {
@@ -440,21 +434,20 @@ impl<'a> StateDatabase<'a> {
                 Ok(ThreadMeta {
                     cwd: row.get(0)?,
                     source: row.get(1)?,
-                    _agent_path: row.get(2)?,
-                    nickname: row.get(3)?,
-                    role: row.get(4)?,
-                    model: row.get(5)?,
-                    provider: row.get(6)?,
-                    effort: row.get(7)?,
-                    cli_version: row.get(8)?,
-                    history_mode: row.get(9)?,
-                    rollout_path: row.get(10)?,
-                    name: row.get(11)?,
-                    title: row.get(12)?,
-                    agent_type: row.get(13)?,
-                    originator: row.get(14)?,
-                    tokens: nonnegative(row.get(15)?),
-                    updated_ms: nonnegative(row.get(16)?),
+                    nickname: row.get(2)?,
+                    role: row.get(3)?,
+                    model: row.get(4)?,
+                    provider: row.get(5)?,
+                    effort: row.get(6)?,
+                    cli_version: row.get(7)?,
+                    history_mode: row.get(8)?,
+                    rollout_path: row.get(9)?,
+                    name: row.get(10)?,
+                    title: row.get(11)?,
+                    agent_type: row.get(12)?,
+                    originator: row.get(13)?,
+                    tokens: nonnegative(row.get(14)?),
+                    updated_ms: nonnegative(row.get(15)?),
                 })
             })
             .optional()
@@ -463,7 +456,7 @@ impl<'a> StateDatabase<'a> {
             Err(_) => {
                 diagnostics.warn(
                     "thread-query",
-                    "Codex thread metadata could not be read within its schema/time limits.",
+                    "The name and model of a Codex session could not be read.",
                 );
                 None
             }
@@ -483,7 +476,7 @@ impl<'a> StateDatabase<'a> {
             Err(_) => {
                 diagnostics.warn(
                     "parent-query",
-                    "Codex parent metadata could not be read within its schema/time limits.",
+                    "The parent of a Codex session could not be read.",
                 );
                 None
             }
@@ -510,7 +503,6 @@ fn nonnegative(value: Option<i64>) -> Option<u64> {
 pub(super) struct ThreadMeta {
     cwd: Option<String>,
     pub(super) source: Option<String>,
-    _agent_path: Option<String>,
     nickname: Option<String>,
     role: Option<String>,
     model: Option<String>,
@@ -656,20 +648,19 @@ impl<'a> HistoryDatabase<'a> {
                 "NULL"
             };
             let sql = format!(
-                "SELECT {},{},{},{},{},{error} FROM thread_turns WHERE thread_id=?1 ORDER BY rollout_ordinal DESC LIMIT 1",
+                "SELECT {},{},{},{},{error} FROM thread_turns WHERE thread_id=?1 ORDER BY rollout_ordinal DESC LIMIT 1",
                 text_expr(&available, "status", 64),
                 time("started_at"),
                 time("completed_at"),
-                text_expr(&available, "root_turn_id", 128),
                 text_expr(&available, "turn_id", 128)
             );
-            if ["started_at", "completed_at", "root_turn_id"]
+            if ["started_at", "completed_at"]
                 .iter()
                 .any(|name| !available.contains(*name))
             {
                 diagnostics.info(
                     "turn-columns",
-                    "Codex turn schema omits some supported timestamps or root-turn metadata.",
+                    "The database of this Codex home does not say when turns start or end. How long a session has been in its state, and its context, can be unknown.",
                 );
             }
             indexed(conn, &sql).then_some(sql)
@@ -677,20 +668,9 @@ impl<'a> HistoryDatabase<'a> {
             None
         };
         if turn_sql.is_none() {
-            diagnostics.warn("turn-schema", "Codex latest-turn schema has no supported indexed lookup; activity remains unknown.");
+            diagnostics.warn("turn-schema", "TTAM cannot look up turns in the database of this Codex home. The state and context of its sessions can be unknown.");
         }
         let items = columns(conn, "thread_items").unwrap_or_default();
-        // Inspected native 0.167 schema (2026-11-11): thread_turns has
-        // status/start/end, thread_items has type/start/end and item_json. Neither
-        // exposes token counters or a pending-approval state. Never fetch
-        // content-bearing item_json or infer waiting from an old tool type.
-        if !["context_tokens", "model_context_window", "last_token_usage"]
-            .iter()
-            .any(|name| available.contains(*name) || items.contains(*name))
-        {
-            diagnostics.info("native-token-columns", "Codex native turn/item tables expose no supported context token columns; only freshness-checked rollout telemetry can supply context.");
-        }
-        diagnostics.info("native-approval-coverage", "Codex native turn/item metadata has no supported pending-approval field; persisted inProgress does not distinguish working from approval waits.");
         let item_sql = if ["thread_id", "item_type", "updated_at_ordinal"]
             .iter()
             .all(|name| items.contains(*name))
@@ -706,7 +686,7 @@ impl<'a> HistoryDatabase<'a> {
             None
         };
         if item_sql.is_none() {
-            diagnostics.info("item-schema", "Codex typed-item metadata has no supported indexed lookup; tool class remains unknown.");
+            diagnostics.info("item-schema", "TTAM cannot look up tool calls in the database of this Codex home. The latest tool of its sessions is unknown.");
         }
         Self {
             conn,
@@ -722,14 +702,14 @@ impl<'a> HistoryDatabase<'a> {
         match turn_row(self.conn, sql, id) {
             Ok(turn) => {
                 if turn.is_none() {
-                    diagnostics.info("turn-missing", "Some live Codex owners have no persisted turn state; their activity remains unknown.");
+                    diagnostics.info("turn-missing", "Codex has no turn on record for a live session, so TTAM cannot tell if it is working.");
                 }
                 Some(turn)
             }
             Err(_) => {
                 diagnostics.warn(
                     "turn-query",
-                    "Codex latest-turn state could not be read within its schema/time limits.",
+                    "The latest turn of a Codex session could not be read, so TTAM cannot tell if it is working.",
                 );
                 None
             }
@@ -753,7 +733,7 @@ impl<'a> HistoryDatabase<'a> {
             Err(_) => {
                 diagnostics.info(
                     "item-query",
-                    "Codex typed-item metadata could not be read within its schema/time limits.",
+                    "The latest tool of a Codex session could not be read.",
                 );
                 None
             }
@@ -769,9 +749,8 @@ fn turn_row(conn: &Connection, sql: &str, id: &str) -> rusqlite::Result<Option<T
             status: row.get(0)?,
             started: sql_timestamp(row, 1)?,
             completed: sql_timestamp(row, 2)?,
-            _root_turn: row.get(3)?,
-            turn_id: row.get(4)?,
-            error: row.get(5)?,
+            turn_id: row.get(3)?,
+            error: row.get(4)?,
         })
     })
     .optional()
@@ -846,7 +825,6 @@ pub(super) struct TurnMeta {
     status: Option<String>,
     pub(super) started: Option<u64>,
     completed: Option<u64>,
-    _root_turn: Option<String>,
     error: Option<String>,
 }
 
@@ -863,7 +841,7 @@ impl TurnMeta {
             _ => {
                 diagnostics.info(
                     "turn-status",
-                    "An unrecognized Codex turn status was preserved as unknown activity.",
+                    "Codex gave a turn a status that TTAM does not know. It reads as unknown.",
                 );
                 (Activity::Unknown, None)
             }

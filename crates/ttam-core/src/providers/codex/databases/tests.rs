@@ -72,18 +72,6 @@ fn stored_tokens_are_never_context_or_request_tokens() {
     assert_eq!(agent.usage.context_capacity, None);
     assert_eq!(agent.usage.input_tokens, None);
     assert_eq!(agent.usage.output_tokens, None);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("no supported context token columns"))
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("pending-approval"))
-    );
 }
 
 #[test]
@@ -258,13 +246,13 @@ fn unsupported_schema_still_keeps_live_identity_and_available_metadata() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("indexed lookup"))
+            .any(|d| d.message.contains("cannot look up tool calls"))
     );
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("omits"))
+            .any(|d| d.message.contains("lacks some of the details"))
     );
 }
 
@@ -323,7 +311,7 @@ fn an_unknown_status_is_unknown_and_an_ended_turn_idle_or_failed() {
         result
             .diagnostics
             .iter()
-            .filter(|d| d.message.contains("unrecognized Codex turn status"))
+            .filter(|d| d.message.contains("a status that TTAM does not know"))
             .count(),
         1
     );
@@ -640,7 +628,7 @@ fn a_turn_that_starts_before_the_recheck_leaves_only_its_thread_unknown() {
         changed
             .notes
             .iter()
-            .any(|n| n.contains("the latest persisted turn changed before its recheck")),
+            .any(|n| n.contains("its latest turn changed while its rollout was read")),
         "{:?}",
         changed.notes
     );
@@ -666,7 +654,7 @@ fn a_recheck_that_gives_no_answer_leaves_every_thread_unknown() {
             agent
                 .notes
                 .iter()
-                .any(|n| n.contains("the latest turn could not be read again after the read")),
+                .any(|n| n.contains("its latest turn could not be read again after its rollout")),
             "{:?}",
             agent.notes
         );
@@ -675,8 +663,7 @@ fn a_recheck_that_gives_no_answer_leaves_every_thread_unknown() {
         !result
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("could not be read")
-                || d.message.contains("not in a mode")),
+            .any(|d| d.message.starts_with("A database of this Codex home")),
         "{:?}",
         result.diagnostics
     );

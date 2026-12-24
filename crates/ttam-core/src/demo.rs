@@ -252,7 +252,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
         ),
         Diagnostic::warning(
             "codex:codex-work",
-            "1 loaded thread has no persisted turn state; its activity is unknown.",
+            "Codex has no turn on record for a live session, so TTAM cannot tell if it is working.",
         ),
         Diagnostic::info(
             "account_usage",

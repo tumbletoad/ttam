@@ -15,6 +15,7 @@ const MAX_ROLLOUT_TAIL: usize = 256 * 1024;
 const MAX_ROLLOUT_LINE: usize = 64 * 1024;
 /// The first read of 25 sessions, or what a cycle finds new.
 pub(super) const ROLLOUT_BYTE_BUDGET: usize = 8 * 1024 * 1024;
+const BUDGET_SPENT: &str = "This scan reached its limit for reading Codex rollouts, so the context of some sessions can be unknown.";
 
 /// When a cumulative output count was recorded, and the count.
 type Total = (u64, u64);
@@ -294,12 +295,9 @@ pub(super) fn read_rollout(
             None => length.min(MAX_ROLLOUT_HEADER as u64) + length - tail,
         };
         if new > *budget as u64 || (new > 0 && Instant::now() >= deadline) {
-            diagnostics.warn(
-                "rollout-budget",
-                "Codex rollout telemetry byte/time budget reached; coverage is incomplete.",
-            );
+            diagnostics.warn("rollout-budget", BUDGET_SPENT);
             return Ok(Err(
-                "the rollout byte/time budget for this cycle was reached",
+                "this scan reached its limit for reading Codex rollouts",
             ));
         }
         let known = match cache {
@@ -322,7 +320,7 @@ pub(super) fn read_rollout(
         };
         if new > 0 && !known.read_on(&mut file, output, budget, deadline, diagnostics)? {
             // What was not read yet can hold the newest reading.
-            return Ok(Err("the time budget ended the rollout read early"));
+            return Ok(Err("the time ran out while its rollout was read"));
         }
         Ok(Ok(known.reading.clone()))
     })();
@@ -332,7 +330,7 @@ pub(super) fn read_rollout(
             *cache = None;
             diagnostics.warn(
                 "rollout-read",
-                "A Codex rollout could not be read; its telemetry remains unknown.",
+                "The rollout of a Codex session could not be read, so its context is unknown.",
             );
             Err("the rollout could not be read")
         }
@@ -363,18 +361,18 @@ fn read_header(
     let Some(identity) = identity else {
         diagnostics.warn(
             "rollout-identity",
-            "A Codex rollout has no readable bounded session identity; it was ignored.",
+            "The start of a Codex rollout does not say which session it is of, so TTAM did not use it.",
         );
         return Ok(Err(
-            "the rollout has no readable session identity in its bounded header",
+            "the start of the rollout does not say which session it is of",
         ));
     };
     if identity.thread().as_deref() != Some(id) {
         diagnostics.warn(
             "rollout-mismatch",
-            "A Codex rollout identity differs from its verified owner; it was ignored.",
+            "A Codex rollout is of another session than expected, so TTAM did not use it.",
         );
-        return Ok(Err("the rollout identity differs from the verified owner"));
+        return Ok(Err("the rollout is of another session"));
     }
     Ok(Ok(()))
 }
@@ -406,10 +404,7 @@ impl RolloutCache {
         let reading = &mut self.reading;
         for line in new.split_inclusive(|byte| *byte == b'\n') {
             if Instant::now() >= deadline {
-                diagnostics.warn(
-                    "rollout-budget",
-                    "Codex rollout telemetry byte/time budget reached; coverage is incomplete.",
-                );
+                diagnostics.warn("rollout-budget", BUDGET_SPENT);
                 return Ok(false);
             }
             // The last record can still be written. Of one that is too long
@@ -433,7 +428,7 @@ impl RolloutCache {
             let Ok(record) = serde_json::from_slice::<RolloutRecord>(record) else {
                 diagnostics.info(
                     "rollout-malformed",
-                    "Unrecognized Codex rollout records were skipped.",
+                    "TTAM skipped records of a Codex rollout that it could not read.",
                 );
                 continue;
             };

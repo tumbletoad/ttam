@@ -29,27 +29,32 @@ pub(super) fn admit<'a>(
         let session = owner.session_id.as_str();
         let reason = match live.get(&owner.owner) {
             _ if !valid_session_id(session) => {
-                diagnostics.warn("owner-id", "Ignoring an invalid Codex session identity.");
+                diagnostics.warn(
+                    "owner-id",
+                    "A Codex session with an invalid ID was left out.",
+                );
                 "invalid Codex session identity"
             }
             None => {
                 diagnostics.warn(
                     "owner-process",
-                    "A Codex owner no longer matches a live process creation identity.",
+                    "A process that held a Codex session was gone before the session was read, so the session was left out.",
                 );
                 "owner no longer matches a live process creation identity"
             }
             Some(_) if shown_by.contains_key(session) => {
                 diagnostics.info(
                     "duplicate-owner",
-                    "Multiple ownership observations for a Codex session were deduplicated.",
+                    "A Codex session was found more than once. It shows once.",
                 );
                 "duplicate ownership observation; the session is shown through its first owner"
             }
             Some(_) if sessions.len() == MAX_SESSIONS => {
                 diagnostics.warn(
                     "session-cap",
-                    "Codex live-session limit reached (256); coverage is incomplete.",
+                    format!(
+                        "More than {MAX_SESSIONS} live Codex sessions; the others are not shown."
+                    ),
                 );
                 verdicts.push(verdict(
                     owner,
@@ -69,7 +74,7 @@ pub(super) fn admit<'a>(
     let unchecked = if owners.len() > MAX_HOME_ENTRIES {
         diagnostics.warn(
             "owner-cap",
-            "Codex ownership input exceeded the bounded discovery limit.",
+            format!("More than {MAX_HOME_ENTRIES} live Codex sessions were found; the others were not looked at."),
         );
         crate::platform::codex_candidates(processes).collect()
     } else {
