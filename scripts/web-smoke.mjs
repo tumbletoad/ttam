@@ -888,6 +888,12 @@ async function linesByKey(tab, dir) {
       await press(tab, key);
     }
   }
+  // A summary stays in the document even when its pane disappears.
+  await evaluate(tab, 'document.getElementById("timeline-head").focus()');
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    check(same(await evaluate(tab, stands), ["filter", true]), "the filter takes the focus when the last session leaves TIMELINE");
+  });
+  check(same(await evaluate(tab, stands), ["filter", true]), "TIMELINE returning leaves the filter in view");
   await resize(tab, 1440, 900);
 }
 
@@ -937,6 +943,10 @@ async function eventLines(tab, dir) {
     const ended = await evaluate(tab, `[...document.querySelectorAll("#events li")].filter((line) => line.textContent.endsWith(" ended")).every((line) => line.querySelector("button") === null)`);
     check(ended, `${width}px: an event of a session that ended leads nowhere`);
   }
+  await evaluate(tab, 'document.querySelector("#events .leads").focus()');
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    check((await evaluate(tab, stands)) === "filter true", "the filter takes the focus when the last link leaves EVENTS");
+  });
 }
 
 /** What is in the window after a click, `w`, Enter and Escape: DETAILS and the row it belongs to. @param {any} tab */

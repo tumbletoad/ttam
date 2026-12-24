@@ -134,7 +134,7 @@ function render() {
   filterClear.hidden = filter.value === "";
   if (calling.length > 0) write(notice, "");
   const focus = document.activeElement;
-  const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("details, #events-pane") ?? null];
+  const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("#events-pane, .pane[tabindex]") ?? null];
   const listed = buttonsOf(list);
   const onPlan = focus?.classList.contains("b-head");
   const seen = (row !== null || list !== null || onPlan || focus === filter) && inView();
@@ -145,17 +145,20 @@ function render() {
   performance.measure("render", { start: began });
   if (!kept) noRow = false;
   else if (rowOf(document.activeElement) === null) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids));
-  if (onPlan && document.activeElement === document.body && text.plan?.blocks.length === 0) {
+  const lostPlan = onPlan && document.activeElement === document.body && text.plan?.blocks.length === 0;
+  let lostList = list?.hasAttribute("hidden") === true;
+  if (list !== null && !lostList && focus?.isConnected === false) {
+    // A link may have disappeared or changed its label.
+    const next = goOn(focus.id, listed, buttonsOf(list));
+    const button = next === null ? list.querySelector("summary") : document.getElementById(next);
+    if (button === null) lostList = true;
+    else button.focus({ preventScroll: true });
+  }
+  if (lostPlan || lostList) {
     // The filter's focus handler also scrolls. Leave a reader who scrolled away in place.
     const y = scrollY;
     filter.focus({ preventScroll: true });
     if (!seen) scrollTo(scrollX, y);
-  }
-  // A link may have disappeared or changed its label.
-  if (list !== null && focus?.isConnected === false) {
-    const next = goOn(focus.id, listed, buttonsOf(list));
-    const button = next === null ? list.querySelector("summary") : document.getElementById(next);
-    button?.focus({ preventScroll: true });
   }
   // The one place that scrolls after a render: the focus can be on another line
   // now, and new lines above it push it down.
