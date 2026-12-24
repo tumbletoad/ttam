@@ -461,7 +461,7 @@ at least 200 ms earlier; it can exceed 100 on several cores. It is null while no
 |---|---|---|
 | `at_ms` | integer | When TTAM observed it. |
 | `message` | string | Display text. |
-| `kind` | `started`, `ended`, `state` | Row first observed, no longer observed, or entered `waiting`, `failed` or `suspended`. A row first observed in one of these states has only `started`. The same error is not told again where the row leaves `failed` and comes back to it. A session that never became a row has no event. A T3 Code thread that waits for its delegates while T3 Code ended its process does not end, and the row of its next turn does not start (see the [guide](guide.md#t3-code-threads)). |
+| `kind` | `started`, `ended`, `state` | Row first observed, no longer observed, or entered `waiting`, `failed` or `suspended`. A row first observed in one of these states has at most `started`. The same error is not told again where the row leaves `failed` and comes back to it. A session that never became a row has no event. A T3 Code thread that waits for its delegates while T3 Code ended its process does not end, and the row of its next turn does not start (see the [guide](guide.md#t3-code-threads)). |
 | `provider` | Provider or null | Provider. |
 | `label` | string | Row name at the time. |
 | `row_id` | string or null | The row it concerns. That row may no longer be in the snapshot. |
