@@ -8,11 +8,160 @@
 //! after it are bounded in size, not in time, and a query cancelled during
 //! the first builds no request.
 
-use crate::http::{Bearer, Cancel, HttpError};
-use crate::model::UsageWindow;
+use crate::http::{Bearer, Cancel, Client, HttpError, Limits, Origin, Request};
+use crate::model::{UsageWindow, now_ms};
 use crate::sign_in::{Account, AccountId};
+use std::cell::Cell;
 use std::fmt;
+use std::marker::PhantomData;
 use std::time::Duration;
+
+/// The user agent of a request to a service that wants no other.
+pub(crate) const USER_AGENT: &str = concat!("ttam/", env!("CARGO_PKG_VERSION"));
+
+/// A provider's usage service: what a [`Reader`] needs to know to ask it.
+pub trait Service: 'static {
+    /// Where a home's sign-in is saved.
+    type Place: Send + 'static;
+    /// What the request needs to know of a sign-in besides its token.
+    type Kind;
+    /// Which store of its place a sign-in was read from.
+    type Store: Copy;
+    /// The only hosts it is asked at.
+    const ORIGINS: &'static [Origin];
+
+    /// The sign-in saved in `place`, as of the time `clock` gives once it
+    /// was read. `cancel` stops a read of the keychain.
+    fn saved(
+        place: &Self::Place,
+        cancel: Cancel<'_>,
+        clock: fn() -> u64,
+    ) -> (Saved<Self::Kind>, Self::Store);
+
+    /// The request for the usage of `sign_in`'s account.
+    fn request(sign_in: SignIn<Self::Kind>) -> Request;
+
+    /// The windows of the `answer` to a request made at `asked_at_ms`.
+    fn windows(
+        answer: &[u8],
+        asked_at_ms: u64,
+        observed_at_ms: u64,
+    ) -> Result<Vec<UsageWindow>, Failure>;
+}
+
+/// Asks the usage service `S` with a home's saved sign-in. It keeps no state
+/// between queries.
+pub struct Reader<S> {
+    client: Client,
+    /// The wall clock: an expiry and a reading are dated by it.
+    clock: fn() -> u64,
+    /// Runs before each read of the sign-in, so that a test can change it
+    /// then.
+    #[cfg(test)]
+    before_read: Option<Box<tests::Hook>>,
+    service: PhantomData<fn() -> S>,
+}
+
+impl<S: Service> Default for Reader<S> {
+    fn default() -> Self {
+        // No test reaches a provider: the real reader gets a transport that
+        // refuses each request and counts it.
+        #[cfg(test)]
+        return Self::with_transport(Box::new(tests::Offline));
+        #[cfg(not(test))]
+        Self::of(Client::new(S::ORIGINS, Limits::default()))
+    }
+}
+
+impl<S: Service> Reader<S> {
+    fn of(client: Client) -> Self {
+        Self {
+            client,
+            clock: now_ms,
+            #[cfg(test)]
+            before_read: None,
+            service: PhantomData,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_transport(transport: Box<dyn crate::http::Transport>) -> Self {
+        Self::of(Client::with_transport(
+            S::ORIGINS,
+            Limits::default(),
+            transport,
+        ))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_hook(
+        transport: Box<dyn crate::http::Transport>,
+        before_read: impl Fn(Cancel<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            before_read: Some(Box::new(before_read)),
+            ..Self::with_transport(transport)
+        }
+    }
+
+    /// This reader on the wall clock `clock`.
+    #[cfg(test)]
+    pub(crate) fn on_clock(self, clock: fn() -> u64) -> Self {
+        Self { clock, ..self }
+    }
+
+    /// Reads the sign-in saved in `place` and asks with it, when it names
+    /// `expected`, the account the caller saw signed in, and has not
+    /// expired. The token is dropped, and zeroed, before this returns.
+    pub fn read(&self, place: &S::Place, expected: Account, cancel: Cancel<'_>) -> Query {
+        self.read_from(place, expected, cancel).0
+    }
+
+    /// [`Self::read`], with the store its last read took the sign-in from:
+    /// the sign-in the query reports, when nothing was asked with it.
+    pub fn read_from(
+        &self,
+        place: &S::Place,
+        expected: Account,
+        cancel: Cancel<'_>,
+    ) -> (Query, S::Store) {
+        let (saved, store) = self.saved(place, cancel);
+        let store = Cell::new(store);
+        let query = query(
+            saved,
+            expected,
+            cancel,
+            |sign_in| self.ask(sign_in, cancel),
+            || {
+                let (saved, now) = self.saved(place, cancel);
+                store.set(now);
+                saved
+            },
+        );
+        (query, store.get())
+    }
+
+    fn saved(&self, place: &S::Place, cancel: Cancel<'_>) -> (Saved<S::Kind>, S::Store) {
+        #[cfg(test)]
+        if let Some(hook) = &self.before_read {
+            hook(cancel);
+        }
+        S::saved(place, cancel, self.clock)
+    }
+
+    fn ask(&self, sign_in: SignIn<S::Kind>, cancel: Cancel<'_>) -> Result<Reading, Failure> {
+        let asked_at_ms = (self.clock)();
+        let answer = self
+            .client
+            .send(S::request(sign_in), cancel)
+            .map_err(Failure::of)?;
+        let observed_at_ms = (self.clock)();
+        Ok(Reading {
+            windows: S::windows(answer.body.bytes(), asked_at_ms, observed_at_ms)?,
+            observed_at_ms,
+        })
+    }
+}
 
 /// What a home's saved sign-in says, as a provider's reader reads it. `K`
 /// is what the provider's route needs to know of a usable sign-in besides
@@ -603,6 +752,18 @@ pub(crate) fn unix_ms(text: &str) -> Option<u64> {
     u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
 }
 
+/// The length in minutes of a period from `start` to `end`, in Unix
+/// milliseconds, and its end. A period that ends before it starts says
+/// nothing of when it ends.
+pub(crate) fn period(start: Option<u64>, end: Option<u64>) -> (Option<u64>, Option<u64>) {
+    const MINUTE_MS: u64 = 60_000;
+    let end = end.filter(|end| start.is_none_or(|start| *end > start));
+    let minutes = start
+        .zip(end)
+        .map(|(start, end)| (end - start + MINUTE_MS / 2) / MINUTE_MS);
+    (minutes, end)
+}
+
 /// Maps a string with its function, and any other value, skipped, to its
 /// fallback.
 pub(crate) struct StrOr<F, T>(pub(crate) F, pub(crate) T);
@@ -729,8 +890,10 @@ where
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::http::{Cancel, Request, Response, Transport};
-    use std::sync::Mutex;
+    use crate::http::{Method, Response, Route, Transport};
+    use crate::model::WindowKind;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
 
     /// What a reader runs before each read of the sign-in, so that a test
     /// can change it then.
@@ -841,6 +1004,8 @@ pub(crate) mod tests {
             .sum()
     }
 
+    const TOKEN: &str = "synthetic-token-0001";
+
     fn named(name: &str) -> AccountId {
         let Account::Named(id) = Account::of(Some(name)) else {
             unreachable!("a name names its account");
@@ -850,22 +1015,203 @@ pub(crate) mod tests {
 
     fn valid(name: &str) -> Saved<()> {
         Saved::Valid(SignIn {
-            token: Bearer::copy_from("synthetic-token-0001").unwrap(),
+            token: Bearer::copy_from(TOKEN).unwrap(),
             expires_at_ms: u64::MAX,
             kind: (),
             account: named(name),
         })
     }
 
-    fn running() -> [std::sync::Arc<std::sync::atomic::AtomicBool>; 1] {
+    pub(crate) fn running() -> [Arc<AtomicBool>; 1] {
         [Default::default()]
+    }
+
+    pub(crate) type Answer = Result<Vec<u8>, HttpError>;
+
+    /// Gives every request the same answer, and keeps the requests.
+    struct Script {
+        answer: Answer,
+        asked: Asked,
+    }
+
+    type Asked = Arc<Mutex<Vec<Request>>>;
+
+    impl Transport for Script {
+        fn send(&self, request: Request, _: Cancel<'_>) -> Result<Response, HttpError> {
+            self.asked.lock().unwrap().push(request);
+            self.answer.clone().map(Into::into)
+        }
+    }
+
+    /// A reader whose service gives every request `answer`, with the
+    /// requests made.
+    pub(crate) fn scripted<S: Service>(answer: Answer) -> (Reader<S>, Asked) {
+        let asked = Asked::default();
+        let script = Script {
+            answer,
+            asked: Arc::clone(&asked),
+        };
+        (Reader::with_transport(Box::new(script)), asked)
+    }
+
+    /// What a window says besides when it was observed.
+    pub(crate) type Shown = (Option<String>, WindowKind, f64, Option<u64>, Option<u64>);
+
+    pub(crate) fn shown(windows: &[UsageWindow]) -> Vec<Shown> {
+        windows
+            .iter()
+            .map(|w| {
+                (
+                    w.scope.clone(),
+                    w.kind,
+                    w.used_percent,
+                    w.window_minutes,
+                    w.resets_at_ms,
+                )
+            })
+            .collect()
+    }
+
+    /// A service whose place holds what each read of the sign-in finds, in
+    /// turn. Its store is the number of reads still to come and whether this
+    /// one was cancelled. Its one window ends when the request was made.
+    enum Synthetic {}
+
+    const SYNTHETIC: Origin = Origin::https("usage.example.invalid");
+
+    impl Service for Synthetic {
+        type Place = Mutex<Vec<Saved<()>>>;
+        type Kind = ();
+        type Store = (usize, bool);
+        const ORIGINS: &'static [Origin] = &[SYNTHETIC];
+
+        fn saved(
+            place: &Self::Place,
+            cancel: Cancel<'_>,
+            _: fn() -> u64,
+        ) -> (Saved<()>, Self::Store) {
+            let mut reads = place.lock().unwrap();
+            let read = reads.remove(0);
+            (read, (reads.len(), crate::http::cancelled(cancel)))
+        }
+
+        fn request(sign_in: SignIn<()>) -> Request {
+            Request {
+                origin: SYNTHETIC,
+                route: Route::new("/usage"),
+                user_agent: USER_AGENT,
+                headers: &[],
+                bearer: sign_in.token,
+                method: Method::Get,
+                keep: &[],
+            }
+        }
+
+        fn windows(
+            answer: &[u8],
+            asked_at_ms: u64,
+            observed_at_ms: u64,
+        ) -> Result<Vec<UsageWindow>, Failure> {
+            if answer != b"used" {
+                return Err(Failure::NoWindows);
+            }
+            Ok(vec![UsageWindow {
+                scope: None,
+                kind: WindowKind::Other,
+                label: None,
+                used_percent: 1.0,
+                window_minutes: None,
+                resets_at_ms: Some(asked_at_ms),
+                limited: None,
+                observed_at_ms,
+                earlier: None,
+            }])
+        }
+    }
+
+    #[test]
+    fn a_reader_asks_once_between_two_reads_of_the_sign_in() {
+        static NOW: AtomicU64 = AtomicU64::new(100);
+        let one = Account::Named(named("one"));
+        let (reader, asked) = scripted::<Synthetic>(Ok(b"used".to_vec()));
+        let reader = reader.on_clock(|| NOW.fetch_add(1, Ordering::Relaxed));
+        let place = Mutex::new(vec![valid("one"), valid("one"), valid("one")]);
+        let (query, store) = reader.read_from(&place, one, &running());
+        let Query::Asked(account, Ok(reading)) = query else {
+            panic!("{query:?}");
+        };
+        assert_eq!((account, store), (named("one"), (1, false)));
+        assert_eq!(reading.observed_at_ms, 101);
+        assert_eq!(reading.windows[0].observed_at_ms, 101);
+        assert_eq!(reading.windows[0].resets_at_ms, Some(100));
+        let asked = std::mem::take(&mut *asked.lock().unwrap());
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].bearer.is(TOKEN));
+
+        // Damaged once the answer came: the second read is what counts.
+        let damaged = Saved::Unreadable { account: Some(one) };
+        let place = Mutex::new(vec![valid("one"), damaged, valid("one")]);
+        let (query, store) = reader.read_from(&place, one, &running());
+        assert!(
+            matches!(query, Query::NotAsked(account, NotAsked::Damaged) if account == one),
+            "{query:?}"
+        );
+        assert_eq!(store, (1, false));
+    }
+
+    #[test]
+    fn a_reader_asks_nothing_for_another_account_or_once_cancelled() {
+        let (reader, asked) = scripted::<Synthetic>(Ok(b"used".to_vec()));
+        let read = |expected: &str, cancel: Cancel<'_>| {
+            let place = Mutex::new(vec![valid("one"), valid("one")]);
+            reader.read_from(&place, Account::Named(named(expected)), cancel)
+        };
+        let (query, _) = read("two", &running());
+        assert!(
+            matches!(query, Query::NotAsked(_, NotAsked::Other)),
+            "{query:?}"
+        );
+        let (query, (_, cancelled)) =
+            read("one", &[Arc::default(), Arc::new(AtomicBool::new(true))]);
+        assert!(cancelled);
+        assert!(
+            matches!(query, Query::Asked(_, Err(Failure::Cancelled))),
+            "{query:?}"
+        );
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_period_is_told_to_the_nearest_minute() {
+        let minutes = |ms: u64| period(Some(1_000), Some(1_000 + ms)).0;
+        assert_eq!([89_999, 90_000].map(minutes), [Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn a_failed_request_is_the_failure_and_is_not_repeated() {
+        for (answer, failure) in [
+            (Err(HttpError::Connection), Failure::Unreachable),
+            (Err(status(401, None)), Failure::Rejected),
+            (Err(HttpError::Cancelled), Failure::Cancelled),
+            (Ok(vec![b' '; 256 * 1024 + 1]), Failure::Answer),
+            (Ok(b"unused".to_vec()), Failure::NoWindows),
+        ] {
+            let (reader, asked) = scripted::<Synthetic>(answer);
+            let place = Mutex::new(vec![valid("one"), valid("one")]);
+            let query = reader.read(&place, Account::Named(named("one")), &running());
+            assert!(
+                matches!(query, Query::Asked(_, Err(found)) if found == failure),
+                "{failure:?}: {query:?}"
+            );
+            assert_eq!(asked.lock().unwrap().len(), 1, "{failure:?}");
+        }
     }
 
     #[test]
     fn a_query_cancelled_while_it_read_the_sign_in_builds_no_request() {
         let one = Account::Named(named("one"));
         let cancelled = running();
-        cancelled[0].store(true, std::sync::atomic::Ordering::Relaxed);
+        cancelled[0].store(true, Ordering::Relaxed);
         let query = super::query::<(), Reading>(
             valid("one"),
             one,
@@ -875,6 +1221,29 @@ pub(crate) mod tests {
         );
         assert!(
             matches!(query, Query::Asked(account, Err(Failure::Cancelled)) if account == named("one")),
+            "{query:?}"
+        );
+    }
+
+    #[test]
+    fn a_query_cancelled_while_it_waits_for_the_answer_has_none() {
+        /// The user quits while the request waits.
+        struct Quit([Arc<AtomicBool>; 1]);
+        impl Transport for Quit {
+            fn send(&self, _: Request, cancel: Cancel<'_>) -> Result<Response, HttpError> {
+                self.0[0].store(true, Ordering::Relaxed);
+                if crate::http::cancelled(cancel) {
+                    return Err(HttpError::Cancelled);
+                }
+                Ok(b"used".to_vec().into())
+            }
+        }
+        let cancel = running();
+        let reader = Reader::<Synthetic>::with_transport(Box::new(Quit(cancel.clone())));
+        let place = Mutex::new(vec![valid("one"), valid("one")]);
+        let query = reader.read(&place, Account::Named(named("one")), &cancel);
+        assert!(
+            matches!(query, Query::Asked(_, Err(Failure::Cancelled))),
             "{query:?}"
         );
     }
