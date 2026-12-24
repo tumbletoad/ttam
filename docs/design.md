@@ -469,7 +469,7 @@ program rather than seen. No Cursor CLI was observed on Linux.
 ### The root and the transcript
 
 - Row `0` of `meta` is hex-encoded JSON that names the chat's newest root blob (`latestRootBlobId`),
-  a protobuf message; `crates/ttam-core/src/providers/cursor.rs` gives its fields.
+  a protobuf message; `crates/ttam-core/src/providers/cursor/store.rs` gives its fields.
 - The transcript is `projects/<folder>/agent-transcripts/<id>/<id>.jsonl`, the folder being the
   working directory with each character that is not an ASCII letter or digit a `-`, runs of them one
   and none at either end (`workspace-paths.js` in the bundle). It carries no model or token count,
