@@ -37,7 +37,7 @@ use crate::model::{
 };
 use crate::settings::LiveQuery;
 use crate::sign_in::{Account, AccountId, SignIns};
-use crate::token_usage::{Failure, NotAsked, Query, Unread, Words};
+use crate::token_usage::{self, Failure, NotAsked, Query, Service, Unread, Words};
 use crate::watch::{Subject, reading};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -144,9 +144,9 @@ impl Reader {
         Ok(match provider {
             Provider::Claude => return Err(Executable::Claude),
             Provider::Codex => return Err(Executable::Codex),
-            Provider::Antigravity => Self::Antigravity(Arc::new(QuotaReader::new())),
-            Provider::Cursor => Self::Cursor(Arc::new(UsageReader::new())),
-            Provider::Grok => Self::Grok(Arc::new(BillingReader::new())),
+            Provider::Antigravity => Self::Antigravity(Arc::default()),
+            Provider::Cursor => Self::Cursor(Arc::default()),
+            Provider::Grok => Self::Grok(Arc::default()),
         })
     }
 
@@ -188,36 +188,23 @@ impl Reader {
         home: &Home,
         expected: Account,
     ) -> Box<dyn Fn(crate::http::Cancel<'_>) -> Query + Send> {
+        fn query<S: Service>(
+            reader: &Arc<token_usage::Reader<S>>,
+            place: Option<S::Place>,
+            expected: Account,
+        ) -> Box<dyn Fn(crate::http::Cancel<'_>) -> Query + Send> {
+            let reader = Arc::clone(reader);
+            Box::new(move |cancel: crate::http::Cancel<'_>| match &place {
+                Some(place) => reader.read(place, expected, cancel),
+                None => Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere)),
+            })
+        }
         match self {
             Self::Antigravity(reader) => {
-                let reader = Arc::clone(reader);
-                let place = sign_ins.antigravity_place(home);
-                Box::new(move |cancel: crate::http::Cancel<'_>| {
-                    reader.read(&place, expected, cancel).0
-                })
+                query(reader, Some(sign_ins.antigravity_place(home)), expected)
             }
-            Self::Cursor(reader) => {
-                let reader = Arc::clone(reader);
-                match sign_ins.cursor_place() {
-                    Some(place) => Box::new(move |cancel: crate::http::Cancel<'_>| {
-                        reader.read(&place, expected, cancel)
-                    }),
-                    None => Box::new(|_: crate::http::Cancel<'_>| {
-                        Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere))
-                    }),
-                }
-            }
-            Self::Grok(reader) => {
-                let reader = Arc::clone(reader);
-                match sign_ins.grok_place(home) {
-                    Some(place) => Box::new(move |cancel: crate::http::Cancel<'_>| {
-                        reader.read(&place, expected, cancel)
-                    }),
-                    None => Box::new(|_: crate::http::Cancel<'_>| {
-                        Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere))
-                    }),
-                }
-            }
+            Self::Cursor(reader) => query(reader, sign_ins.cursor_place(), expected),
+            Self::Grok(reader) => query(reader, sign_ins.grok_place(home), expected),
         }
     }
 }
@@ -839,7 +826,9 @@ impl LiveUsageService {
                             // sign-in expired took it from the Credential
                             // Manager.
                             let (query, store) =
-                                renewal.reader.read(&renewal.place, seen.account, &flags);
+                                renewal
+                                    .reader
+                                    .read_from(&renewal.place, seen.account, &flags);
                             let expired = matches!(query,
                                 Query::NotAsked(account, NotAsked::Expired) if account == seen.account);
                             if !expired
