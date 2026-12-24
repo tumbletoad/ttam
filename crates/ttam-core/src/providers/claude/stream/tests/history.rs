@@ -242,11 +242,12 @@ fn an_error_is_not_the_newest_message_after_a_skip() {
 #[test]
 fn bootstrap_search_recovers_context_and_model_behind_a_large_recent_tail() {
     // The newest call is followed by more than the 48 KiB recent sample of
-    // attachment records, as after a compaction with large attachments.
+    // attachment records, as after a compaction with large attachments. The
+    // file's order tells it from one of the same millisecond.
     for with_boundary in [false, true] {
         let f = Fixture::new();
         let mut records = vec![
-            call("old", 1000, "claude-opus-5-5", 1),
+            call("old", 2000, "claude-haiku-5-5", 1),
             call("newest", 2000, "claude-opus-5-5", 58_890),
         ];
         if with_boundary {
@@ -340,25 +341,30 @@ fn re_appended_call_after_a_live_compaction_does_not_hide_the_boundary() {
 
 #[test]
 fn bootstrap_search_reads_the_call_cut_by_the_recent_sample() {
-    // The 48 KiB sample starts inside the newest call. It must not fall
-    // back to an older call's context.
-    let f = Fixture::new();
-    let padded = format!(
-        "{}\n",
-        json!({"type":"assistant","timestamp":2000,"_pad":"x".repeat(20 * 1024),
+    // The 48 KiB sample starts inside the newest call, or after it, at the
+    // first look and after a jump. It must not fall back to an older call's
+    // context, also where the call writes a large file.
+    for (size, fillers) in [(20 * 1024, 2), (200 * 1024, 0), (200 * 1024, 3)] {
+        for first_look in [true, false] {
+            let f = Fixture::new();
+            let old = call("old", 1000, "claude-haiku-5-5", 1);
+            let path = transcript(&f, &[filler(500, 40 * 1024), old]);
+            let mut collector = ClaudeCollector::new();
+            if !first_look {
+                f.collect(&mut collector);
+            }
+            let newest = json!({"type":"assistant","timestamp":2000,"_pad":"x".repeat(size),
                 "message":{"id":"newest","model":"claude-opus-5-5","content":[],
-                "usage":{"input_tokens":58_890,"cache_read_input_tokens":1000,"cache_creation_input_tokens":100,"output_tokens":10}}})
-    );
-    let records = vec![
-        filler(500, 40 * 1024),
-        call("old", 1000, "claude-opus-5-5", 1),
-        padded,
-        filler(3000, 20 * 1024),
-        filler(3001, 20 * 1024),
-    ];
-    transcript(&f, &records);
-    let root = f.collect(&mut ClaudeCollector::new()).agents[0].clone();
-    assert_eq!(root.usage.context_tokens, Some(60_000));
+                "usage":{"input_tokens":58_890,"cache_read_input_tokens":1000,"cache_creation_input_tokens":100,"output_tokens":10}}});
+            append(&path, &format!("{newest}\n"));
+            for i in 0..fillers {
+                append(&path, &filler(3000 + i, 20 * 1024));
+            }
+            let root = f.collect(&mut collector).agents[0].clone();
+            assert_eq!(root.usage.context_tokens, Some(60_000));
+            assert_eq!(root.model.as_deref(), Some("claude-opus-5-5"));
+        }
+    }
 }
 
 #[test]
@@ -547,7 +553,7 @@ fn bootstrap_search_prefers_a_boundary_over_re_appended_history() {
 fn bootstrap_search_skips_oversized_records() {
     let f = Fixture::new();
     let mut records = vec![call("newest", 2000, "claude-haiku-5-5", 9_000)];
-    records.push(filler(2500, 3 * MAX_RECORD));
+    records.push(filler(2500, MAX_LINE));
     records.extend((0..3).map(|i| filler(3000 + i, 24 * 1024)));
     transcript(&f, &records);
     let root = f.collect(&mut ClaudeCollector::new()).agents[0].clone();
