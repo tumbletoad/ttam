@@ -1,7 +1,8 @@
 use super::*;
-use crate::model::{ProcessKey, RowKind};
+use crate::model::{Activity, Agent, ProcessKey, Prompt, RowKind};
 use crate::providers::database;
 use rusqlite::{Connection, params};
+use std::collections::HashSet;
 use std::fs;
 use tempfile::TempDir;
 
