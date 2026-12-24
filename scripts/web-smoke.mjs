@@ -1083,6 +1083,28 @@ async function choose(tab, dir) {
   }
   await click(tab, `[data-row-id="${second}"]`);
   check((await evaluate(tab, DETAILS)) === null, "and tapping it again lets it go");
+
+  const [left, right, y] = await evaluate(tab, `(() => {
+    const cell = document.querySelector('[data-row-id="${second}"] .c-agent');
+    cell.scrollIntoView({ block: "center" });
+    const box = cell.getBoundingClientRect();
+    return [box.left + 1, box.right - 1, box.top + box.height / 2];
+  })()`);
+  const mouse = (/** @type {string} */ type, /** @type {number} */ x) =>
+    tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  await mouse("mousePressed", left);
+  try {
+    await mouse("mouseMoved", right);
+  } finally {
+    await mouse("mouseReleased", right);
+  }
+  await afterPaint(tab, "drag over an agent name");
+  const copied = await evaluate(tab, "getSelection().toString().trim()");
+  check(copied !== "" && (await evaluate(tab, DETAILS)) === null, "dragging over an agent name selects text without opening DETAILS");
+  await click(tab, `[data-row-id="${second}"] .c-agent`);
+  check((await evaluate(tab, DETAILS)) !== null, "one click after the drag still opens DETAILS");
+  await evaluate(tab, "getSelection().removeAllRanges()");
+  await press(tab, "Escape");
   await tab.send("Emulation.clearDeviceMetricsOverride");
 }
 

@@ -333,8 +333,23 @@ for (const list of ["projects", "resources"]) {
   });
 }
 
-/** Whether a click only ended a drag that selected text. A click on a button leaves a selection elsewhere as it is. @param {MouseEvent} event */
-const dragged = (event) => event.detail > 0 && event.target instanceof Element && event.target.closest("button") === null && getSelection()?.isCollapsed === false;
+// A click on selected text can clear it only after the click handler runs.
+// A drag that selects text gives the browser a new range.
+function markedText() {
+  const marked = getSelection();
+  return marked?.rangeCount && !marked.isCollapsed ? marked.getRangeAt(0) : null;
+}
+
+/** @type {Range | null} */
+let beforePress = null;
+addEventListener("pointerdown", () => { beforePress = markedText(); });
+
+/** @param {MouseEvent} event */
+function dragged(event) {
+  if (event.detail === 0 || !(event.target instanceof Element) || event.target.closest("button")) return false;
+  const marked = markedText();
+  return marked !== null && marked !== beforePress;
+}
 
 /** Enter a folder or host, or go back to its row even if it has moved. @param {keyof typeof picked} name @param {string | null} key */
 function showList(name, key) {
@@ -438,7 +453,7 @@ agents.addEventListener("keydown", (event) => {
 });
 agents.addEventListener("click", (event) => {
   const id = rowOf(event.target);
-  if (id !== null) choose(afterPick(selection, id), "details");
+  if (id !== null && !dragged(event)) choose(afterPick(selection, id), "details");
 });
 // A block opens and closes by a click or tap anywhere outside its details,
 // whose text stays free to select, and by its head's button from the
