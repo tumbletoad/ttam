@@ -122,15 +122,21 @@ impl Written {
     }
 }
 
+/// When a pass first told what one reader counted, and last.
+#[derive(Clone, Copy)]
+struct Told {
+    first_ms: u64,
+    last_ms: u64,
+}
+
 /// What the passes saw a row write.
 #[derive(Clone, Default)]
 pub(crate) struct Output {
-    /// When a pass first read the row's own records, and last.
-    first_ms: Option<u64>,
-    read_ms: Option<u64>,
-    /// A second pass read them, so they tell what is new, and one did in the
-    /// last hour.
-    counted: bool,
+    /// The reader of the row's own records. All else stands without it.
+    reader: Option<Told>,
+    /// When a pass last read them after an earlier one, so that they told
+    /// what was new, if that is in the last hour.
+    counted_ms: Option<u64>,
     /// When a pass first read them, or those of a subagent that ended.
     since_ms: Option<u64>,
     /// With what its subagents wrote that ended.
@@ -142,36 +148,34 @@ impl Output {
     /// `at_ms`. What it counted before the first time is not the row's.
     pub(crate) fn read(&mut self, written: Option<&Written>, at_ms: u64) {
         if let Some(written) = written {
-            let first_ms = self.first_ms.map_or(at_ms, |first_ms| first_ms.min(at_ms));
-            self.first_ms = Some(first_ms);
-            if let Some(read_ms) = self.read_ms {
-                self.counted = true;
+            let told = Told {
+                first_ms: self.reader.map_or(at_ms, |told| told.first_ms.min(at_ms)),
+                last_ms: at_ms,
+            };
+            if let Some(before) = self.reader.replace(told) {
+                self.counted_ms = Some(at_ms);
                 // An older record is a copy: a compaction writes calls again
                 // that the reader never saw.
-                self.parts.extend(&written.dated, first_ms);
+                self.parts.extend(&written.dated, told.first_ms);
                 // A record without a time came between the two readings.
-                self.parts.add(read_ms, at_ms, written.undated);
+                self.parts.add(before.last_ms, at_ms, written.undated);
                 if written.skipped {
                     self.parts.join(Gap::until(at_ms));
                 }
             }
-            self.read_ms = Some(at_ms);
             self.since_ms = earlier(self.since_ms, Some(at_ms));
         }
-        let read_ms = self.read_ms.map(minute);
-        self.counted &= read_ms.is_none_or(|read_ms| !is_over(read_ms, at_ms));
+        self.counted_ms = self.counted_ms.filter(|&ms| !is_over(minute(ms), at_ms));
         // The clock can have gone back.
         let stays = |from_ms, to_ms| from_ms <= at_ms && !is_over(to_ms, at_ms);
         self.parts.minutes.retain(|&at_ms, _| stays(at_ms, at_ms));
         self.parts.gaps.retain(|gap| stays(gap.from_ms, gap.to_ms));
     }
 
-    /// Go on in a new process, whose reader begins anew.
+    /// Go on with another reader, which begins anew.
     pub(crate) fn resumed(&self) -> Self {
         Self {
-            first_ms: None,
-            read_ms: None,
-            counted: false,
+            reader: None,
             ..self.clone()
         }
     }
@@ -199,7 +203,7 @@ impl Output {
 
     /// Whether the row's own records tell what it wrote.
     pub(crate) fn is_counted(&self) -> bool {
-        self.counted
+        self.counted_ms.is_some()
     }
 }
 
@@ -360,7 +364,17 @@ pub(crate) mod tests {
             assert_eq!(hour.tokens, tokens, "{passes:?}");
             assert_eq!(hour.since_ms, from_ms.or(Some(0)), "{passes:?}");
             assert_eq!(row.is_counted(), counted, "{passes:?}");
-            assert!(!row.resumed().is_counted());
+
+            // A reader that begins anew counts nothing at first, and what was
+            // counted stands for its hour, also where that is nothing.
+            let mut row = row.resumed();
+            let mut written = Written::default();
+            written.add(Some(last_ms), 900);
+            row.read(Some(&written), last_ms);
+            assert_eq!(row.hour(from_ms.unwrap_or(0)).tokens, tokens, "{passes:?}");
+            assert_eq!(row.is_counted(), counted, "{passes:?}");
+            row.read(None, last_ms + 2 * 62 * MIN);
+            assert!(!row.is_counted(), "{passes:?}");
         }
     }
 

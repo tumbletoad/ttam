@@ -400,9 +400,10 @@ of every row begins at the later pass at once.
 
 ### EndedSession
 
-A session whose row ended in the last hour. For what all sessions did in the hour, add these to the
-session rows. Subagents that ended are not listed: what they wrote is in their session's
-`output_last_hour`, here or in its row.
+A session whose row ended in the last hour. For what the sessions did in the hour, add these to the
+session rows. A T3 Code thread that waits for its delegates is in neither until it goes on or ends.
+Subagents that ended are not listed: what they wrote is in their session's `output_last_hour`, here
+or in its row.
 
 | Field | Type | Notes |
 |---|---|---|

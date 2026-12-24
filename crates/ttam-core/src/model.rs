@@ -357,8 +357,8 @@ pub struct Event {
 }
 
 /// A session whose row ended in the last hour. With the session rows these
-/// tell the whole hour. Subagents are not listed: what one wrote counts for
-/// its session.
+/// tell the hour of every session, except a T3 Code thread that waits for its
+/// delegates. Subagents are not listed: what one wrote counts for its session.
 #[derive(Debug, Clone, Serialize)]
 pub struct EndedSession {
     /// The row it had. A session that comes back in the same process has it
