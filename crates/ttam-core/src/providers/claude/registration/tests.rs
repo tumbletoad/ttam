@@ -58,6 +58,10 @@ fn shared_conversation_has_one_writer_and_one_set_of_children() {
         .unwrap();
     assert_eq!(shared.shared_with, Some(newest.key));
     assert_eq!(shared.usage.input_tokens, None);
+    let writer = format!("likely writer PID {}", newest.key.pid);
+    let mut verdicts = result.verdicts.iter();
+    let verdict = verdicts.find(|v| v.process == Some(f.process.key)).unwrap();
+    assert!(verdict.details[0].ends_with(&writer), "{verdict:?}");
     let writer = result
         .agents
         .iter()
