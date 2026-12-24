@@ -24,8 +24,9 @@ const ONCE_MAX: usize = 32;
 pub fn format_once(snapshot: &Snapshot) -> String {
     let at_ms = snapshot.captured_at_ms;
     let view = View::build(snapshot, "", at_ms);
-    let host = Some(clean(&snapshot.host)).filter(|_| !snapshot.host.trim().is_empty());
-    let host = host.map(|host| format!(" · {host}")).unwrap_or_default();
+    let named = !snapshot.host.trim().is_empty();
+    let host = named.then(|| format!(" · {}", clean(&snapshot.host)));
+    let host = host.unwrap_or_default();
     let mut lines = vec![format!("{PRODUCT_NAME}{host}"), counts_line(&view.counts())];
     lines.extend(resources_line(snapshot));
     lines.push(format!(
