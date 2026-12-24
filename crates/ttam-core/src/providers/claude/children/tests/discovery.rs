@@ -34,6 +34,39 @@ fn newer_metadata_that_keeps_changing_cannot_starve_older_children() {
     }
 }
 
+/// A running subagent and a running workflow's member stay in the table while
+/// the files of both, and of more finished children than a pass reads, keep
+/// changing.
+#[test]
+fn what_was_live_is_read_before_more_changed_files_than_a_pass_reads() {
+    let f = Fixture::new();
+    f.native("live", None, 1500, false);
+    f.workflow("running", &format!("{LAUNCHED}{}", started("child")));
+    let summary = f.session.join("workflows/run-one.json");
+    let mut collector = ClaudeCollector::new();
+    assert_eq!(f.collect(&mut collector).agents.len(), 3);
+    for pass in 1..=3 {
+        for n in 0..2 * MAX_FILES {
+            let id = format!("k{n:03}");
+            fs::write(
+                f.session.join(format!("subagents/agent-{id}.meta.json")),
+                r#"{"finished":true}"#,
+            )
+            .unwrap();
+            f.date_metadata(&id, 1_700_000_000 + pass);
+        }
+        f.date_metadata("live", 1_700_000_000 + pass);
+        fs::File::options()
+            .write(true)
+            .open(&summary)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + pass))
+            .unwrap();
+        let result = f.collect(&mut collector);
+        assert_eq!(result.agents.len(), 3, "pass {pass}");
+    }
+}
+
 #[test]
 fn a_writer_without_children_reserves_no_metadata_reads() {
     let f = Fixture::new();
