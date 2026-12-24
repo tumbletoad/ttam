@@ -198,8 +198,10 @@ For Claude, Antigravity, Cursor and Grok:
 On macOS Claude Code, the Cursor CLI and Antigravity's default home keep their sign-ins in the login
 keychain. TTAM reads them by default, through the same Apple tool the apps use.
 `[usage] keychain = false` turns that off, and `--no-keychain` for one run; `--keychain` turns it on
-for one run over the file. Off, those accounts show `⊘ sign-in not read` and say that reading is
-turned off, and TTAM can ask Claude Code for a Claude home.
+for one run over the file. Off, the Cursor and Antigravity accounts kept there show
+`⊘ sign-in not read` and say that reading is turned off. For a Claude home TTAM can still ask Claude
+Code, unless its programs are off or the home was
+[found from a running agent](#a-home-found-from-a-running-agent).
 
 | Provider | Service | Account | What it holds |
 |---|---|---|---|
@@ -227,14 +229,16 @@ turned off, and TTAM can ask Claude Code for a Claude home.
   since Claude Code would read the same item and macOS could ask again.
 - **An item the tool does not find.** It is looked for again at the usual pace, so a sign-in made
   meanwhile appears; so is an item whose content TTAM cannot make out, and one whose read TTAM
-  cancelled. The tool says "not found" also for some errors of its search, so the account shows
-  `⊘ sign-in not read` with that note, never that no sign-in is saved. For Claude, TTAM then asks
-  Claude Code.
-- **A Claude item TTAM does not read.** The item of a home that `CLAUDE_CONFIG_DIR` names has a name
-  made from that path. TTAM does not find it where Claude Code was given the path under another
-  spelling, and does not look for one where the path is not ASCII, or without a user name. A sign-in
-  so large that Claude Code splits it over more items is not read either. Claude Code answers for
-  each of these.
+  cancelled. The tool says "not found" also for some errors of its search, so TTAM says that it
+  found no sign-in, never that none is saved. Cursor and Antigravity accounts then show
+  `⊘ sign-in not read`, as does a Cursor CLI signed in with an API key ([Cursor](#cursor)). For a
+  Claude home TTAM can ask Claude Code, as with reading off.
+- **A Claude sign-in TTAM does not get at.** The item of a home that `CLAUDE_CONFIG_DIR` names has a
+  name made from that path. TTAM does not find it where Claude Code was given the path under another
+  spelling, and looks for none where the path is not ASCII, or without a user name. Of a sign-in so
+  large that Claude Code splits it over more items, TTAM reads the main one alone. Where that leaves
+  TTAM without a sign-in, it can ask Claude Code. Under another spelling Claude Code finds none
+  either, since TTAM gives it the path it knows.
 - **Who the sign-in is for.** As on the other systems: Claude's against the account file and its
   profile, Cursor's and Antigravity's by the account the first read names, which every later read
   must name too. An item has no stamp to tell that it changed, so Claude Code's answer for a home
