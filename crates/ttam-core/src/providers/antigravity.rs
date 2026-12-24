@@ -10,11 +10,13 @@ mod files;
 mod process;
 mod transcript;
 
+use super::MAX_DIAGNOSTICS;
 use super::database::Unread;
 use super::is_uuid as conversation_id;
+use crate::diagnostics::Diagnostics;
 use crate::model::{
-    Activity, Agent, Conversation, Diagnostic, Home, Missed, OwnershipResult, ProcessInfo,
-    ProcessKey, Prompt, Provider, ProviderResult, SessionOwner, Verdict, VerdictStatus,
+    Activity, Agent, Conversation, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, Prompt,
+    Provider, ProviderResult, SessionOwner, Verdict, VerdictStatus,
 };
 use databases::{Step, Summary, activity, newest_step, summaries};
 use files::Files;
@@ -93,7 +95,7 @@ impl AntigravityCollector {
         missed: &Missed,
         owners: &[SessionOwner],
     ) -> ProviderResult {
-        let mut diagnostics = Diagnostics::new(home);
+        let mut diagnostics = Diagnostics::new(source(home), MAX_DIAGNOSTICS);
         let mut out = ProviderResult::default();
         let live: HashMap<ProcessKey, &ProcessInfo> =
             processes.iter().map(|p| (p.key, p)).collect();
@@ -581,34 +583,6 @@ fn brain(home: &Path, id: &str) -> PathBuf {
 /// What names a home in a diagnostic.
 fn source(home: &Home) -> String {
     format!("antigravity:{}", home.label)
-}
-
-struct Diagnostics {
-    source: String,
-    seen: HashSet<&'static str>,
-    items: Vec<Diagnostic>,
-}
-
-impl Diagnostics {
-    fn new(home: &Home) -> Self {
-        Self {
-            source: source(home),
-            seen: HashSet::new(),
-            items: Vec::new(),
-        }
-    }
-    fn warn(&mut self, key: &'static str, message: impl Into<String>) {
-        if self.seen.insert(key) {
-            self.items
-                .push(Diagnostic::warning(&self.source, message.into()));
-        }
-    }
-    fn info(&mut self, key: &'static str, message: impl Into<String>) {
-        if self.seen.insert(key) {
-            self.items
-                .push(Diagnostic::info(&self.source, message.into()));
-        }
-    }
 }
 
 #[cfg(test)]

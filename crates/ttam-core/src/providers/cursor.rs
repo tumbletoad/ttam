@@ -11,6 +11,7 @@ use super::held::{
     HeldCollector, HeldProvider, Layout, MAX_META, Ownership, Row, Sessions, read_json, runs_in,
     text,
 };
+use super::option;
 use crate::model::{
     Activity, Diagnostic, Home, ProcessInfo, ProcessKey, Provider, ProviderResult, VerdictStatus,
     now_ms,
@@ -130,19 +131,6 @@ pub fn is_cli_script(script: &str) -> bool {
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// An option's name, without its dashes and an `=value`, and whether the
-/// value was inline.
-fn option(arg: &str) -> Option<(&str, bool)> {
-    let name = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))?;
-    if name.is_empty() {
-        return None;
-    }
-    Some(match name.split_once('=') {
-        Some((name, _)) => (name, true),
-        None => (name, false),
-    })
-}
-
 pub fn mode(args: &[String]) -> Mode {
     if !crate::platform::arguments_known(args) {
         return Mode::Unknown;
@@ -161,13 +149,13 @@ pub fn mode(args: &[String]) -> Mode {
             return Mode::Cli;
         }
         match option(arg) {
-            Some((_, true)) => {}
-            Some((name, false)) if VALUE_OPTIONS.contains(&name) => {
+            Some((_, Some(_))) => {}
+            Some((name, None)) if VALUE_OPTIONS.contains(&name) => {
                 if args.next().is_none() {
                     return Mode::Unclear;
                 }
             }
-            Some((name, false)) if OPTIONAL_VALUE.contains(&name) => {
+            Some((name, None)) if OPTIONAL_VALUE.contains(&name) => {
                 args.next_if(|next| option(next).is_none());
             }
             Some(_) => {}

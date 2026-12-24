@@ -140,8 +140,8 @@ fn invalid_values_and_empty_cache_stay_unknown() {
     assert!(percentage(f64::NAN).is_none());
     assert!(percentage(f64::INFINITY).is_none());
     assert!(percentage(-1.0).is_none());
-    assert!(timestamp("bad").is_none());
     assert!(!valid_observation(u64::MAX, now_ms()));
+    assert!(!valid_observation(0, now_ms()));
     let temp = TempDir::new().unwrap();
     let codex = home(temp.path(), "codex");
     fs::create_dir(&codex.path).unwrap();
