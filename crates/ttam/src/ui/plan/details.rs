@@ -94,15 +94,19 @@ pub(in crate::ui) fn writers(joint: &Account<'_>, s: &Snapshot) -> Option<String
             *wrote = wrote.saturating_add(session.output_last_hour);
         }
     }
-    let short = |name: &str| truncate(&line_of(name), WRITER_W);
-    let open = s.agents.iter().map(|agent| (&agent.id, short(&agent.name)));
-    let ended = s.ended_sessions.iter();
-    let ended = ended.map(|one| (&one.row_id, short(&one.name) + " (ended)"));
+    let total = all.wrote?;
+    let open = s.agents.iter().map(|agent| (&agent.id, &agent.name, ""));
+    let ended = s
+        .ended_sessions
+        .iter()
+        .map(|one| (&one.row_id, &one.name, " (ended)"));
     let mut writers: Vec<_> = open
         .chain(ended)
-        .filter_map(|(id, name)| Some((*rows.get(id.as_str())?, name)))
+        .filter_map(|(id, name, suffix)| {
+            let wrote = *rows.get(id.as_str())?;
+            Some((wrote, truncate(&line_of(name), WRITER_W) + suffix))
+        })
         .collect();
-    let total = all.wrote?;
     let share = |tokens: u64| {
         let share = tokens as f64 / total as f64;
         whole_percent((share * 100.0).round() as u128, share < 1.0)
