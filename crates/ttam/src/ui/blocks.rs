@@ -518,13 +518,13 @@ fn packed(heights: &[usize], columns: usize) -> Vec<Vec<usize>> {
 
 /// The blocks of a pane and where they stand.
 pub(super) struct PlanPane {
-    pub(super) blocks: Vec<Block>,
+    blocks: Vec<Block>,
     /// Rows per block at this width, including wrapped reasons.
     heights: Vec<usize>,
     /// The blocks of each column, from top to bottom.
     columns: Vec<Vec<usize>>,
     /// Every block's width.
-    pub(super) width: usize,
+    width: usize,
 }
 
 impl PlanPane {
