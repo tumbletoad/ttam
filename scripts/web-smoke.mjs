@@ -824,7 +824,7 @@ async function linesByKey(tab, dir) {
       for (const line of [lines[0], lines.at(-1)]) {
         await click(tab, `#${name} tr:has([id="${line}"])`);
         const clicked = await evaluate(tab, shown);
-        check(clicked.high ? clicked.start && clicked.parts[1] : clicked.parts.every(Boolean), `${width}x${height}: a click on a line of ${name} shows ${clicked.high ? "the start" : "all"} of DETAILS (${clicked.parts.join(", ")}; the row ${clicked.row})`);
+        check(clicked.high ? clicked.start && clicked.parts[0] && clicked.parts[1] : clicked.parts.every(Boolean), `${width}x${height}: a click on a line of ${name} shows ${clicked.high ? "the start" : "all"} of DETAILS (${clicked.parts.join(", ")}; the row ${clicked.row})`);
         await evaluate(tab, `document.getElementById(${JSON.stringify(line)}).focus()`);
         await press(tab, "Enter");
         const entered = await evaluate(tab, shown);
