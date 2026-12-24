@@ -269,6 +269,24 @@ export type AccountUsage = {
   readonly status: AccountStatus;
   /** The usage resets of a Claude account, a fact of its own beside its usage. null where they are not asked, and before the first read has finished while the home's sign-in check succeeds. An object can come before any request was made, when the sign-in check or the read of the sign-in failed, the sign-in is not read here, or the read asked nothing. */
   readonly reset_credits: ResetCredits | null;
+  /** What the agents of the home wrote in the last hour while it was signed in to this account, as output_last_hour of Usage counts it. When TTAM finds another account there, or one where it could tell none before, it starts over with the next minute and is null until then. When a sign-in cannot be read for a while and then names the same account as before, what was written meanwhile can be on it. null also while no session of the home is counted, while its sign-in cannot be read or names no account, and in a usage report. */
+  readonly output: AccountOutput | null;
+};
+
+export type AccountOutput = {
+  /** Output tokens of the last hour, of all sessions. */
+  readonly output_last_hour: SafeUInt;
+  /** Since when the first of them is counted, which can be before that hour. */
+  readonly output_counted_since_ms: SafeUInt;
+  /** The sessions that wrote them, the one that wrote the most first. */
+  readonly sessions: readonly SessionOutput[];
+};
+
+export type SessionOutput = {
+  /** A row of agents without a parent_row_id, or one of ended_sessions. */
+  readonly row_id: string;
+  /** What it wrote on this account in this home, with its subagents: more than 0. The row's own output_last_hour also has what they wrote elsewhere. */
+  readonly output_last_hour: SafeUInt;
 };
 
 export type ResetCredits = {
@@ -508,6 +526,8 @@ export interface Wire {
   UsageWindow: UsageWindow;
   EarlierShare: EarlierShare;
   AccountUsage: AccountUsage;
+  AccountOutput: AccountOutput;
+  SessionOutput: SessionOutput;
   ResetCredits: ResetCredits;
   Resets: Resets;
   AccountStatus: AccountStatus;

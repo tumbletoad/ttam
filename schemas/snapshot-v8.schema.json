@@ -510,7 +510,8 @@
         "source",
         "note",
         "status",
-        "reset_credits"
+        "reset_credits",
+        "output"
       ],
       "properties": {
         "provider": { "$ref": "#/$defs/Provider" },
@@ -533,7 +534,28 @@
         "reset_credits": {
           "anyOf": [{ "$ref": "#/$defs/ResetCredits" }, { "type": "null" }],
           "description": "The usage resets of a Claude account, a fact of its own beside its usage. null where they are not asked, and before the first read has finished while the home's sign-in check succeeds. An object can come before any request was made, when the sign-in check or the read of the sign-in failed, the sign-in is not read here, or the read asked nothing."
+        },
+        "output": {
+          "anyOf": [{ "$ref": "#/$defs/AccountOutput" }, { "type": "null" }],
+          "description": "What the agents of the home wrote in the last hour while it was signed in to this account, as output_last_hour of Usage counts it. When TTAM finds another account there, or one where it could tell none before, it starts over with the next minute and is null until then. When a sign-in cannot be read for a while and then names the same account as before, what was written meanwhile can be on it. null also while no session of the home is counted, while its sign-in cannot be read or names no account, and in a usage report."
         }
+      }
+    },
+    "AccountOutput": {
+      "type": "object",
+      "required": ["output_last_hour", "output_counted_since_ms", "sessions"],
+      "properties": {
+        "output_last_hour": { "$ref": "#/$defs/SafeUInt", "description": "Output tokens of the last hour, of all sessions." },
+        "output_counted_since_ms": { "$ref": "#/$defs/SafeUInt", "description": "Since when the first of them is counted, which can be before that hour." },
+        "sessions": { "type": "array", "items": { "$ref": "#/$defs/SessionOutput" }, "description": "The sessions that wrote them, the one that wrote the most first." }
+      }
+    },
+    "SessionOutput": {
+      "type": "object",
+      "required": ["row_id", "output_last_hour"],
+      "properties": {
+        "row_id": { "type": "string", "minLength": 1, "description": "A row of agents without a parent_row_id, or one of ended_sessions." },
+        "output_last_hour": { "$ref": "#/$defs/SafeUInt", "description": "What it wrote on this account in this home, with its subagents: more than 0. The row's own output_last_hour also has what they wrote elsewhere." }
       }
     },
     "ResetCredits": {

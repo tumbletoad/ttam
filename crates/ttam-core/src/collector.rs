@@ -369,6 +369,7 @@ impl Collector {
         if self.stop.load(Ordering::Relaxed) {
             return snapshot;
         }
+        self.sign_ins.begin_pass();
         let (passive, mut diagnostics) =
             self.account_usage
                 .collect(&mut self.sign_ins, &homes, &mut looks, Moment::now());
@@ -383,6 +384,16 @@ impl Collector {
         snapshot.captured_at_ms = captured;
         self.history
             .record(&mut snapshot, &written, gap, &held, &paused);
+        self.history.attribute(
+            &mut snapshot.account_usage,
+            &snapshot.agents,
+            captured,
+            |provider, home_id| {
+                let mut homes = homes[provider].iter();
+                let home = homes.find(|home| home.id(provider) == home_id)?;
+                self.sign_ins.signed_in_since(provider, home)
+            },
+        );
         snapshot.collection_ms = began.elapsed().as_millis() as u64;
         self.settling = settles(self.generation, gap, incomplete);
         self.finished = Some(Instant::now());

@@ -5,7 +5,7 @@
 use super::DEFAULT_GAP;
 use crate::homes::PassHomes;
 use crate::model::*;
-use crate::output::{Hour, Output, Written, hour_from};
+use crate::output::{Hour, Output, Written, account_from, hour_from};
 use crate::providers::t3_code::{Delegates, GRACE, Paused, Thread, Waiting, may_be_hosted};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -223,9 +223,9 @@ fn hand_on(rows: &mut HashMap<String, Seen>, stays: impl Fn(&str, &Seen) -> bool
             seen.parent = None;
             continue;
         };
-        let output = std::mem::take(&mut seen.output);
+        let (output, home) = (std::mem::take(&mut seen.output), seen.home_id.clone());
         if let Some(above) = rows.get_mut(&heir) {
-            above.output.absorb(&output);
+            above.output.absorb(&above.home_id, &output, &home);
         }
     }
 }
@@ -681,6 +681,55 @@ impl History {
                 .filter(|_| agent.activity != Activity::Unknown)
                 .and_then(|seen| seen.since_ms);
             agent.timeline = seen.map_or_else(Vec::new, |seen| seen.timeline.clone());
+        }
+    }
+
+    /// Tell each account of the pass just recorded what was written on it in
+    /// the last hour. `signed_in` says since when a home is signed in to its
+    /// account, as `SignIns::signed_in_since` does. A session is the row of
+    /// `agents` with none of them above it, or one that ended.
+    pub(crate) fn attribute(
+        &self,
+        accounts: &mut [AccountUsage],
+        agents: &[Agent],
+        at_ms: u64,
+        mut signed_in: impl FnMut(Provider, &str) -> Option<u64>,
+    ) {
+        let shown: HashSet<_> = agents.iter().map(|agent| agent.id.as_str()).collect();
+        let open = self.rows.iter().flat_map(|rows| {
+            rows.iter().filter_map(|(id, seen)| {
+                let above = ancestors(rows, id).map(|(id, _)| id);
+                let shown = std::iter::once(id.as_str())
+                    .chain(above)
+                    .filter(|id| shown.contains(id));
+                Some((shown.last()?, seen))
+            })
+        });
+        let ended = self.ended.iter().map(|(id, seen)| (id.as_str(), seen));
+        let sessions: Vec<_> = open.chain(ended).collect();
+        for account in accounts {
+            let home = account.home_id.as_str();
+            let from_ms = match signed_in(account.provider, home) {
+                None => continue,
+                Some(0) => self.hour_from_ms,
+                Some(since_ms) => {
+                    let outputs = sessions.iter().map(|(_, seen)| &seen.output);
+                    account_from(outputs, since_ms).max(self.hour_from_ms)
+                }
+            };
+            let hours = sessions
+                .iter()
+                .map(|&(id, seen)| (id, seen.output.hour_of(&seen.home_id, home, from_ms)));
+            let since_ms = hours.clone().filter_map(|(_, hour)| hour.since_ms).min();
+            let Some(since_ms) = since_ms.filter(|&since_ms| since_ms <= at_ms) else {
+                continue;
+            };
+            let output = AccountOutput::new(hours.map(|(id, hour)| (id, hour.tokens)), since_ms);
+            // No tokens at all is no zero while no session of the home is counted.
+            let counted = |seen: &Seen| seen.home_id == home && seen.output.is_counted();
+            account.output = (output.output_last_hour > 0
+                || sessions.iter().any(|(_, seen)| counted(seen)))
+            .then_some(output);
         }
     }
 

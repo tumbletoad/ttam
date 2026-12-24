@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, panic, time::Duration};
 use ttam_core::demo::{FROZEN_NOW_MS as NOW, HOME, snapshot_at, wide_at};
 use ttam_core::model::{
-    AccountUsage, Activity, Agent, EventKind, Liveness, ProcessKey, Provider, ResourceUsage,
-    Snapshot, TurnFailure, UsageWindow,
+    AccountOutput, AccountUsage, Activity, Agent, EventKind, Liveness, ProcessKey, Provider,
+    ResourceUsage, SessionOutput, Snapshot, TurnFailure, UsageWindow,
 };
 
 const FIXTURE: &str = "crates/ttam/tests/fixtures/web/cells.json";
@@ -280,17 +280,23 @@ fn group_usage(accounts: &[Account<'_>], home_id: &str, at_ms: u64, t: Theme) ->
 
 /// The `U` panel's lines of an account before they are fitted: a line of
 /// its own without a label, else its label and segments.
-fn details_of(account: &Account<'_>, at_ms: u64, t: Theme) -> Vec<Value> {
-    plan::account_details(account, at_ms, t, &plan::absolute_utc)
-        .into_iter()
-        .map(|detail| match detail {
-            plan::Detail::Own(segs) => json!([null, segs_value(&segs, t)]),
-            plan::Detail::Cut(label, segs) => json!([label, segs_value(&segs, t)]),
-            plan::Detail::Field(label, text, role) => {
-                json!([label, segs_value(&[seg(text, t.s(role))], t)])
-            }
-        })
-        .collect()
+fn details_of(account: &Account<'_>, s: &Snapshot, at_ms: u64, t: Theme) -> Vec<Value> {
+    plan::account_details(
+        account,
+        plan::writers(account, s),
+        at_ms,
+        t,
+        &plan::absolute_utc,
+    )
+    .into_iter()
+    .map(|detail| match detail {
+        plan::Detail::Own(segs) => json!([null, segs_value(&segs, t)]),
+        plan::Detail::Cut(label, segs) => json!([label, segs_value(&segs, t)]),
+        plan::Detail::Field(label, text, role) => {
+            json!([label, segs_value(&[seg(text, t.s(role))], t)])
+        }
+    })
+    .collect()
 }
 
 /// What each block of PLAN says before it is fitted to a width: its head's
@@ -323,7 +329,7 @@ fn plan_blocks(s: &Snapshot, at_ms: u64, t: Theme) -> Vec<Value> {
                 "own": block.own,
                 "extras": block.extras.iter().map(|item| segs_value(item, t)).collect::<Vec<_>>(),
                 "reason": block.reason,
-                "details": details_of(account, at_ms, t),
+                "details": details_of(account, s, at_ms, t),
             })
         })
         .collect()
@@ -582,6 +588,60 @@ fn worked() -> Snapshot {
     s.agents[8].parent_id = Some(s.agents[9].id.clone());
     s.agents[9].parent_id = Some(s.agents[8].id.clone());
     s.ended_sessions = ended.into_iter().enumerate().map(session).collect();
+    s
+}
+
+/// Accounts and who wrote on them: one with three homes, of which one is not
+/// counted, and more sessions than are named, one with the most that are, of which three wrote the same, one
+/// on which nothing was written, one where that is not counted, and one with a
+/// session that is only on it with a part.
+fn written() -> Snapshot {
+    let mut s = worked();
+    s.agents[0].name = " A name\u{7}that is cut, with 漢字漢字 ".into();
+    s.ended_sessions[0].name = "\u{85}ended long ago in a home".into();
+    s.agents[3].name = "zeta, last by name".into();
+    let open = s.agents.iter().map(|agent| agent.id.clone());
+    let ended = s.ended_sessions.iter().map(|one| one.row_id.clone());
+    let (open, ended): (Vec<_>, Vec<_>) = (open.collect(), ended.collect());
+    let output = |minutes: u64, wrote: &[(&String, u64)]| {
+        let sessions: Vec<_> = wrote
+            .iter()
+            .map(|&(id, tokens)| SessionOutput {
+                row_id: id.clone(),
+                output_last_hour: tokens,
+            })
+            .collect();
+        Some(AccountOutput {
+            output_last_hour: wrote.iter().map(|(_, tokens)| tokens).sum(),
+            output_counted_since_ms: NOW - minutes * 60_000,
+            sessions,
+        })
+    };
+    let first = [(&open[0], 52_300), (&open[1], 90), (&ended[0], 7)];
+    let second = [(&ended[1], 9_000), (&ended[2], 400), (&open[0], 400)];
+    let four = [
+        (&open[3], 40),
+        (&open[4], 40),
+        (&ended[3], 40),
+        (&open[5], 2),
+    ];
+    let template = &s.account_usage[0];
+    let account = |home: &str, same: Option<&str>, output| AccountUsage {
+        home_id: home.into(),
+        profile: home.into(),
+        same_account: same.map(Into::into),
+        output,
+        ..template.clone()
+    };
+    s.account_usage = vec![
+        account("one", Some("one"), output(300, &first)),
+        account("another", Some("one"), output(20, &second)),
+        account("a third", Some("one"), None),
+        account("four", None, output(50, &four)),
+        account("nothing", None, output(5, &[])),
+        account("uncounted", None, None),
+        account("borrowed", None, output(59, &[(&open[0], 1_234)])),
+    ];
     s
 }
 
@@ -1255,6 +1315,7 @@ fn account(
         note: None,
         status: ttam_core::model::AccountStatus::default(),
         reset_credits: None,
+        output: None,
         sign_in: None,
     }
 }
@@ -1822,6 +1883,7 @@ fn snapshots() -> Vec<(&'static str, Snapshot)> {
         ("resolved", resolved()),
         ("every provider", every_provider()),
         ("hosts", hosts()),
+        ("written", written()),
     ]);
     named
 }
@@ -1890,6 +1952,7 @@ fn cases() -> Vec<Case> {
         case("resolved", "resolved", NOW, 0),
         case("every provider", "every provider", NOW, 0),
         case("hosts", "hosts", NOW, 0),
+        case("written", "written", NOW, 0),
         filtered("a filter that finds sessions and subagents", "gpt WORKING"),
         filtered("a filter that finds subagents alone", "haiku low scout"),
         filtered("a filter that finds nothing", "zz"),

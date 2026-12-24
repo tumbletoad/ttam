@@ -453,6 +453,7 @@ fn empty(provider: Provider, home: &Home) -> AccountUsage {
         note: Some(NO_READING.into()),
         status: AccountStatus::default(),
         reset_credits: None,
+        output: None,
         sign_in: None,
     }
 }

@@ -331,7 +331,7 @@ impl Together {
         self.unsure |= time_in(hour, Shown::Unknown) > 0;
     }
 
-    fn add_tokens(&mut self, tokens: Option<u64>, since_ms: Option<u64>, end: u64) {
+    pub(super) fn add_tokens(&mut self, tokens: Option<u64>, since_ms: Option<u64>, end: u64) {
         if let Some(tokens) = tokens {
             self.wrote = Some(tokens.saturating_add(self.wrote.unwrap_or(0)));
             let since = since_ms.unwrap_or(end);

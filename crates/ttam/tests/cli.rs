@@ -261,7 +261,10 @@ fn usage_prints_a_block_per_account_and_a_versioned_report() {
         assert!(output.status.success());
         let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         schema_check::Schemas::load().assert_valid(schema_check::USAGE, None, &value);
-        assert_eq!(value["account_usage"].as_array().unwrap().len(), 4);
+        let accounts = value["account_usage"].as_array().unwrap();
+        assert_eq!(accounts.len(), 4);
+        // The report has no sessions that a session's part could name.
+        assert!(accounts.iter().all(|account| account["output"].is_null()));
         assert_eq!(value["homes"].as_array().unwrap().len(), 4);
     }
 }

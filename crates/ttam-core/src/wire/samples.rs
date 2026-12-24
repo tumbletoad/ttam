@@ -235,6 +235,7 @@ fn add_unknown_provider(s: &mut Snapshot) {
         note: None,
         status: AccountStatus::default(),
         reset_credits: None,
+        output: None,
         sign_in: None,
     });
     s.homes.push(home);
@@ -947,6 +948,14 @@ fn no_integer_in_the_output_exceeds_the_javascript_safe_range() {
     }
     for usage in &mut s.account_usage {
         usage.observed_at_ms = Some(u64::MAX);
+        usage.output = Some(AccountOutput {
+            output_last_hour: u64::MAX,
+            output_counted_since_ms: u64::MAX,
+            sessions: vec![SessionOutput {
+                row_id: "session".into(),
+                output_last_hour: u64::MAX,
+            }],
+        });
         for window in &mut usage.windows {
             window.window_minutes = Some(u64::MAX);
             window.resets_at_ms = Some(u64::MAX);

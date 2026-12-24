@@ -840,7 +840,8 @@ export const documents = {
           "source",
           "note",
           "status",
-          "reset_credits"
+          "reset_credits",
+          "output"
         ],
         "properties": {
           "provider": {
@@ -894,6 +895,54 @@ export const documents = {
                 "type": "null"
               }
             ]
+          },
+          "output": {
+            "anyOf": [
+              {
+                "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/AccountOutput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AccountOutput": {
+        "type": "object",
+        "required": [
+          "output_last_hour",
+          "output_counted_since_ms",
+          "sessions"
+        ],
+        "properties": {
+          "output_last_hour": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SafeUInt"
+          },
+          "output_counted_since_ms": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SafeUInt"
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SessionOutput"
+            }
+          }
+        }
+      },
+      "SessionOutput": {
+        "type": "object",
+        "required": [
+          "row_id",
+          "output_last_hour"
+        ],
+        "properties": {
+          "row_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "output_last_hour": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SafeUInt"
           }
         }
       },
@@ -1512,6 +1561,8 @@ export const refs = {
   "UsageWindow": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/UsageWindow",
   "EarlierShare": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/EarlierShare",
   "AccountUsage": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/AccountUsage",
+  "AccountOutput": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/AccountOutput",
+  "SessionOutput": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SessionOutput",
   "ResetCredits": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/ResetCredits",
   "Resets": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Resets",
   "AccountStatus": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/AccountStatus",
