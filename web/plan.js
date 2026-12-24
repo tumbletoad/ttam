@@ -178,7 +178,7 @@ function usageShare(percent, digits) {
   return `${text}%`;
 }
 
-/** The period a reached limit's reason names (crates/ttam-core/src/model.rs, Period::named_by). @param {string} reason @returns {Period | null} */
+/** The period a reached limit's reason names (crates/ttam-core/src/model/window.rs, Period::named_by). @param {string} reason @returns {Period | null} */
 function periodNamed(reason) {
   const words = asciiLower(trim(reason));
   const named = words.endsWith("_limit") ? words.slice(0, -"_limit".length) : words;
@@ -434,7 +434,7 @@ function wholeShare(share) {
   return percent === "0" ? "under 1%" : percent === "100" ? "over 99%" : `${percent}%`;
 }
 
-/** What floating point can add to the difference of two shares (crates/ttam-core/src/model.rs, SHARE_ERROR). */
+/** What floating point can add to the difference of two shares (crates/ttam-core/src/model/window.rs, SHARE_ERROR). */
 const SHARE_ERROR = 1e-6;
 
 /**

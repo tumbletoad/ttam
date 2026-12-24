@@ -29,7 +29,7 @@ provider is added only as far as its sessions and limits can be observed truthfu
 - `colour`: dark, light and ANSI values distinct from every other provider and state, and a
   letter for the golden frames' style maps.
 
-Discovery (`homes.rs`) and the app's configuration tables (`crates/ttam/src/config.rs`) are built
+Discovery (`homes.rs`) and the app's configuration tables (`crates/ttam/src/config/parse.rs`) are built
 from the specs and need nothing more.
 
 ## 2. Sessions

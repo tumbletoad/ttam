@@ -138,12 +138,16 @@ fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, between: Between) -> Ve
     // The clock can have gone back.
     timeline.retain(|stretch| stretch.since_ms <= at_ms);
     let started_ms = seen.started_ms.filter(|&at| at <= at_ms).unwrap_or(0);
-    if let Between::Calls { read_ms, next_ms } = between {
-        // If the first question or error appeared at the scan itself, keep
-        // that observed millisecond. Adjacent ones leave no unknown time.
-        let next_ms = next_ms.max(started_ms);
+    // When what the scan at `read_ms` saw is no longer known. A state that
+    // began at that scan keeps the millisecond.
+    let known_until = |read_ms| {
         let point = timeline.last().is_some_and(|s| s.since_ms == read_ms);
-        let end_ms = read_ms + u64::from(point);
+        read_ms + u64::from(point)
+    };
+    if let Between::Calls { read_ms, next_ms } = between {
+        // Adjacent questions or errors leave no unknown time.
+        let next_ms = next_ms.max(started_ms);
+        let end_ms = known_until(read_ms);
         if end_ms < next_ms {
             begin(&mut timeline, Activity::Unknown, end_ms);
         }
@@ -151,7 +155,8 @@ fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, between: Between) -> Ve
     } else {
         let read_ms = old.map(|old| old.read_ms.min(at_ms));
         if let Some(read_ms) = read_ms.filter(|_| matches!(between, Between::Gap)) {
-            begin(&mut timeline, Activity::Unknown, read_ms);
+            let end_ms = known_until(read_ms);
+            begin(&mut timeline, Activity::Unknown, end_ms);
         }
         // A row's first state can have begun before the first pass that read
         // it, though not before its agent started.
