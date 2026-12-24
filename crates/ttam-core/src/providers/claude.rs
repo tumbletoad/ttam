@@ -4726,7 +4726,7 @@ struct Message {
 #[derive(Default)]
 struct ToolContent {
     last_tool: Option<String>,
-    /// A command that Claude Code runs itself, or its output.
+    /// A command that Claude Code or its shell runs, or the output of one.
     command: bool,
 }
 impl<'de> Deserialize<'de> for ToolContent {
@@ -4739,7 +4739,7 @@ impl<'de> Deserialize<'de> for ToolContent {
             }
             fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Self::Value, E> {
                 Ok(ToolContent {
-                    command: ["<command-name>", "<local-command-"]
+                    command: ["<command-name>", "<local-command-", "<bash-"]
                         .iter()
                         .any(|tag| text.starts_with(tag)),
                     ..ToolContent::default()
@@ -9836,6 +9836,8 @@ mod tests {
             ),
             ("", "<command-name>/synthetic</command-name>"),
             ("", "<local-command-stdout>synthetic</local-command-stdout>"),
+            ("", "<bash-input>synthetic</bash-input>"),
+            ("", "<bash-stdout>synthetic</bash-stdout>"),
             ("\"isMeta\":true,", "synthetic"),
         ] {
             let record = format!(

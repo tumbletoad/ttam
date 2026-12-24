@@ -125,6 +125,9 @@ Claude Code 2.1.330:
   `billing_error` for a credit that is used up and `oauth_org_not_allowed`. After a limit of the plan
   it can open its `/rate-limit-options` menu on its own, which then writes the records of a command
   (public reports, not observed).
+- A `!` command writes a `user` record that starts with `<bash-input>` and one that starts with
+  `<bash-stdout>`. Then the model is asked and its answer or error follows, but not where
+  `respondToBashCommands` is `false` (2.1.357 with an invented server, Windows 11, 2026-12-24).
 - A process started with `--no-session-persistence` keeps no transcript; `/clear` is allowed in
   print mode with stream-json input, so such a process too can give itself another session (read in
   its program text, 2026-11-24).
