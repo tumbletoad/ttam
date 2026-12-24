@@ -1,7 +1,8 @@
 use super::*;
-use crate::model::{ProcessKey, RowKind};
+use crate::model::{Activity, Agent, ProcessKey, Prompt, RowKind};
 use crate::providers::database;
 use rusqlite::{Connection, params};
+use std::collections::HashSet;
 use std::fs;
 use tempfile::TempDir;
 
@@ -90,6 +91,14 @@ impl Fixture {
     pub(super) fn collect(&self, ids: &[&str]) -> ProviderResult {
         let owners: Vec<_> = ids.iter().map(|id| self.owner(id)).collect();
         CodexCollector::new().collect(&self.home, std::slice::from_ref(&self.process), &owners)
+    }
+
+    /// The same in a pass whose time budget is gone when it begins.
+    fn collect_late(&self, ids: &[&str]) -> ProviderResult {
+        let owners: Vec<_> = ids.iter().map(|id| self.owner(id)).collect();
+        let mut collector = CodexCollector::new();
+        collector.budget = Some(Duration::ZERO);
+        collector.collect(&self.home, std::slice::from_ref(&self.process), &owners)
     }
 }
 
@@ -246,6 +255,14 @@ fn a_thread_with_no_prompt_seen_names_what_each_source_showed() {
             "turn history: shows no turn",
             "rollout: not read (no rollout path is known)",
         ]
+    );
+    assert_eq!(
+        fixture.collect_late(&["solo"]).agents[0].prompt,
+        Prompt::NotSeen(vec![
+            "state database: not read (it could not be read this pass)".into(),
+            "turn history: not read (it could not be read this pass)".into(),
+            "rollout: not looked at".into(),
+        ])
     );
     fixture
         .history
@@ -568,13 +585,7 @@ fn a_skipped_parent_read_keeps_a_lone_thread_from_being_killed() {
     // The time budget ran out before the row's metadata was read.
     let fixture = Fixture::new();
     fixture.thread("solo");
-    let mut collector = CodexCollector::new();
-    collector.budget = Some(Duration::ZERO);
-    let result = collector.collect(
-        &fixture.home,
-        std::slice::from_ref(&fixture.process),
-        &[fixture.owner("solo")],
-    );
+    let result = fixture.collect_late(&["solo"]);
     assert!(
         result.agents[0]
             .notes
