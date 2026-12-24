@@ -580,8 +580,9 @@ impl Cursor {
         self.agents.is_some()
     }
 
-    pub(super) fn back(&mut self) {
-        self.agents = None;
+    /// From a host's agents to the list, if they are open.
+    pub(super) fn back(&mut self) -> bool {
+        self.agents.take().is_some()
     }
 
     fn host(&self, view: &View<'_>) -> Option<ProcessKey> {
