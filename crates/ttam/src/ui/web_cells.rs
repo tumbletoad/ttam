@@ -21,7 +21,10 @@ use super::{
     session::detail_sections,
     stale_after,
     summary::summary,
-    table::{Piece, cell, column_header, group_heading, host_line},
+    table::{
+        cell, column_header,
+        groups::{Piece, group_heading, host_line},
+    },
     text::{
         Align, Seg, age, bytes, clean, cpu_text, gw, no_sessions, out_tokens, percent, seg,
         short_path, tokens, truncate, tw,
