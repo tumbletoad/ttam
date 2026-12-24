@@ -154,10 +154,8 @@ fn surface(process: &ProcessInfo) -> Result<(String, String), &'static str> {
 }
 
 fn text(value: &str) -> Option<String> {
-    let value: String = crate::model::clean_text(value.trim())
-        .chars()
-        .take(MAX_TEXT)
-        .collect();
+    let value = crate::model::clean_text(value);
+    let value: String = value.trim().chars().take(MAX_TEXT).collect();
     (!value.is_empty()).then_some(value)
 }
 
@@ -220,11 +218,8 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 struct Event {
     #[serde(rename = "type")]
     kind: String,
-    #[serde(default, deserialize_with = "lenient")]
     ts: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
     phase: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
     model_id: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     tool_name: Option<String>,
@@ -1173,7 +1168,7 @@ mod tests {
         for (name, tool) in [
             (json!("run_terminal_command"), Some("run_terminal_command")),
             (json!(null), None),
-            (json!(" "), None),
+            (json!(" \u{0}"), None),
             (json!({ "unexpected": 1 }), None),
         ] {
             let mut all = turn(MODEL, Some("streaming_text"), TS);
@@ -1279,6 +1274,8 @@ mod tests {
             "2026-11-24T08:01:00.000Z",
         ));
         all.extend([
+            // Nothing says which process this is of.
+            json!({"ts": 1_795_507_260_000_u64, "type": "permission_requested"}),
             json!({"ts": resumed_at, "type": "mcp_config_resolved", "servers": [], "disabled": []}),
             json!({"ts": resumed_at, "type": "mcp_init_completed", "total_servers": 0}),
         ]);
