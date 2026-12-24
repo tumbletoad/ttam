@@ -1353,7 +1353,7 @@ impl ClaudeCollector {
         budget: &mut Budget,
         tally: &mut Tally,
         out: &mut ProviderResult,
-    ) -> Option<Reader> {
+    ) -> Option<NativeChild> {
         let NativeUnit {
             path,
             id,
@@ -1404,7 +1404,7 @@ impl ClaudeCollector {
             ));
             return None;
         }
-        Some(Reader::Native(NativeChild { path, id, meta }))
+        Some(NativeChild { path, id, meta })
     }
 
     fn native_child(
@@ -1709,26 +1709,94 @@ impl ClaudeCollector {
         budget: &mut Budget,
         tally: &mut Tally,
         out: &mut ProviderResult,
-    ) -> Vec<(usize, Reader)> {
+    ) -> Readers {
         let limit = budget.remaining / 2;
         let mut reserve = 0;
-        let mut readers = Vec::new();
+        let mut readers = Readers::default();
         while let Some(unit) = units.pop_front_if(|unit| {
             readers.is_empty() || unit.read_len() <= budget.remaining.saturating_sub(reserve)
         }) {
-            let reader = match unit {
-                Unit::Native(child) => self.native_metadata(root, child, budget, tally, out),
-                Unit::Run(run) => self.run_metadata(root, run, budget, tally, out),
-            };
-            if let Some(reader) = reader {
-                let kind = reader.kind();
-                reserve = limit.min(reserve.max(kind.limit()));
-                let competing = !readers.is_empty() || !units.is_empty();
-                let bytes = kind.demand(self.turn == 1 && competing, || reader.path());
-                readers.push((bytes, reader));
+            match unit {
+                Unit::Native(child) => {
+                    if let Some(child) = self.native_metadata(root, child, budget, tally, out) {
+                        readers.native.push(child);
+                        reserve = reserve.max(StreamKind::Transcript.limit()).min(limit);
+                    }
+                }
+                Unit::Run(run) => {
+                    if let Some(run) = self.run_metadata(root, run, budget, tally, out) {
+                        readers.runs.push(run);
+                        reserve = reserve.max(StreamKind::Journal.limit()).min(limit);
+                    }
+                }
             }
         }
         readers
+    }
+
+    /// For scheduling only. The reader checks the file and cursor again.
+    /// On later passes a cached cursor can tell us what it didn't finish
+    /// without another metadata lookup on every file.
+    fn backlog(&self, path: &Path) -> u64 {
+        if self.turn == 1 {
+            fs::symlink_metadata(path).map_or(0, |m| m.len())
+        } else {
+            self.streams.get(path).map_or(0, |s| {
+                s.previous_len
+                    .saturating_sub(s.offset)
+                    .saturating_add(s.tail.bytes.len() as u64)
+            })
+        }
+    }
+
+    /// A journal's size says nothing about the number or size of the logs
+    /// it opens. Learn every member in the batch before reading any log.
+    fn transcripts<'a>(
+        &mut self,
+        root: &Root,
+        readers: &'a mut Readers,
+        budget: &mut Budget,
+        tally: &mut Tally,
+        out: &mut ProviderResult,
+    ) -> Vec<ChildLog<'a>> {
+        let mut logs: Vec<_> = readers.native.drain(..).map(ChildLog::Native).collect();
+        let first = self.turn == 1;
+        let count = readers.runs.len();
+        let mut runs: Vec<_> = readers
+            .runs
+            .iter()
+            .map(|run| {
+                let bytes = if count > 1 || !logs.is_empty() {
+                    self.backlog(&run.journal())
+                } else {
+                    0
+                };
+                (bytes, run)
+            })
+            .collect();
+        if first {
+            runs.sort_by_key(|(bytes, _)| *bytes);
+        }
+        for (i, (bytes, run)) in runs.into_iter().enumerate() {
+            let remaining = budget.remaining;
+            // A partial journal verifies no one. Finish those that fit
+            // before sharing the rest with logs and future scans.
+            let reserve = logs
+                .len()
+                .saturating_mul(StreamKind::Transcript.limit())
+                .min(remaining / 2);
+            let equal = (remaining - reserve) / (count - i);
+            let given = if bytes < remaining as u64 && bytes <= StreamKind::Journal.limit() as u64 {
+                (bytes as usize).max(equal)
+            } else {
+                equal
+            };
+            let mut part = budget.part(given);
+            let members = self.open_members(root, run, &mut part, tally, out);
+            budget.settle(given, part);
+            logs.extend(members.into_iter().map(ChildLog::Member));
+        }
+        logs
     }
 
     /// Check possibly live children first. Once we have observations, protect
@@ -1771,33 +1839,38 @@ impl ClaudeCollector {
             let mut group = budget.part(bytes);
             let mut units = VecDeque::from(units);
             while !units.is_empty() {
-                let before_metadata = group.remaining;
-                let readers = self.readers(root, &mut units, &mut group, &mut tally, out);
+                let mut readers = self.readers(root, &mut units, &mut group, &mut tally, out);
                 let pending = units
                     .iter()
                     .filter(|unit| unit.needs_read())
                     .take(group.files_left)
                     .map(Unit::read_len)
                     .sum();
-                share_openings(
-                    readers,
-                    first,
-                    &mut group,
-                    pending,
-                    before_metadata,
-                    |reader, share| match reader {
-                        Reader::Native(child) => {
-                            if let Some(candidate) =
-                                self.native_child(home, root, child, share, out)
-                            {
-                                candidates.push(candidate);
-                            }
-                        }
-                        Reader::Run(run) => {
-                            self.run_unit(home, root, run, share, &mut tally, out, candidates);
-                        }
-                    },
-                );
+                let logs = self.transcripts(root, &mut readers, &mut group, &mut tally, out);
+                let competing = logs.len() > 1 || pending > 0;
+                let requests = logs
+                    .into_iter()
+                    .map(|log| {
+                        let bytes = if competing {
+                            self.backlog(&log.path())
+                        } else {
+                            0
+                        };
+                        let plan = ReadPlan::transcript(bytes, StreamKind::Transcript.limit());
+                        (plan, log)
+                    })
+                    .collect();
+                share_logs(requests, first, &mut group, pending, |log, share| {
+                    let child = match log {
+                        ChildLog::Native(child) => self.native_child(home, root, child, share, out),
+                        ChildLog::Member(member) => self
+                            .member(home, root, member, share, out)
+                            .filter(|c| !candidates.iter().any(|other| other.key == c.key)),
+                    };
+                    if let Some(child) = child {
+                        candidates.push(child);
+                    }
+                });
             }
             budget.settle(bytes, group);
         }
@@ -1878,7 +1951,7 @@ impl ClaudeCollector {
         budget: &mut Budget,
         tally: &mut Tally,
         out: &mut ProviderResult,
-    ) -> Option<Reader> {
+    ) -> Option<WorkflowRun> {
         let RunUnit {
             run,
             dir,
@@ -1968,28 +2041,23 @@ impl ClaudeCollector {
         } else {
             None
         };
-        Some(Reader::Run(WorkflowRun {
+        Some(WorkflowRun {
             run,
             dir,
             summary_path,
             summary,
-        }))
+        })
     }
 
-    /// Read the journal first, then share what remains among open members.
-    /// A member needs a start without a matching result and a
-    /// transcript whose original header names this session and agent.
-    #[allow(clippy::too_many_arguments)]
-    fn run_unit(
+    /// A complete journal must still have a start without a matching result.
+    fn open_members<'a>(
         &mut self,
-        home: &Home,
         root: &Root,
-        unit: WorkflowRun,
+        unit: &'a WorkflowRun,
         budget: &mut Budget,
         tally: &mut Tally,
         out: &mut ProviderResult,
-        candidates: &mut Vec<Candidate>,
-    ) {
+    ) -> Vec<Member<'a>> {
         let WorkflowRun {
             run,
             dir,
@@ -1998,11 +2066,10 @@ impl ClaudeCollector {
         } = unit;
         // Possibly live: rechecked every cycle until it ends.
         self.track(dir.clone(), out);
-        let generation = self.generation;
         let journal = self.scan(
-            &dir.join("journal.jsonl"),
+            &unit.journal(),
             StreamKind::Journal,
-            generation,
+            self.generation,
             budget,
             out,
         );
@@ -2013,73 +2080,50 @@ impl ClaudeCollector {
             );
             out.verdict(run_verdict(
                 root,
-                &run,
+                run,
                 summary.is_some(),
                 VerdictStatus::Unknown,
                 "workflow journal is missing, unreadable, truncated, invalid or not caught up",
             ));
-            return;
+            return Vec::new();
         }
         if journal.open.is_empty() {
             if summary.is_none() {
                 tally.settled += 1;
             }
-            return;
+            return Vec::new();
         }
         // A run without a summary may have ended while its journal was read.
-        if summary.is_none() && absent(&summary_path) != Some(true) {
-            return;
+        if summary.is_none() && absent(summary_path) != Some(true) {
+            return Vec::new();
         }
-        // Only a complete journal tells us which member logs to budget.
-        let first = self.turn == 1;
-        let competing = first && journal.open.len() > 1;
         let mut members: Vec<_> = journal
             .open
             .into_iter()
-            .filter(|((_, id), _)| safe_id(id))
-            .map(|((_, id), event)| {
-                let bytes = StreamKind::Transcript
-                    .demand(competing, || dir.join(format!("agent-{id}.jsonl")));
-                (bytes, (id, event))
-            })
+            .filter_map(|((_, id), event)| Member::open(unit, id, event))
             .collect();
-        members.sort_by(|(_, (a, _)), (_, (b, _))| a.cmp(b));
-        share_bytes(members, first, budget, 0, |(id, event), share| {
-            let candidate = self.member(
-                home,
-                root,
-                &run,
-                &dir,
-                summary.as_ref(),
-                id,
-                event,
-                generation,
-                share,
-                out,
-            );
-            if let Some(candidate) = candidate
-                && !candidates.iter().any(|c| c.key == candidate.key)
-            {
-                candidates.push(candidate);
-            }
-        });
+        members.sort_by(|a, b| a.id.cmp(&b.id));
+        members
     }
 
-    /// One open member of a run, within its part of the run's share.
-    #[allow(clippy::too_many_arguments)]
+    /// One member verified by a complete journal and its original header.
     fn member(
         &mut self,
         home: &Home,
         root: &Root,
-        run: &str,
-        dir: &Path,
-        summary: Option<&Workflow>,
-        id: String,
-        event: StartEvent,
-        generation: u64,
+        member: Member<'_>,
         budget: &mut Budget,
         out: &mut ProviderResult,
     ) -> Option<Candidate> {
+        let transcript = member.transcript();
+        let Member {
+            run,
+            id,
+            label,
+            progress,
+            reported_start,
+        } = member;
+        let (run, summary) = (run.run.as_str(), run.summary.as_ref());
         let verdict = |status: VerdictStatus, reason: &str| {
             Verdict::new(Provider::Claude, "workflow member", status, reason)
                 .process(root.process.key)
@@ -2090,30 +2134,13 @@ impl ClaudeCollector {
                     format!("member {run}/{id} (run has no summary)")
                 })
         };
-        // With a summary, the member's start comes from its progress item.
-        let progress = summary.and_then(|s| {
-            s.progress
-                .iter()
-                .find(|p| p.agent_id.as_deref() == Some(id.as_str()))
-        });
-        if progress.is_some_and(|p| terminal(&p.state)) {
-            return None;
-        }
-        let summary_start = summary.and_then(|s| s.start_time.as_ref().and_then(Scalar::timestamp));
-        let reported_start = summary_start.map(|start| {
-            progress
-                .and_then(|p| p.started_at.as_ref())
-                .and_then(Scalar::timestamp)
-                .or(event.at)
-                .unwrap_or(start)
-        });
-        if let (Some(start), Some(member_start)) = (summary_start, reported_start)
-            && member_start < start
-        {
-            return None;
-        }
-        let transcript = dir.join(format!("agent-{id}.jsonl"));
-        let data = self.scan(&transcript, StreamKind::Transcript, generation, budget, out);
+        let data = self.scan(
+            &transcript,
+            StreamKind::Transcript,
+            self.generation,
+            budget,
+            out,
+        );
         let header = data.first_at.filter(|_| {
             data.session.as_deref() == Some(&root.session) && data.agent_id.as_deref() == Some(&id)
         });
@@ -2167,9 +2194,7 @@ impl ClaudeCollector {
             },
         );
         self.bind_child_output(&transcript, &agent);
-        agent.name = event
-            .label
-            .unwrap_or_else(|| format!("Workflow agent {id}"));
+        agent.name = label.unwrap_or_else(|| format!("Workflow agent {id}"));
         if let Some(summary) = summary {
             agent.model = progress
                 .and_then(|p| p.model.clone())
@@ -2247,104 +2272,129 @@ fn hold_interrupted_children(
 
 /// The metadata has ruled out history. A transcript or journal must still
 /// verify each candidate before a row can be shown.
-enum Reader {
-    Native(NativeChild),
-    Run(WorkflowRun),
+#[derive(Default)]
+struct Readers {
+    native: Vec<NativeChild>,
+    runs: Vec<WorkflowRun>,
 }
 
-impl Reader {
-    fn kind(&self) -> StreamKind {
-        match self {
-            Self::Native(_) => StreamKind::Transcript,
-            Self::Run(_) => StreamKind::Journal,
+impl Readers {
+    fn is_empty(&self) -> bool {
+        self.native.is_empty() && self.runs.is_empty()
+    }
+}
+
+enum ChildLog<'a> {
+    Native(NativeChild),
+    Member(Member<'a>),
+}
+
+struct Member<'a> {
+    run: &'a WorkflowRun,
+    id: String,
+    label: Option<String>,
+    progress: Option<&'a Progress>,
+    reported_start: Option<u64>,
+}
+
+impl<'a> Member<'a> {
+    /// A summary can close a member before its journal has a result.
+    /// Drop it before looking up or reserving bytes for its transcript.
+    fn open(run: &'a WorkflowRun, id: String, event: StartEvent) -> Option<Self> {
+        if !safe_id(&id) {
+            return None;
         }
+        let summary = run.summary.as_ref();
+        // With a summary, the member's start comes from its progress item.
+        let progress = summary.and_then(|s| {
+            s.progress
+                .iter()
+                .find(|p| p.agent_id.as_deref() == Some(id.as_str()))
+        });
+        if progress.is_some_and(|p| terminal(&p.state)) {
+            return None;
+        }
+        let summary_start = summary.and_then(|s| s.start_time.as_ref().and_then(Scalar::timestamp));
+        let reported_start = summary_start.map(|start| {
+            progress
+                .and_then(|p| p.started_at.as_ref())
+                .and_then(Scalar::timestamp)
+                .or(event.at)
+                .unwrap_or(start)
+        });
+        if let (Some(start), Some(member_start)) = (summary_start, reported_start)
+            && member_start < start
+        {
+            return None;
+        }
+        Some(Self {
+            run,
+            id,
+            label: event.label,
+            progress,
+            reported_start,
+        })
     }
 
+    fn transcript(&self) -> PathBuf {
+        self.run.dir.join(format!("agent-{}.jsonl", self.id))
+    }
+}
+
+impl ChildLog<'_> {
     fn path(&self) -> PathBuf {
         match self {
             Self::Native(child) => child.transcript(),
-            Self::Run(run) => run.dir.join("journal.jsonl"),
+            Self::Member(member) => member.transcript(),
         }
     }
 }
 
-/// A journal can reveal many more transcripts regardless of its length.
-/// On the first scan keep half the batch for runs without a summary. Runs
-/// found active through metadata share half of what remains with their
-/// members. Either group can use spare bytes and returns what it doesn't use.
-fn share_openings(
-    mut reads: Vec<(usize, Reader)>,
+/// The first scan can finish short files before sampling the tails.
+/// Later scans have cursors and keep the rotating order.
+fn share_logs<'a>(
+    mut logs: Vec<(ReadPlan, ChildLog<'a>)>,
     first: bool,
     budget: &mut Budget,
     pending_metadata: usize,
-    before_metadata: usize,
-    mut read: impl FnMut(Reader, &mut Budget),
+    mut read: impl FnMut(ChildLog<'a>, &mut Budget),
 ) {
-    if first {
-        for summarized in [false, true] {
-            let runs: Vec<_> = reads
-                .extract_if(.., |(_, reader)| {
-                    matches!(reader, Reader::Run(run) if run.summary.is_some() == summarized)
-                })
-                .collect();
-            if runs.is_empty() {
-                continue;
-            }
-            let protected = if summarized {
-                budget.remaining / 2
-            } else {
-                before_metadata / 2
-            };
-            let other: usize = reads.iter().map(|(bytes, _)| bytes).sum();
-            let spare = budget.remaining.saturating_sub(other + pending_metadata);
-            let given = protected.max(spare);
-            let mut opening = budget.part(given);
-            share_bytes(runs, first, &mut opening, 0, &mut read);
-            budget.settle(given, opening);
-        }
+    if logs.is_empty() {
+        return;
     }
-    share_bytes(reads, first, budget, pending_metadata, read);
-}
-
-/// Meet short opening reads first. Offer each reader the larger of an
-/// equal share and the bytes its siblings won't need. This lets a run
-/// read its members after the journal without shortening a sibling's sample
-/// when all the openings fit. After the first pass, cursors make file lengths
-/// a poor guide, so keep the rotating order and divide the remaining bytes.
-fn share_bytes<T>(
-    mut reads: Vec<(usize, T)>,
-    first: bool,
-    budget: &mut Budget,
-    pending_metadata: usize,
-    mut read: impl FnMut(T, &mut Budget),
-) {
+    let count = logs.len();
     if first {
-        reads.sort_by_key(|(bytes, _)| *bytes);
+        logs.sort_by_key(|(plan, _)| *plan);
     }
-    let mut needed: usize = reads.iter().map(|(bytes, _)| bytes).sum();
-    // Keep half for later candidates under pressure. When all known reads
-    // fit, holding more than the remaining metadata costs could shorten an
-    // earlier sample for no gain. Unused bytes go back to the next batch.
+    let fits = || {
+        logs.iter().fold(pending_metadata, |total, (plan, _)| {
+            total.saturating_add(plan.bytes())
+        }) <= budget.remaining
+    };
     let half = budget.remaining / 2;
+    // Keep room for later candidates, without reserving more than the
+    // pending metadata actually needs when all known reads fit.
     let reserve = if pending_metadata == 0 {
         0
-    } else if first && needed + pending_metadata <= budget.remaining {
+    } else if first && fits() {
         pending_metadata.min(half)
     } else {
         half
     };
-    let count = reads.len();
-    for (i, (bytes, reader)) in reads.into_iter().enumerate() {
-        needed -= bytes;
+    // Before giving a file more than an equal share, leave enough to
+    // recheck the last bytes of each remaining file, if they fit.
+    let floor = ((budget.remaining - reserve) / count).min(ConsumedTail::KEEP);
+    for (i, (plan, log)) in logs.into_iter().enumerate() {
         let available = budget.remaining - reserve;
         let equal = available / (count - i);
-        let given = if first {
-            equal.max(available.saturating_sub(needed))
-        } else {
-            equal
+        let given = match plan {
+            ReadPlan::Forward(bytes) if bytes <= available - floor * (count - i - 1) => {
+                bytes.max(equal)
+            }
+            _ => equal,
         };
         let mut share = budget.part(given);
-        read(reader, &mut share);
+        read(log, &mut share);
         budget.settle(given, share);
     }
 }
@@ -2366,6 +2416,12 @@ struct WorkflowRun {
     dir: PathBuf,
     summary_path: PathBuf,
     summary: Option<Workflow>,
+}
+
+impl WorkflowRun {
+    fn journal(&self) -> PathBuf {
+        self.dir.join("journal.jsonl")
+    }
 }
 
 fn native_verdict(root: &Root, id: &str, status: VerdictStatus, reason: &str) -> Verdict {
@@ -3683,11 +3739,6 @@ enum StreamKind {
     Journal,
 }
 
-enum ReadPlan {
-    Forward(usize),
-    Recent(usize),
-}
-
 impl StreamKind {
     fn limit(self) -> usize {
         match self {
@@ -3695,27 +3746,30 @@ impl StreamKind {
             _ => STREAM_READ_BYTES,
         }
     }
+}
 
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum ReadPlan {
+    Forward(usize),
+    Recent(usize),
+}
+
+impl ReadPlan {
     /// Scheduling and the actual read must choose the same window. A
     /// transcript longer than one record can cost *less* than a short one.
     /// Keep a record and its newline in order even when only part of it
-    /// fits this pass. A journal always needs every byte in order.
-    fn plan(self, backlog: u64, available: usize) -> ReadPlan {
-        if matches!(self, Self::Journal) || backlog <= available.max(MAX_RECORD + 1) as u64 {
-            ReadPlan::Forward(backlog.min(available as u64) as usize)
+    /// fits this pass. Journals never enter this choice.
+    fn transcript(backlog: u64, available: usize) -> Self {
+        if backlog <= available.max(MAX_RECORD + 1) as u64 {
+            Self::Forward(backlog.min(available as u64) as usize)
         } else {
-            ReadPlan::Recent(available.min(RECENT_BYTES))
+            Self::Recent(available.min(RECENT_BYTES))
         }
     }
 
-    /// Scheduling only. The reader opens the file and checks it again.
-    fn demand(self, estimate: bool, path: impl FnOnce() -> PathBuf) -> usize {
-        if !estimate {
-            return self.limit();
-        }
-        let len = fs::symlink_metadata(path()).map_or(0, |m| m.len());
-        match self.plan(len, self.limit()) {
-            ReadPlan::Forward(n) | ReadPlan::Recent(n) => n,
+    fn bytes(self) -> usize {
+        match self {
+            Self::Forward(n) | Self::Recent(n) => n,
         }
     }
 }
@@ -4277,7 +4331,7 @@ impl Stream {
             // calls beside it.
             if self.offset >= baseline_end
                 && matches!(
-                    self.kind.plan(len - self.offset, budget.remaining),
+                    ReadPlan::transcript(len - self.offset, budget.remaining),
                     ReadPlan::Recent(_)
                 )
             {
@@ -4753,9 +4807,8 @@ impl Stream {
         budget: &Budget,
         out: &mut ProviderResult,
     ) -> Option<u64> {
-        let ReadPlan::Recent(span) = self
-            .kind
-            .plan(len.saturating_sub(self.offset), budget.remaining)
+        let ReadPlan::Recent(span) =
+            ReadPlan::transcript(len.saturating_sub(self.offset), budget.remaining)
         else {
             return None;
         };
@@ -6255,6 +6308,81 @@ mod tests {
     }
 
     #[test]
+    fn one_workflow_cannot_spend_anothers_share_on_its_members() {
+        let now = 1_700_000_000_000;
+        let old = now - 20 * 60_000;
+        // A small journal opens eight large logs, a larger one four small
+        // logs. Four runs of the same size need to share their samples too.
+        let uneven = [(100, 8, true), (88_000, 4, false)];
+        let even = [(6_000, 4, true); 4];
+        for runs in [uneven.as_slice(), even.as_slice()] {
+            let f = Fixture::new();
+            let mut expected = 0;
+            for (i, &(padding, count, large)) in runs.iter().enumerate() {
+                let name = format!("run-{i}");
+                let ids: Vec<_> = (0..count).map(|j| format!("m{i}-{j}")).collect();
+                let members: Vec<_> = ids.iter().map(|id| (id.as_str(), old, old)).collect();
+                let journal = f.run_after_result(&name, padding, &members);
+                for id in ids {
+                    let path = journal.parent().unwrap().join(format!("agent-{id}.jsonl"));
+                    if large {
+                        append(&path, &filler(old, 60_000));
+                        append(&path, &filler(old, 56_000));
+                    }
+                    append(&path, &filler(now - 1000, if large { 4000 } else { 1000 }));
+                    expected += 1;
+                }
+            }
+            let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
+            let children = result
+                .agents
+                .iter()
+                .filter(|a| a.kind == RowKind::WorkflowAgent);
+            assert_eq!(children.clone().count(), expected);
+            for child in children {
+                assert_eq!(child.last_activity_ms, Some(now - 1000), "{}", child.id);
+                assert_eq!(child.activity, Activity::Working, "{}", child.id);
+            }
+        }
+    }
+
+    #[test]
+    fn completed_members_do_not_take_a_share_of_the_remaining_logs() {
+        let now = 1_700_000_000_000;
+        let old = now - 20 * 60_000;
+        let f = Fixture::new();
+        // The summary already says which starts no longer need a log.
+        let ids: Vec<_> = (0..109).map(|i| format!("g{i:03}")).collect();
+        let members: Vec<_> = ids.iter().map(|id| (id.as_str(), old, old)).collect();
+        let path = f.run_after_result("run-sum", 100, &members);
+        let dir = f.session.join("workflows");
+        fs::create_dir_all(&dir).unwrap();
+        let mut progress = Vec::new();
+        for (i, id) in ids.iter().enumerate() {
+            let log = path.parent().unwrap().join(format!("agent-{id}.jsonl"));
+            let state = if i < 9 {
+                append(&log, &filler(now - 1000, 50_000));
+                "running"
+            } else {
+                append(&log, &filler(old, 60_000));
+                "completed"
+            };
+            progress.push(json!({"agentId":id,"startedAt":old,"state":state}));
+        }
+        let summary = json!({"runId":"run-sum","status":"running","startTime":old,"workflowProgress":progress});
+        fs::write(dir.join("run-sum.json"), summary.to_string()).unwrap();
+        let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
+        let members = result
+            .agents
+            .iter()
+            .filter(|a| a.kind == RowKind::WorkflowAgent);
+        assert_eq!(members.clone().count(), 9);
+        for agent in members {
+            assert_eq!(agent.last_activity_ms, Some(now - 1000), "{}", agent.id);
+        }
+    }
+
+    #[test]
     fn full_records_and_tail_samples_fit_together_on_the_first_scan() {
         let now = 1_700_000_000_000;
         let old = now - 20 * 60_000;
@@ -6385,26 +6513,28 @@ mod tests {
         let f = Fixture::new();
         let now = 1_700_000_000_000;
         let old = now - 20 * 60_000;
-        // Full readings of all ten larger transcripts do not fit. The
-        // medium one fits once shorter siblings have returned their bytes.
-        for i in 0..18 {
+        // There is room for both medium transcripts, even the one
+        // after the large ones, but not for all of their siblings.
+        for i in 0..19 {
             let id = format!("k{i:04}");
             f.native(&id, None, old, false);
             let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
             let bytes = match i {
-                1 => 44_000,
-                10.. => 100,
+                1 | 10 => 44_000,
+                11.. => 100,
                 _ => 55_000,
             };
             append(&path, &filler(now - 1000, bytes));
         }
         let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
-        let medium = result
-            .agents
-            .iter()
-            .find(|a| a.child_id.as_deref() == Some("k0001"))
-            .unwrap();
-        assert_eq!(medium.last_activity_ms, Some(now - 1000));
+        for id in ["k0001", "k0010"] {
+            let medium = result
+                .agents
+                .iter()
+                .find(|a| a.child_id.as_deref() == Some(id))
+                .unwrap();
+            assert_eq!(medium.last_activity_ms, Some(now - 1000), "{id}");
+        }
     }
 
     #[test]
@@ -6423,12 +6553,13 @@ mod tests {
         }
         let mut collector = ClaudeCollector::new();
         let result = collector.collect_with(&f.home, std::slice::from_ref(&f.process), &[], now);
-        assert!(
-            result
-                .agents
-                .iter()
-                .any(|a| a.child_id.as_deref() == Some("small"))
-        );
+        let small = result
+            .agents
+            .iter()
+            .find(|a| a.child_id.as_deref() == Some("small"))
+            .unwrap();
+        assert_eq!(small.last_activity_ms, Some(now - 1000));
+        assert_eq!(small.activity, Activity::Working);
         let result = collector.collect_with(&f.home, &[f.process], &[], now + 1000);
         assert_eq!(
             result
@@ -8004,6 +8135,7 @@ mod tests {
         for startup in [history_budget(8192), expired] {
             let mut collector = ClaudeCollector::new();
             collector.startup = startup;
+            collector.generation = 1;
             let mut out = ProviderResult::default();
             collector.scan(
                 &other,
@@ -8017,18 +8149,24 @@ mod tests {
                     .iter()
                     .any(|d| d.message.contains("bootstrap context search deferred"))
             );
+            let run = WorkflowRun {
+                run: "run-one".into(),
+                dir: journal.parent().unwrap().into(),
+                summary_path: f.session.join("workflows/run-one.json"),
+                summary: None,
+            };
             let member = collector.member(
                 &f.home,
                 &root,
-                "run-one",
-                journal.parent().unwrap(),
-                None,
-                "child".into(),
-                StartEvent {
-                    label: None,
-                    at: None,
-                },
-                1,
+                Member::open(
+                    &run,
+                    "child".into(),
+                    StartEvent {
+                        label: None,
+                        at: None,
+                    },
+                )
+                .unwrap(),
                 &mut small_share(),
                 &mut out,
             );
