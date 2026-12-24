@@ -87,8 +87,8 @@ fn w_goes_to_the_next_session_that_waits_or_else_failed() {
     for name in [
         "sdk-docs-6f",
         "dev-72",
-        "Garden planner",
         "Release checklist",
+        "Garden planner",
     ] {
         key(&mut state, &s, KeyCode::Char('w'));
         let frame = lines(&render(&s, &mut state, 100, 12));

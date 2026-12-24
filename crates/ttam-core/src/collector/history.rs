@@ -101,10 +101,11 @@ impl Call {
         }
         let since_ms = seen.since_ms;
         let Some(old) = old else {
-            // A session that is resumed shows the error it had before.
-            let resumed =
-                matches!((since_ms, seen.started_ms), (Some(at), Some(start)) if at < start);
-            return (Some(Self { since_ms }), !resumed);
+            // What is resumed shows the error it had before, and a long
+            // transcript is read to an old error only after some passes.
+            let news = seen.activity == Activity::Waiting
+                || since_ms.is_none_or(|at| within(LATELY_MS, at, seen.read_ms));
+            return (Some(Self { since_ms }), news);
         };
         let another = matches!((old.since_ms, since_ms), (Some(old), Some(new)) if new > old);
         let since_ms = since_ms.max(old.since_ms);

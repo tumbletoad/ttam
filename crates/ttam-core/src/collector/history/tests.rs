@@ -1107,12 +1107,16 @@ fn a_row_calls_once_for_each_question_and_error() {
         (33, vec![(0, Failed, Some(30))], 1, "a new one that failed"),
         (34, vec![(2, Failed, Some(33))], 0, "a subagent that failed"),
         (
-            35,
+            90_000,
             vec![(3, Failed, Some(2))],
             0,
-            "one resumed with its error",
+            "resumed with its error",
         ),
-        (37, vec![(3, Failed, Some(36))], 1, "and its next error"),
+        (90_002, vec![(3, Failed, Some(90_001))], 1, "its next error"),
+        (90_003, vec![(3, Idle, None)], 0, "not read to its end"),
+        (90_004, vec![(3, Failed, Some(2))], 0, "an error read late"),
+        (90_005, vec![(3, Idle, None)], 0, "answered"),
+        (90_006, vec![(3, Waiting, Some(2))], 1, "an old question"),
     ] {
         let mut snapshot = Snapshot::empty();
         snapshot.captured_at_ms = at_ms;
@@ -1120,7 +1124,6 @@ fn a_row_calls_once_for_each_question_and_error() {
             let mut agent = sessions[index].clone();
             (agent.activity, agent.activity_since_ms) = (activity, since_ms);
             agent.parent_id = (index == 2).then(|| "parent".into());
-            agent.started_at_ms = (index == 3).then_some(at_ms);
             snapshot.agents.push(agent);
         }
         history.record(
@@ -1139,10 +1142,10 @@ fn a_row_calls_once_for_each_question_and_error() {
         rows: HashSet::from([rows[0].id.clone()]),
         ..Held::default()
     };
-    history.observe(&rows, 38, false, &Held::default(), &Paused::default());
+    history.observe(&rows, 90_007, false, &Held::default(), &Paused::default());
     begun += 1;
-    history.observe(&[], 39, false, &held, &Paused::default());
-    history.observe(&rows, 40, false, &Held::default(), &Paused::default());
+    history.observe(&[], 90_008, false, &held, &Paused::default());
+    history.observe(&rows, 90_009, false, &Held::default(), &Paused::default());
     assert_eq!(history.calls, begun, "one that a pass could not read");
 }
 

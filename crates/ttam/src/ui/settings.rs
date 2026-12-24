@@ -136,7 +136,7 @@ static DEFS: std::sync::LazyLock<Vec<Def>> = std::sync::LazyLock::new(|| {
             "bell",
             Kind::Bool,
             true,
-            "Ring the terminal's bell when a Claude Code or Grok session starts to wait for you, or a Claude Code or Codex session fails. The terminal decides what that is: a sound, a flash or a mark on its tab.",
+            "Ring the terminal's bell when a session starts to wait for you (Claude Code, Grok) or fails (Claude Code, Codex). The terminal decides: a sound, a flash or a mark on its tab.",
         ),
         def(
             "PANES",
