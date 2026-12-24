@@ -160,6 +160,12 @@ test("PROJECT compares branch starts and folder ends in whole cells", () => {
   assert.deepEqual(takeWidth("📂/service", 9, true), { text: "/service", used: 8 });
 });
 
+test("a folder end takes only the whole cells available", () => {
+  assert.deepEqual(takeWidth("checkout", 3.5, true), { text: "out", used: 3 });
+  assert.deepEqual(takeWidth("checkout", 0, true), { text: "", used: 0 });
+  assert.deepEqual(takeWidth("checkout", -1), { text: "", used: 0 });
+});
+
 test("the page's columns are the terminal's, in its order", () => {
   const pane = agentsPane(snapshotOf("json/snapshot-demo.json"), setupOf(CELLS.cases[0]), CELLS.cases[0].now_ms);
   assert.deepEqual(
