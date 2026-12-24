@@ -575,9 +575,11 @@ impl History {
             self.waits_begun += u64::from(another && previous.is_some());
             // A row can show one error more than once: a dialog, or a part of
             // its transcript still to be read, comes in between.
+            let turned = old.is_none_or(|old| old.activity != seen.activity);
+            let failed = seen.activity == Activity::Failed;
+            let error = seen.since_ms.filter(|_| failed);
             let known = old.or(parked).and_then(|row| row.error_ms);
-            let error = seen.since_ms.filter(|_| seen.activity == Activity::Failed);
-            let again = error.is_some() && error <= known;
+            let fails = failed && error.map_or(turned, |_| error > known);
             seen.error_ms = known.max(error);
 
             // Between two dated questions we know when the second began,
@@ -609,12 +611,10 @@ impl History {
                 let kind = match old {
                     None if parked.is_some() => continue,
                     None => EventKind::Started,
-                    Some(_) if matches!(between, Between::Questions { .. }) => EventKind::State,
-                    Some(old)
-                        if old.activity != seen.activity && seen.activity.is_event() && !again =>
-                    {
+                    Some(_) if fails || matches!(between, Between::Questions { .. }) => {
                         EventKind::State
                     }
+                    Some(_) if turned && !failed && seen.activity.is_event() => EventKind::State,
                     _ => continue,
                 };
                 self.events.push_front(seen.event(id, kind, at_ms));

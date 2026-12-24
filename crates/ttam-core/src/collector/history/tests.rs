@@ -164,9 +164,16 @@ fn an_error_is_one_event_however_often_the_row_comes_back_to_it() {
         (800, false, Failed, Some(150)),
         (1000, false, Idle, Some(950)),
         (1100, false, Failed, Some(940)),
+        // Turns that failed between two passes. A date in whole seconds can
+        // be before the last pass.
+        (1200, false, Failed, Some(1050)),
+        (1300, false, Failed, Some(1250)),
+        (1400, false, Failed, None),
+        (1500, false, Idle, None),
+        (1600, false, Failed, None),
     ]);
     let events: Vec<_> = snapshot.events.iter().rev().map(|e| e.at_ms).collect();
-    assert_eq!(events, [200, 500, 700, 1100]);
+    assert_eq!(events, [200, 500, 700, 1100, 1200, 1300, 1600]);
 }
 
 #[test]
