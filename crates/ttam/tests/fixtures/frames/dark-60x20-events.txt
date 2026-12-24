@@ -17,4 +17,4 @@
  │  52m ◆ Claude · ttam-ui waiting                        │ 
  │ 1h12 ▲ Claude · ttam-ui started                        │ 
  ╰───────────────────────────────────────── 1–16 of 23 ↓ ─╯ 
-   q  quit   ↑↓  scroll   Esc  back   ?  help     ◐ 2 gaps  
+   q  quit   ↑↓  pick   Esc  back   ?  help       ◐ 2 gaps  
