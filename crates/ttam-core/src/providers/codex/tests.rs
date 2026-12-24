@@ -284,7 +284,8 @@ fn a_thread_with_no_prompt_seen_names_what_each_source_showed() {
 }
 
 /// A turn in the thread's identity-checked rollout shows a prompt also
-/// where the home's databases were read and hold no row of the thread.
+/// where the home's databases were read and hold no row of the thread, so
+/// the notes speak of the databases alone.
 #[test]
 fn a_turn_in_the_rollout_shows_a_prompt_beside_databases_without_the_thread() {
     let fixture = Fixture::new();
@@ -293,22 +294,18 @@ fn a_turn_in_the_rollout_shows_a_prompt_beside_databases_without_the_thread() {
         rollout_path: Some(path.clone()),
         ..fixture.owner("solo")
     };
-    let prompt = |rollout: &str| {
+    let collect = |rollout: &str| {
         fs::write(&path, rollout).unwrap();
-        CodexCollector::new()
-            .collect(
-                &fixture.home,
-                std::slice::from_ref(&fixture.process),
-                std::slice::from_ref(&owner),
-            )
-            .agents[0]
-            .prompt
-            .clone()
+        CodexCollector::new().collect(
+            &fixture.home,
+            std::slice::from_ref(&fixture.process),
+            std::slice::from_ref(&owner),
+        )
     };
     let header = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"solo\",\"source\":\"cli\"}}
 ";
     assert_eq!(
-        prompt(header),
+        collect(header).agents[0].prompt,
         Prompt::NotSeen(vec![
             "state database: shows no thread row or spawn edge".into(),
             "turn history: shows no turn".into(),
@@ -317,11 +314,27 @@ fn a_turn_in_the_rollout_shows_a_prompt_beside_databases_without_the_thread() {
     );
     let turn = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}
 ";
-    assert_eq!(prompt(&format!("{header}{turn}")), Prompt::Seen);
+    let result = collect(&format!("{header}{turn}"));
+    assert_eq!(result.agents[0].prompt, Prompt::Seen);
+    assert_eq!(
+        result.agents[0].notes,
+        [
+            "Context unknown: the turn database of its home has no entry for it.",
+            "TTAM cannot tell whether another session started it.",
+        ]
+    );
+    let messages: Vec<_> = result.diagnostics.iter().map(|d| &d.message).collect();
+    assert_eq!(
+        messages,
+        [
+            "TTAM cannot tell if a session is working: the turn database has no entry for it.",
+            "The context of a Codex session is unknown: the turn database of its home has no entry for it.",
+        ]
+    );
     // Another thread's rollout shows nothing of this one.
     let other = header.replace("solo", "other");
     assert!(matches!(
-        prompt(&format!("{other}{turn}")),
+        &collect(&format!("{other}{turn}")).agents[0].prompt,
         Prompt::NotSeen(why) if why[2].starts_with("rollout: not read")
     ));
 }
@@ -781,7 +794,7 @@ fn caps_live_rows_and_deduplicates_coverage_diagnostics() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("shows at most 256 of a home"))
+            .any(|d| d.message.contains("reads at most 256 of a home"))
     );
 }
 

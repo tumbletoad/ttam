@@ -43,7 +43,7 @@ impl<'a> Pass<'a> {
             .state
             .and_then(|path| read_state(&path, &ids, deadline, &mut diagnostics).ok_or(UNREAD));
         if files.history == Err(databases::NOT_FOUND) {
-            diagnostics.info("history-absent", "TTAM cannot tell if sessions are working: it found no database of turns in this Codex home.");
+            diagnostics.info("history-absent", "TTAM cannot tell if sessions are working: it found no turn database in this Codex home.");
         }
         let history = files
             .history
@@ -150,7 +150,7 @@ impl<'a> Pass<'a> {
             item.apply(&mut thread.agent);
         }
         let turn = history.turn.ok_or(match history.turn_read {
-            true => "Codex has no turn of it on record",
+            true => "the turn database of its home has no entry for it",
             false => "TTAM could not look up its latest turn",
         });
         let rollout = path.as_deref().ok_or(match looked_up {

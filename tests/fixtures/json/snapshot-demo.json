@@ -1738,7 +1738,7 @@
     {
       "severity": "warning",
       "source": "codex:codex-work",
-      "message": "TTAM cannot tell if a session is working: Codex has no turn on record for it."
+      "message": "TTAM cannot tell if a session is working: the turn database has no entry for it."
     },
     {
       "severity": "info",

@@ -1,6 +1,7 @@
 //! The rollout, the file Codex writes of a thread as it runs, and how much of
 //! it TTAM reads.
 
+use super::valid_session_id;
 use crate::diagnostics::Diagnostics;
 use crate::model::{ProcessKey, Usage, unix_ms};
 use crate::output::Written;
@@ -359,7 +360,10 @@ fn read_header(
                 .filter(|record| record.kind == "session_meta")
                 .map(|record| record.payload)
         });
-    let Some(session) = identity.and_then(|identity| identity.thread()) else {
+    let session = identity
+        .and_then(IdentityPayload::thread)
+        .filter(|session| valid_session_id(session));
+    let Some(session) = session else {
         diagnostics.warn(
             "rollout-identity",
             "TTAM did not use a Codex rollout: it could not read from its start which session it is of.",

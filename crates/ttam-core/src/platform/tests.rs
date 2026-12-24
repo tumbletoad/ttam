@@ -355,6 +355,10 @@ fn a_partial_writer_scan_cannot_certify_a_process_as_exclusive() {
         let partial = scan(1);
         assert_eq!(partial.owners.len(), 1);
         assert_eq!(partial.unchecked_owners, [cli.key].into());
+        assert_eq!(
+            partial.diagnostics[0].message,
+            "Codex sessions can be missing for a while: TTAM found 2 writer locks in a home, and checks 1 in each scan. It cannot end a Codex process until one scan checks them all."
+        );
     }
     let full = scan(2);
     assert_eq!(full.owners.len(), 2);

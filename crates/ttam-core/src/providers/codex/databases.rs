@@ -701,7 +701,7 @@ impl<'a> HistoryDatabase<'a> {
         match turn_row(self.conn, sql, id) {
             Ok(turn) => {
                 if turn.is_none() {
-                    diagnostics.info("turn-missing", "TTAM cannot tell if a session is working: Codex has no turn on record for it.");
+                    diagnostics.info("turn-missing", "TTAM cannot tell if a session is working: the turn database has no entry for it.");
                 }
                 Some(turn)
             }
@@ -840,7 +840,7 @@ impl TurnMeta {
             _ => {
                 diagnostics.info(
                     "turn-status",
-                    "TTAM cannot tell if a session is working: Codex gave its turn a status that TTAM does not know.",
+                    "TTAM cannot tell if a session is working: its latest turn has no status that TTAM knows.",
                 );
                 (Activity::Unknown, None)
             }

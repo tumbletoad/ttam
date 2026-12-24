@@ -574,11 +574,14 @@ fn rollout_is_read_once_per_change_and_reverified_when_replaced() {
         read(&mut budget),
         Err("the rollout recorded for it names another session")
     );
-    // Which session it is of is unknown where the header names none, and
-    // where the name is beyond what is read of it.
+    // Which session it is of is unknown where the header names none, where
+    // what it names is no session's ID, and where the ID is beyond what is
+    // read.
     let long = "x".repeat(MAX_ROLLOUT_HEADER);
     for payload in [
         "{}".to_owned(),
+        r#"{"id":""}"#.to_owned(),
+        r#"{"id":"  "}"#.to_owned(),
         format!("{{\"id\":\"{ROOT}\",\"base_instructions\":{{\"text\":\"{long}\"}}}}"),
     ] {
         let line = token_line("2026-11-11T06:10:20.000Z", 43000, 1700);

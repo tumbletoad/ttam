@@ -14,7 +14,7 @@
  │ ◐ gap · claude                                                                                 │ 
  │   1 workflow member has an unverified transcript identity; it is omitted.                      │ 
  │ ◐ gap · codex-work                                                                             │ 
- │   TTAM cannot tell if a session is working: Codex has no turn on record for it.                │ 
+ │   TTAM cannot tell if a session is working: the turn database has no entry for it.             │ 
  │ ○ info · demo                                                                                  │ 
  │   Synthetic data. No agent files or processes were read.                                       │ 
  │ ○ info · account_usage                                                                         │ 

@@ -252,7 +252,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
         ),
         Diagnostic::warning(
             "codex:codex-work",
-            "TTAM cannot tell if a session is working: Codex has no turn on record for it.",
+            "TTAM cannot tell if a session is working: the turn database has no entry for it.",
         ),
         Diagnostic::info(
             "account_usage",

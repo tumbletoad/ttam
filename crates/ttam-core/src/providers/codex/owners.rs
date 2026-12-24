@@ -53,7 +53,7 @@ pub(super) fn admit<'a>(
                 diagnostics.warn(
                     "session-cap",
                     format!(
-                        "Codex sessions are missing: TTAM shows at most {MAX_SESSIONS} of a home, and more are live."
+                        "Codex sessions can be missing: TTAM reads at most {MAX_SESSIONS} of a home in each scan, and found more."
                     ),
                 );
                 verdicts.push(verdict(

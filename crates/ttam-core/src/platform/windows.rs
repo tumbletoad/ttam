@@ -1100,7 +1100,7 @@ pub(super) fn codex_owners(
         result.diagnostics.push(Diagnostic::warning(
             "codex ownership",
             format!(
-                "Codex sessions can be missing for a while: a home has {} writer locks, and TTAM checks {limit} in each scan. It cannot end a Codex process until one scan checks them all.",
+                "Codex sessions can be missing for a while: TTAM found {} writer locks in a home, and checks {limit} in each scan. It cannot end a Codex process until one scan checks them all.",
                 sessions.len()
             ),
         ));

@@ -6,7 +6,7 @@
  │   it is omitted.                   │ 
  │ ◐ gap · codex-work                 │ 
  │   TTAM cannot tell if a session is │ 
- │   working: Codex has no turn on    │ 
- │   record for it.                   │ 
+ │   working: the turn database has   │ 
+ │   no entry for it.                 │ 
  ╰────────────────────── 1–8 of 24 ↓ ─╯ 
  q quit  Esc back  ? help      ◐ 2 gaps 

@@ -302,7 +302,7 @@ fn a_note_says_why_the_context_of_a_session_is_unknown() {
         let mode = database.pragma_update(None, "journal_mode", "DELETE");
         mode.unwrap();
     };
-    why("Codex has no turn of it on record");
+    why("the turn database of its home has no entry for it");
     fixture.turn("session", 1, "completed");
     why("the database of its home names no rollout of it");
     unreadable(&fixture.state);
@@ -388,7 +388,7 @@ fn an_unknown_status_is_unknown_and_an_ended_turn_idle_or_failed() {
         result
             .diagnostics
             .iter()
-            .filter(|d| d.message.contains("a status that TTAM does not know"))
+            .filter(|d| d.message.contains("no status that TTAM knows"))
             .count(),
         1
     );
