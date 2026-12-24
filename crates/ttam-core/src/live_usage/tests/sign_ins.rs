@@ -740,7 +740,7 @@ fn an_oversized_account_file_keeps_its_homes_live_usage_and_one_diagnostic_names
     let work = home(temp.path(), ".claude-work");
     fs::File::create(work.path.join(".claude.json"))
         .unwrap()
-        .set_len(crate::account_usage::CLAUDE_MAX as u64 + 1)
+        .set_len(crate::claude_sign_in::CLAUDE_MAX as u64 + 1)
         .unwrap();
     let mut service = service(vec![work.clone()], "claude-success");
     service.sign_ins = SignIns::new(Some(temp.path().into()), None);

@@ -12,6 +12,7 @@ pub mod cursor_sign_in;
 pub mod cursor_usage;
 pub mod demo;
 pub mod explain;
+mod files;
 pub mod grok_sign_in;
 pub mod grok_usage;
 pub mod homes;
