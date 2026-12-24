@@ -582,11 +582,18 @@ fn a_pass_that_left_files_for_a_later_one_does_not_know_all_that_is_held() {
         let name = format!("00000000-0000-4000-8000-{n:012}.db-wal");
         fs::write(conversations.join(name), b"").unwrap();
     }
-    let mut cli = process(5000, &["agy"], None);
-    cli.provider_home = Some(crate::model::ProcessHome::Resolved(f.home.path.clone()));
+    // A server's idle sessions and a CLI without a conversation are only told
+    // after a pass that asked about all.
+    let mut processes = [
+        process(4400, &["agy", "acp"], Some((92, "zed"))),
+        process(5000, &["agy"], None),
+    ];
+    for process in &mut processes {
+        process.provider_home = Some(crate::model::ProcessHome::Resolved(f.home.path.clone()));
+    }
     let mut collector = AntigravityCollector::new();
     let asked = Default::default();
-    let found = collector.owners_with(&f.home, &[cli], kernel(&[], &asked));
+    let found = collector.owners_with(&f.home, &processes, kernel(&[], &asked));
     assert_eq!(asked.borrow().len(), ASKED_PER_PASS);
     assert!(collector.homes[&f.home.path].files.unverified);
     let notes: Vec<&str> = found.diagnostics.iter().map(|d| &*d.message).collect();

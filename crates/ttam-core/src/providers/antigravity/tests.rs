@@ -256,6 +256,10 @@ fn a_step_a_turn_in_the_transcript_or_a_named_parent_shows_a_prompt() {
         &[serde_json::json!({"type": "PLANNER_RESPONSE", "status": "DONE"})],
     );
     assert_eq!(collect()[THIRD], Prompt::Seen);
+    // It stays seen in a pass that cannot read the transcript.
+    let logs = brain(&f.home.path, THIRD).join("logs");
+    fs::remove_file(logs.join("transcript.jsonl")).unwrap();
+    assert_eq!(collect()[THIRD], Prompt::Seen);
 }
 
 #[test]
