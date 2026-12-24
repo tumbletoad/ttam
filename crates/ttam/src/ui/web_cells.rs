@@ -400,11 +400,18 @@ fn timeline_value(view: &View<'_>, cells: usize, t: Theme) -> Value {
         let totals = [worked, waited, wrote].map(|total| seg_value(total, t));
         Some(json!([strip, totals[0], totals[1], totals[2]]))
     });
+    let mut total = Vec::new();
+    let mut counted = None;
+    if let Some((sessions, all)) = &timeline.total {
+        total.push(sessions.clone());
+        total.extend(all.segs(t));
+        counted = all.counted();
+    }
     let mut value = json!({
         "axis": timeline::axis(cells),
         "rows": hours.collect::<Vec<_>>(),
-        "total": segs_value(&timeline.total, t),
-        "counted": timeline.counted,
+        "total": segs_value(&total, t),
+        "counted": counted,
         "legend": timeline.legend.iter().map(|item| segs_value(item, t)).collect::<Vec<_>>(),
     });
     // The browser keeps one bar per minute whichever strip fits.

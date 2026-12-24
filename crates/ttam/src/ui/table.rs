@@ -221,10 +221,7 @@ pub(super) fn draw_table(
         keys.push(("R", "resources".into()));
     }
     let pauses = state.on_dashboard() && view.agent_rows > 0;
-    let has_total = plan
-        .hour
-        .as_ref()
-        .is_some_and(|hour| !hour.total.is_empty());
+    let has_total = plan.hour.as_ref().is_some_and(|hour| hour.total.is_some());
     if let Some(hour) = &plan.hour {
         // Without a border the scroll note needs its room on the same rule,
         // and so do the keys before the long form of the summary.

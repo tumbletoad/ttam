@@ -135,7 +135,7 @@ fn time_in(hour: &[(Shown, u64, u64)], state: Shown) -> u64 {
     of.map(|(_, from, to)| to - from).sum()
 }
 
-/// Durations in PAUSES and full DETAILS, to the second.
+/// Time in one hour, to the second.
 pub(super) fn elapsed(ms: u64, width: usize) -> String {
     let seconds = ms / 1_000;
     match seconds {
@@ -248,13 +248,22 @@ fn known(ms: u64, unknown: bool) -> Option<u64> {
     (ms > 0 || !unknown).then_some(ms)
 }
 
+/// Sums over several sessions can go past an hour. Keep the minutes in 3h57.
+fn duration(ms: u64) -> String {
+    if ms < HOUR_MS {
+        elapsed(ms, TOTAL_W)
+    } else {
+        age(ms)
+    }
+}
+
 /// A time in WORKED or WAITED.
-fn time_seg(ms: Option<u64>, role: Role, t: Theme) -> Seg {
+fn time_seg(ms: Option<u64>, role: Role, t: Theme, show: fn(u64) -> String) -> Seg {
     match ms {
         None => seg("?", t.s(Role::Shade)),
         Some(0) => seg("0", t.s(Role::Shade)),
         Some(1..=999) => seg("<1s", t.s(role)),
-        Some(ms) => seg(age(ms), t.s(role)),
+        Some(ms) => seg(show(ms), t.s(role)),
     }
 }
 
@@ -284,14 +293,11 @@ pub(super) struct Timeline {
     pub(super) rows: HashMap<usize, Hour>,
     /// WORKED, WAITED and WROTE of each group's sessions together, by home.
     pub(super) groups: HashMap<String, [Seg; 3]>,
-    /// How many sessions there are, how long they worked and waited together,
-    /// without their subagents, and what they wrote. Empty where a filter
-    /// matches no session.
-    pub(super) total: Vec<Seg>,
+    /// How many sessions match and what they did together, without their
+    /// subagents. A filter may leave none.
+    pub(super) total: Option<(Seg, Together)>,
     /// Elapsed work in the same sessions, only when some of it overlapped.
     pub(super) working: Option<Concurrent>,
-    /// How much of the hour what they wrote is counted in, if not all.
-    pub(super) counted: Option<String>,
     /// What the marks in the strips mean.
     pub(super) legend: Vec<Vec<Seg>>,
     /// Whether the last of those is about the cells without one.
@@ -299,7 +305,7 @@ pub(super) struct Timeline {
 }
 
 /// What sessions did in the hour. What each wrote has its subagents' part.
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Together {
     worked: u64,
     waited: u64,
@@ -365,9 +371,18 @@ impl Together {
 
     /// WORKED, WAITED and WROTE.
     pub(super) fn segs(&self, t: Theme) -> [Seg; 3] {
+        self.formatted(t, duration)
+    }
+
+    /// Keep a heading's words before spending its spare cells on seconds.
+    pub(super) fn compact(&self, t: Theme) -> [Seg; 3] {
+        self.formatted(t, age)
+    }
+
+    fn formatted(&self, t: Theme, show: fn(u64) -> String) -> [Seg; 3] {
         [
-            time_seg(self.worked(), Role::Green, t),
-            time_seg(self.waited(), Role::Yellow, t),
+            time_seg(self.worked(), Role::Green, t, show),
+            time_seg(self.waited(), Role::Yellow, t, show),
             wrote_seg(self.wrote, t),
         ]
     }
@@ -411,8 +426,8 @@ impl Timeline {
             });
             let hour = Hour {
                 strip: marks.collect(),
-                worked: time_seg(known(work, unknown), Role::Green, t),
-                waited: time_seg(known(wait, unknown), Role::Yellow, t),
+                worked: time_seg(known(work, unknown), Role::Green, t, duration),
+                waited: time_seg(known(wait, unknown), Role::Yellow, t, duration),
                 wrote: wrote_seg(agent.usage.output_last_hour, t),
             };
             rows.insert(row.index, hour);
@@ -437,18 +452,13 @@ impl Timeline {
                 .into_iter()
                 .map(|(home, together)| (home.to_owned(), together.segs(t)))
                 .collect(),
-            total: if sessions > 0 {
+            total: (sessions > 0).then(|| {
                 let sessions = plural(sessions, "session", "sessions");
-                let mut total = vec![seg(sessions, t.s(Role::Subtle))];
-                total.extend(all.segs(t));
-                total
-            } else {
-                vec![]
-            },
+                (seg(sessions, t.s(Role::Subtle)), all)
+            }),
             working: (sessions > 1 && cells > 0)
                 .then(|| working.measure(end, cells))
                 .filter(|time| time.together > 0),
-            counted: all.counted(),
             legend,
             blank,
         }
@@ -492,24 +502,30 @@ impl Timeline {
     /// and what they wrote only after all the rest.
     pub(super) fn summary(&self, width: usize, spare: usize, pauses: bool, t: Theme) -> Vec<Seg> {
         let dim = |text: &str| seg(text, t.s(Role::Dim));
-        let Ok([sessions, worked, waited, wrote]) = <[Seg; 4]>::try_from(self.total.clone()) else {
+        let Some((sessions, total)) = &self.total else {
             return vec![];
         };
-        let short = vec![dim("worked "), worked, dim(" · waited "), waited];
-        let mut long = vec![dim("last hour · "), sessions, dim(" ")];
-        long.extend(short.iter().cloned());
-        let mut all = long.clone();
-        all.extend([dim(" · wrote "), wrote]);
-        all.extend(self.counted.as_ref().map(|age| dim(&format!(" in {age}"))));
-        let mut hinted = long.clone();
-        if pauses {
-            let hint = [dim(" · "), seg("W", t.bold(Role::Bright)), dim(" pauses")];
-            all.extend(hint.clone());
-            hinted.extend(hint);
+        let forms = |[worked, waited, wrote]: [Seg; 3]| {
+            let short = vec![dim("worked "), worked, dim(" · waited "), waited];
+            let mut long = vec![dim("last hour · "), sessions.clone(), dim(" ")];
+            long.extend(short.iter().cloned());
+            let mut all = long.clone();
+            all.extend([dim(" · wrote "), wrote]);
+            all.extend(total.counted().map(|age| dim(&format!(" in {age}"))));
+            let mut hinted = long.clone();
+            if pauses {
+                let hint = [dim(" · "), seg("W", t.bold(Role::Bright)), dim(" pauses")];
+                all.extend(hint.clone());
+                hinted.extend(hint);
+            }
+            [(all, spare), (hinted, spare), (long, spare), (short, 0)]
+        };
+        let fits = |(form, spare): &(Vec<Seg>, usize)| width_of(form) + spare <= width;
+        let [full, ..] = forms(total.segs(t));
+        if fits(&full) {
+            return full.0;
         }
-        let forms = [(all, spare), (hinted, spare), (long, spare), (short, 0)];
-        let mut forms = forms.into_iter();
-        let fits = forms.find(|(form, spare)| width_of(form) + spare <= width);
+        let fits = forms(total.compact(t)).into_iter().find(fits);
         fits.map(|(form, _)| form).unwrap_or_default()
     }
 
@@ -788,6 +804,35 @@ mod tests {
             };
             for width in 41..=240 {
                 assert_eq!(header(width, 12), header(width, 13), "{width} +{spacing}");
+            }
+        }
+    }
+
+    #[test]
+    fn totals_keep_seconds_without_costing_a_hint_or_an_output_count() {
+        use Activity::{Waiting, Working};
+        let minutes = did(&[(Working, 60), (Waiting, 1)]);
+        let mut s = minutes.clone();
+        s.agents[0].timeline[1].since_ms -= 1_000;
+        let lines = drawn(&s, &mut UiState::new(), 181, 10);
+        assert!(
+            lines[0].contains("worked 58m59s · waited 1m01s"),
+            "{}",
+            lines[0]
+        );
+        assert!(row(&s).ends_with("58m59s    1m01s    1.9k"), "{}", row(&s));
+        for w in 40..110 {
+            let at = |s: &Snapshot| drawn(s, &mut UiState::new(), w, 10).remove(0);
+            let even = at(&minutes);
+            let odd = at(&s);
+            for word in [
+                "worked",
+                "waited",
+                "last hour",
+                "W pauses",
+                "wrote 1.9k in 23m",
+            ] {
+                assert!(!even.contains(word) || odd.contains(word), "{w} {odd}");
             }
         }
     }

@@ -233,6 +233,9 @@ the sessions, without their subagents, and with a filter only those that match. 
 room for it a group's heading line adds up the sessions of its home the same way. Two homes of one
 account have a line each. On the browser page `t` opens the same as a pane.
 
+The WORKED and WAITED columns here and in [Projects](#projects) show seconds for times under
+an hour, as in `5m01s` and `5m59s`. A heading can leave off the seconds to fit.
+
 Two sessions working for the same half hour add up to an hour of work. To see the time on
 the clock, look for the green bars when work overlaps. **1+ working** counts time with at
 least one session working, **2+ at once** counts time with at least two, and **peak** is

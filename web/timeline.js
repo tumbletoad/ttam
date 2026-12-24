@@ -145,7 +145,7 @@ function marks(strip) {
 }
 
 /** A positive duration in the table or its spoken description. @param {number} ms */
-const duration = (ms, fraction = "<1s") => (ms < 1000 ? fraction : age(ms));
+const duration = (ms, fraction = "<1s") => (ms < 1000 ? fraction : ms < HOUR_MS ? lasted(ms) : age(ms));
 
 /** A time in WORKED or WAITED. None at all beside a state not known is no zero. @param {number} ms @param {boolean} unknown @param {string} role */
 const timeSeg = (ms, unknown, role) => (ms === 0 ? seg(unknown ? "?" : "0", "shade") : seg(duration(ms), role));
