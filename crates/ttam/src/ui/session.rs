@@ -231,7 +231,7 @@ impl Details<'_> {
             let writer = format!("conversation written by PID {}", writer.pid);
             fields.push(field("shared", writer, Role::Subtle));
         }
-        let notes = agent.notes.iter().take(8);
+        let notes = agent.notes.iter();
         fields.extend(notes.map(|note| field("note", clean(note), Role::Subtle)));
         fields
     }

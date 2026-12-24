@@ -414,6 +414,17 @@ fn edges() -> Snapshot {
             }),
         ));
     }
+    // A window whose source is not recorded, and more notes than a session
+    // usually has.
+    rows.push((
+        "edge-notes".into(),
+        Box::new(|a, _| {
+            a.usage.context_tokens = Some(50_000);
+            a.usage.context_capacity = Some(200_000);
+            a.usage.context_capacity_source = None;
+            a.notes = (1..=12).map(|n| format!("synthetic note {n}")).collect();
+        }),
+    ));
     rows_like("claude-dev-72", rows)
 }
 

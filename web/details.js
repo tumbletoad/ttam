@@ -112,7 +112,7 @@ export function detailSections(table, index, setup, atMs) {
   if (usage.stored_total_tokens !== null) resources.push(["stored", `${tokens(usage.stored_total_tokens)} tokens · historical total, not context`, "subtle"]);
   if (usage.source !== null) resources.push(["usage", clean(usage.source), "dim"]);
   if (agent.shared_with !== null) resources.push(["shared", `conversation written by PID ${agent.shared_with.pid}`, "subtle"]);
-  for (const note of agent.notes.slice(0, 8)) resources.push(["note", clean(note), "subtle"]);
+  for (const note of agent.notes) resources.push(["note", clean(note), "subtle"]);
   return [
     { title: "IDENTITY", fields: identity },
     { title: "ACTIVITY", fields: activity },
