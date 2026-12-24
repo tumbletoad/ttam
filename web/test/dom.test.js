@@ -431,22 +431,29 @@ test("a session named like a meter is read, while drawn runs are not", () => {
   assert.equal(rule?.attributes["aria-hidden"], "true");
 });
 
-test("every cell names the column a screen reader reads it under, a shared host's numbers too", () => {
-  const { at, show } = page();
-  show(START_MS);
-  const [head, ...lines] = at.agents.children;
-  assert.ok(head !== undefined);
-  /** The header a cell's position names. @param {Element | undefined} cell */
-  const header = (cell) => head.children.find((h) => h.attributes["aria-colindex"] === cell?.attributes["aria-colindex"]);
-  const work = lines.find((row) => row.className === "group" && row.textContent.includes("codex-work"));
-  const [title, ...numbers] = work?.children ?? [];
-  assert.deepEqual(
-    numbers.map((cell) => header(cell)?.textContent),
-    ["CPU", "MEM", "PID"],
-  );
-  assert.deepEqual([title?.attributes["aria-colindex"], title?.attributes["aria-colspan"]], ["1", String(head.children.findIndex((h) => h.textContent === "CPU"))]);
-  for (const row of lines.filter((line) => line.dataset["rowId"] !== undefined)) {
-    for (const cell of row.children) assert.equal(header(cell)?.className, cell.className.replace(/ a-\w+$/u, header(cell)?.className.match(/ a-\w+$/u)?.[0] ?? ""), cell.className);
+test("every cell names the column a screen reader reads it under, a shared host's numbers too, also when SURFACE goes", () => {
+  let surfaces = true;
+  const { at, show } = page((snapshot) => {
+    if (!surfaces) for (const agent of snapshot.agents) agent.surface = null;
+  });
+  for (const generation of [1, 2]) {
+    show(START_MS, generation);
+    const [head, ...lines] = at.agents.children;
+    assert.ok(head !== undefined);
+    assert.equal(head.textContent.includes("SURFACE"), surfaces);
+    /** The header a cell's position names. @param {Element | undefined} cell */
+    const header = (cell) => head.children.find((h) => h.attributes["aria-colindex"] === cell?.attributes["aria-colindex"]);
+    const work = lines.find((row) => row.className === "group" && row.textContent.includes("codex-work"));
+    const [title, ...numbers] = work?.children ?? [];
+    assert.deepEqual(
+      numbers.map((cell) => header(cell)?.textContent),
+      ["CPU", "MEM", "PID"],
+    );
+    assert.deepEqual([title?.attributes["aria-colindex"], title?.attributes["aria-colspan"]], ["1", String(head.children.findIndex((h) => h.textContent === "CPU"))]);
+    for (const row of lines.filter((line) => line.dataset["rowId"] !== undefined)) {
+      for (const cell of row.children) assert.equal(header(cell)?.className, cell.className.replace(/ a-\w+$/u, header(cell)?.className.match(/ a-\w+$/u)?.[0] ?? ""), cell.className);
+    }
+    surfaces = false;
   }
 });
 
@@ -496,6 +503,7 @@ test("the bar holds the terminal's items, and the pane shows only with a snapsho
   blank();
   assert.equal(at.pane.hidden, true);
   assert.equal(at.barLeft.children.length, 0);
+  assert.ok([at.planPane, at.eventsPane, at.helpersPane, at.coveragePane].every((pane) => pane.hidden));
   show(START_MS);
   assert.equal(at.pane.hidden, false);
   assert.deepEqual(
@@ -762,6 +770,14 @@ test("a PLAN head shows a long home label whole, and a scoped label is its perio
   assert.ok(dashed.every((part) => part.attributes["aria-hidden"] === "true"));
 });
 
+test("a limit of the account itself has a line of its own, after those of its windows", () => {
+  const { at, show } = page((snapshot) => {
+    snapshot.account_usage[0].status.limited = "credits";
+  });
+  show(START_MS);
+  assert.deepEqual(at.plan.children.map((block) => block.children.filter((line) => line.className === "b-limit b-own").map(heard)), [["reached account · credits"], [], [], []]);
+});
+
 test("PLAN without an account says so, and whether live usage is on", () => {
   const { at, show } = page((snapshot) => (snapshot.account_usage = []));
   show(START_MS);
@@ -801,6 +817,8 @@ test("EVENTS lists newest first, and each COVERAGE mark says its severity", () =
   assert.equal(at.eventsTitle.textContent, "EVENTS");
   assert.equal(at.events.children[0]?.textContent, "  3m ▲ Antigravity · gemini-4-flash · Review the cache eviction started");
   assert.equal(at.helpersTitle.textContent, "HELPERS · not counted as agents");
+  // The browser cuts a long label or detail: its title has it whole.
+  assert.deepEqual(at.helpers.children[0]?.children.map((cell) => cell.title), ["Codex app server", "VS Code · no loaded threads", "", ""]);
   assert.equal(at.coverageTitle.textContent, "COVERAGE · 2 gaps");
   assert.deepEqual(
     at.coverage.children.map((note) => note.children[0]?.children.map((part) => part.textContent)),
@@ -820,6 +838,9 @@ test("each run of a TIMELINE strip has its cells in any font", () => {
   show(START_MS);
   const strips = at.timeline.children.filter((row) => row.className === "t-row").map((row) => row.children[1]?.children[0]);
   assert.equal(strips.length, 17);
+  // A group's name also has the strips' room.
+  const groups = at.timeline.children.filter((row) => row.className === "t-group");
+  assert.deepEqual(groups.map((row) => row.children[0]?.attributes["colspan"]), groups.map(() => "2"));
   for (const strip of strips) {
     assert.deepEqual(strip?.children.map((form) => [form.className, form.textContent.length]), [["long", 100], ["full", 60], ["short", 20]]);
     const runs = strip?.children.flatMap((form) => form.children) ?? [];
