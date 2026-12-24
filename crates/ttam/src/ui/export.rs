@@ -647,7 +647,20 @@ pub fn scenarios() -> Vec<Scenario> {
                 .with(vec![Step::Key(Char('P'))])
                 .review(),
         );
+        let mut sessions =
+            Scenario::new(format!("dark-{w}x{h}-project-sessions"), demo.clone(), w, h).with(vec![
+                Step::Key(Char('P')),
+                Step::Key(Down),
+                Step::Key(Enter),
+            ]);
+        sessions.golden = w == 100;
+        out.push(sessions);
     }
+    out.push(
+        Scenario::new("dark-100x24-project-picked", demo.clone(), 100, 24)
+            .with(vec![Step::Key(Char('P')), Step::Key(Down)])
+            .review(),
+    );
     out.push(
         Scenario::new("dark-100x24-projects-wrote", demo.clone(), 100, 24)
             .with(vec![Step::Key(Char('P')), Step::Key(Tab)])

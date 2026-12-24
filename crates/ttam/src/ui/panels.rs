@@ -3,18 +3,23 @@
 use super::{
     EVENTS_MAX, ViewContext,
     cards::{coverage_detail_lines, coverage_title, event_lines},
-    dashboard::{bottom_note, card_block, card_inner, card_title},
+    dashboard::{bottom_note, card_block, card_inner, card_title, compact_layout, panel_body},
     details, pauses,
     plan::usage_detail_lines,
     projects, resources,
     session::{header_rows, panel_split},
-    state::{Panel, PanelScroll, UiState},
+    state::{Panel, PanelScroll, Scroll, UiState, page_step},
     table::{Window, draw_table, scroll_note},
     text::{Align, Seg, put, put_line, seg, tw, width_of},
     theme::{Role, Theme},
     view::View,
 };
-use ratatui::{buffer::Buffer, layout::Rect, text::Line, widgets::Widget};
+use ratatui::{
+    buffer::Buffer,
+    layout::{Rect, Size},
+    text::Line,
+    widgets::Widget,
+};
 
 const PANEL_BORDER_AT: u16 = 24;
 const PANEL_MARGIN_AT: u16 = 40;
@@ -49,6 +54,84 @@ pub(super) fn panel_table_width(width: u16) -> u16 {
     let frame = width.saturating_sub(PANEL_BORDER_AT - 4).min(4);
     let margins = width.saturating_sub(PANEL_MARGIN_AT - 2).min(2);
     width - frame - margins
+}
+
+/// A scroll position for a list whose picked row follows a stable key
+/// when a fresh snapshot changes the order.
+#[derive(Debug, Default)]
+pub(super) struct Picker {
+    top: usize,
+}
+
+impl Picker {
+    pub(super) fn window(&mut self, total: usize, height: usize, picked: Option<usize>) -> Window {
+        if let Some(row) = picked {
+            self.top = self.top.min(row).max((row + 1).saturating_sub(height));
+        }
+        self.top = self.top.min(total.saturating_sub(height));
+        Window {
+            start: self.top,
+            end: (self.top + height).min(total),
+            sticky: None,
+        }
+    }
+
+    /// The same height as the panel will have, even before its first draw.
+    pub(super) fn step(
+        &mut self,
+        view: &View<'_>,
+        size: Option<Size>,
+        summary: bool,
+        n: usize,
+        picked: Option<usize>,
+        step: Scroll,
+    ) -> usize {
+        let height = size.map_or(1, |size| {
+            let body = panel_body(Rect::new(0, 0, size.width, size.height));
+            let (_, panel) = panel_split(body, view, compact_layout(size), n + 1, summary);
+            let content = panel_rects(panel).1;
+            (usize::from(content.height) - header_rows(content, 1 + usize::from(summary))).max(1)
+        });
+        let win = self.window(n, height, picked);
+        let next = match step {
+            Scroll::Home => 0,
+            Scroll::End => n - 1,
+            Scroll::Down => picked.map_or(win.start, |row| row + 1),
+            Scroll::Up => picked.map_or(win.end - 1, |row| row.saturating_sub(1)),
+            Scroll::PageDown => {
+                self.top += page_step(height);
+                picked.unwrap_or(win.start) + page_step(height)
+            }
+            Scroll::PageUp => {
+                self.top = self.top.saturating_sub(page_step(height));
+                picked
+                    .unwrap_or(win.start)
+                    .saturating_sub(page_step(height))
+            }
+        }
+        .min(n - 1);
+        self.window(n, height, Some(next));
+        next
+    }
+}
+
+/// Use the left inset if it fits and otherwise the first column gap.
+pub(super) fn mark_picked(
+    buf: &mut Buffer,
+    rect: Rect,
+    area: Rect,
+    y: u16,
+    first: usize,
+    t: Theme,
+) {
+    let left = area.x.saturating_sub(1).max(rect.x);
+    let x = if buf[(left, y)].symbol() == " " {
+        left
+    } else {
+        area.x + first as u16
+    };
+    buf.set_style(Rect::new(left, y, area.right() - left, 1), t.selected());
+    buf[(x, y)].set_symbol("›").set_style(t.bold(Role::Bright));
 }
 
 /// A session name identifies the content. Other panels can drop their
@@ -240,10 +323,10 @@ pub(super) fn draw_panel(
             return resources::draw(buf, rect, view, order, &mut state.panel_scroll, ctx);
         }
         Panel::Projects(order) => {
-            let list = projects::List::of(view);
+            let list = projects::List::showing(view, &mut state.projects);
             let lines = list.rows.len() + 1;
             let rect = panel_area(buf, body, view, state, ctx, compact, lines, false);
-            return list.draw(buf, rect, view, order, &mut state.panel_scroll, ctx);
+            return list.draw(buf, rect, state, view, order, ctx);
         }
     };
     let rect = panel_area(buf, body, view, state, ctx, compact, lines.len(), false);
