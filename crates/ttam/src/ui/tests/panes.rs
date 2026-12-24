@@ -1046,6 +1046,26 @@ fn every_palette_is_legible_and_paints_no_background() {
 }
 
 #[test]
+fn each_panel_closes_with_its_own_key() {
+    let s = demo();
+    for (open, close) in [
+        ('E', 'E'),
+        ('W', 'W'),
+        ('W', 'E'),
+        ('U', 'U'),
+        ('C', 'C'),
+        ('R', 'R'),
+        ('P', 'P'),
+    ] {
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char(open));
+        assert_ne!(state.panel, Panel::None, "{open}");
+        key(&mut state, &s, KeyCode::Char(close));
+        assert_eq!(state.panel, Panel::None, "{open} {close}");
+    }
+}
+
+#[test]
 fn key_releases_and_repeats_are_filtered() {
     let s = demo();
     let mut state = UiState::new();
@@ -1080,4 +1100,7 @@ fn key_releases_and_repeats_are_filtered() {
         state.key(press(KeyCode::Char('q')), &s, &keys),
         InputResult::Quit
     );
+    // In the filter it is a letter, which does not repeat.
+    key(&mut state, &s, KeyCode::Char('/'));
+    assert_eq!(state.key(repeat_w, &s, &keys), InputResult::Ignored);
 }
