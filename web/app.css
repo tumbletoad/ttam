@@ -919,8 +919,7 @@ summary:focus-visible {
   }
 }
 
-/* As in the terminal, the project goes first and then the column before it,
-   so that the name keeps 16 cells, and the word beside the mark goes last. */
+/* While AT SCAN is visible, leave at least 16 cells for the name. */
 @container pauses (width < 104ch) {
   #pauses .p-project {
     display: none;
@@ -943,11 +942,25 @@ summary:focus-visible {
   #pauses .p-now {
     display: none;
   }
+
+  /* With single spaces, even the longest label leaves 11 cells for the
+     name at 38ch. Keep the gaps until AT SCAN has room again. */
+  #pauses :is(.p-kind, .p-end, .p-agent) {
+    padding-left: 1ch;
+  }
+
+  #pauses .p-kind {
+    width: 12ch;
+  }
+
+  #pauses .p-end {
+    width: 8ch;
+  }
 }
 
-@container pauses (width < 47ch) {
+@container pauses (width < 38ch) {
   #pauses .p-kind {
-    width: 4ch;
+    width: 3ch;
   }
 
   #pauses :is(td.p-kind > :nth-child(2), th.p-kind > *) {
