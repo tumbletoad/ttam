@@ -175,6 +175,7 @@ struct Summary {
     reasoning_effort: Option<String>,
     generated_title: Option<String>,
     created_at: Option<String>,
+    session_kind: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -189,6 +190,14 @@ struct Signals {
     turn_count: Option<u64>,
     context_tokens_used: Option<u64>,
     context_window_tokens: Option<u64>,
+}
+
+/// What a session's `subagents/<id>/meta.json` says of the subagent whose
+/// session is `<id>`.
+#[derive(Debug, Default, Deserialize)]
+struct Subagent {
+    subagent_type: Option<String>,
+    description: Option<String>,
 }
 
 /// `None` when it is missing, larger than [`MAX_META`] or not understood.
@@ -489,16 +498,47 @@ impl GrokCollector {
             .filter(|key| live.contains_key(key))
             .collect();
         let home_id = home.id(Provider::Grok);
-        for (session, holder) in selected {
-            let process = live[&holder];
-            let agent = session_agent(home, &home_id, session, holder, process);
+        let mut rows: Vec<_> = selected
+            .into_iter()
+            .map(|(session, holder)| {
+                let (agent, subagent) =
+                    session_agent(home, &home_id, session, holder, live[&holder]);
+                (session, agent, subagent)
+            })
+            .collect();
+        let roots: Vec<(ProcessKey, &Path, String)> = rows
+            .iter()
+            .filter(|(.., subagent)| !subagent)
+            .map(|&(session, ref agent, _)| (agent.owner, session.dir.as_path(), agent.id.clone()))
+            .collect();
+        for (session, agent, _) in rows.iter_mut().filter(|(.., subagent)| *subagent) {
+            let parent = roots.iter().find_map(|(owner, dir, row)| {
+                let folder = dir.join("subagents").join(&session.id);
+                (*owner == agent.owner && folder.is_dir()).then_some((folder, row))
+            });
+            let Some((folder, row)) = parent else {
+                agent.notes.push(
+                    "Grok marks this session as a subagent's; its parent is not among the sessions of its process, so it is shown as a root."
+                        .into(),
+                );
+                out.unobserved_parents.push(agent.id.clone());
+                continue;
+            };
+            agent.parent_id = Some(row.clone());
+            let told: Subagent = read_json(&folder.join("meta.json")).unwrap_or_default();
+            agent.agent_type = told.subagent_type.as_deref().and_then(text);
+            if let Some(task) = told.description.as_deref().and_then(text) {
+                agent.name = task;
+            }
+        }
+        for (session, agent, _) in rows {
             let verdict = Verdict::new(
                 Provider::Grok,
                 "session owner",
                 VerdictStatus::Shown,
                 "exact live process ownership",
             )
-            .process(holder)
+            .process(agent.owner)
             .session(session.id.clone())
             .detail(session.evidence)
             .detail(format!("activity: {}", agent.activity_source))
@@ -511,14 +551,15 @@ impl GrokCollector {
     }
 }
 
-/// The row of a live session, from what its folder says.
+/// The row of a live session, from what its folder says, and whether Grok
+/// marks the session as a subagent's.
 fn session_agent(
     home: &Home,
     home_id: &str,
     session: &Held,
     holder: ProcessKey,
     process: &ProcessInfo,
-) -> Agent {
+) -> (Agent, bool) {
     let id = session.id.as_str();
     let dir = &session.dir;
     let conversation = Conversation::new(Provider::Grok, home_id, id);
@@ -644,7 +685,7 @@ fn session_agent(
                 .and_then(text)
         })
         .unwrap_or_else(|| id.to_owned());
-    agent
+    (agent, summary.session_kind.as_deref() == Some("subagent"))
 }
 
 /// The decision on a Grok process that owns no row and holds no session
@@ -780,6 +821,24 @@ pub(crate) mod fixture {
         fs::write(dir.join("summary.json"), summary.to_string()).unwrap();
     }
 
+    /// What Grok CLI 1.0.116 writes of a subagent: its session's kind, and in
+    /// the folder of the session that started it what it was started for.
+    pub(crate) fn subagent(root: &Path, dir: &Path, kind: &str, task: &str) {
+        let id = dir.file_name().unwrap().to_str().unwrap();
+        let path = dir.join("summary.json");
+        let mut summary: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        summary["session_kind"] = json!("subagent");
+        fs::write(path, summary.to_string()).unwrap();
+        let meta = root.join("subagents").join(id);
+        fs::create_dir_all(&meta).unwrap();
+        let meta = meta.join("meta.json");
+        let told = json!({"subagent_id": id, "child_session_id": id, "subagent_type": kind,
+            "parent_session_id": root.file_name().unwrap().to_str().unwrap(),
+            "description": task, "prompt": "synthetic", "status": "running", "started_at": TS});
+        fs::write(meta, told.to_string()).unwrap();
+    }
+
     pub(crate) fn signals(dir: &Path, turns: u64, used: u64, window: u64) {
         let signals = json!({"turnCount": turns, "contextTokensUsed": used,
             "contextWindowTokens": window, "contextWindowUsage": used * 100 / window,
@@ -791,7 +850,7 @@ pub(crate) mod fixture {
 #[cfg(test)]
 mod tests {
     use super::super::held::REDISCOVER_AFTER;
-    use super::fixture::{TS, events, signals, start, summary, turn};
+    use super::fixture::{TS, events, signals, start, subagent, summary, turn};
     use super::*;
     use crate::platform::{FileOwners, Holders};
     use serde_json::json;
@@ -1210,6 +1269,62 @@ mod tests {
             crate::kill::check_row(&snapshot, &row, &[]).unwrap_err(),
             crate::kill::GROK
         );
+    }
+
+    /// Grok records a subagent, also one of a subagent, in the folder of the
+    /// session that its process runs.
+    #[test]
+    fn a_subagent_is_below_the_session_whose_folder_records_it() {
+        const CHILD: &str = "01a20000-0000-7000-8000-000000000003";
+        const LOST: &str = "01a20000-0000-7000-8000-000000000004";
+        let f = Fixture::new();
+        let elsewhere = f.session(SESSION, Some("Elsewhere"), None);
+        let root = f.session(OTHER, Some("Root"), None);
+        let child = f.session(CHILD, Some("A title"), Some("permission_prompt"));
+        let lost = f.session(LOST, Some("Lost"), None);
+        subagent(&root, &child, "explore", "Read the synthetic files");
+        // Of a session that another process runs.
+        subagent(&elsewhere, &lost, "explore", "Not looked at");
+        let (cli, other) = (
+            f.cli(),
+            ProcessInfo {
+                key: process(4200, &["grok"]).key,
+                ..f.cli()
+            },
+        );
+        let held = [
+            (SESSION, other.key),
+            (OTHER, cli.key),
+            (CHILD, cli.key),
+            (LOST, cli.key),
+        ];
+        let processes = [cli, other];
+        let (result, _) = f.pass(&mut GrokCollector::new(), &processes, &held);
+        let row = |id: &str| {
+            let row = result
+                .agents
+                .iter()
+                .find(|a| a.conversation.session_id == id);
+            row.expect(id)
+        };
+        assert_eq!(row(SESSION).parent_id, None);
+        assert_eq!(row(OTHER).parent_id, None);
+        let child = row(CHILD);
+        assert_eq!(child.parent_id.as_ref(), Some(&row(OTHER).id));
+        assert_eq!(child.agent_type.as_deref(), Some("explore"));
+        assert_eq!(child.name, "Read the synthetic files");
+        assert!(child.notes.is_empty(), "{:?}", child.notes);
+        let lost = row(LOST);
+        assert_eq!(
+            (lost.parent_id.as_ref(), lost.name.as_str()),
+            (None, "Lost")
+        );
+        assert!(
+            lost.notes[0].contains("shown as a root"),
+            "{:?}",
+            lost.notes
+        );
+        assert_eq!(result.unobserved_parents, std::slice::from_ref(&lost.id));
     }
 
     #[test]

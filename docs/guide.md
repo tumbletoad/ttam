@@ -514,6 +514,9 @@ approval, or idle once the turn ended. A session that a new process resumed is i
 process starts a turn. Its folder, title, model and effort come from its
 `summary.json`, its context and window from the `signals.json` Grok writes at the end of each turn.
 
+A subagent shows below its session until it ends, by its type and the task it was started for. One
+that another subagent started is below the same session, where Grok records it.
+
 Known limits:
 
 - Before the first turn ends the context and its window are unknown, and during a turn they are
@@ -528,8 +531,9 @@ Known limits:
   ten passes with nothing left to ask about. While every Grok process shows a session, TTAM looks
   only at sessions changed since the earliest of them started, so one that a process resumed may
   be missing.
-- Subagents and compaction were not observed; a subagent's session would show as a root.
-- Grok sessions are observed on Windows and macOS; the Linux path is not qualified.
+- Compaction was not observed.
+- Grok sessions are observed on Windows and macOS, subagents on Windows alone; the Linux path is not
+  qualified.
 
 ### macOS
 

@@ -121,8 +121,8 @@ the same ID.
 
 - Child agents (`kind` `subagent` or `workflow_agent`) carry their parent's conversation. Their own
   provider ID is `child_id`.
-- A Codex child thread spawned by another thread is its own conversation with its own thread ID.
-  Its link to the spawning thread is `parent_row_id`.
+- A Codex child thread, spawned by another thread, and a subagent of Antigravity or Grok are
+  conversations of their own, each with its own ID. Their link to the parent is `parent_row_id`.
 - Several rows can share one conversation: its child agents, and a conversation that is open in
   several Claude processes. Each process has its own row; `shared_with` on a row names the process
   that accounts the transcript.
@@ -170,8 +170,8 @@ and stays one while it is observed. Until then its process is a helper.
    `null`) in one or more processes, plus its child agents. For usage, prefer the row whose
    `shared_with` is `null`.
 3. A child agent belongs to your record only through its parent: follow `parent_row_id` until you
-   reach a row with a `null` `child_id`, then use that row's link. A Codex child thread has its own
-   conversation; link it through `parent_row_id` the same way.
+   reach a row with a `null` `child_id`, then use that row's link. A child that is a conversation of its
+   own has a `null` `child_id` too; link it through `parent_row_id` the same way.
 4. Track rows across snapshots by `row_id`, and conversations by `conversation`.
 
 ### Actions
@@ -279,8 +279,8 @@ A home that is not `true` is not read in that pass.
 | `notes` | array of string | Caveats for this row. |
 
 **`kind`**: `session` is the conversation's own agent: a Claude session process, a Codex thread,
-also a spawned child thread, or an Antigravity conversation, also a subagent, which is a
-conversation of its own.
+also a spawned child thread, or a conversation of Antigravity, Cursor or Grok, also a subagent's,
+which is a conversation of its own.
 
 **`activity_since_ms`** is the provider's own record where it keeps one: the time of a Claude
 registration's status, the start or end of a Codex or Grok turn, the end of a Cursor turn, or a Grok
