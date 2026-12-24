@@ -50,7 +50,7 @@ fn asked(waiting_for: &serde_json::Value) -> Option<WaitingFor> {
     })
 }
 
-pub(super) fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
+pub(super) fn root_agent(home: &Home, root: &Root) -> Agent {
     let mut agent = session_agent(home, root, root.process.started_at_ms, &root.evidence);
     if let Some(reg) = &root.registration {
         agent.name = reg
@@ -71,18 +71,18 @@ pub(super) fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
         }
         agent.activity_source = "persisted session registration status".into();
         (agent.surface, agent.surface_source) = claude_surface(reg).unzip();
-        agent.last_activity_ms = reg.status_updated_at.as_ref().and_then(Scalar::timestamp);
+        agent.last_activity_ms = reg.status_at();
         agent.activity_since_ms = agent
             .last_activity_ms
             .filter(|_| agent.activity != Activity::Unknown);
         if let Some(started) = reg.started_at.as_ref().and_then(Scalar::timestamp) {
             agent.started_at_ms = Some(started.max(root.process.started_at_ms));
         }
-        if agent
-            .last_activity_ms
-            .is_none_or(|t| now.saturating_sub(t) > 300_000)
-        {
-            agent.notes.push("registration status is stale or has no understood timestamp; it is not generation telemetry".into());
+        if reg.status_at().is_none() {
+            agent.notes.push(
+                "TTAM cannot tell since when it is in its state: its registration does not say."
+                    .into(),
+            );
         }
     }
     if root.registration.is_none() {
@@ -219,7 +219,9 @@ pub(super) fn apply_transcript(agent: &mut Agent, data: &StreamData, out: &mut P
     if data.history_omitted {
         agent.notes.push("recent transcript sample; older request usage was not replayed and totals cover observed messages only".into());
     }
-    if !data.complete || data.invalid {
-        agent.notes.push("transcript usage coverage is partial (bounded, oversized, incomplete or invalid records)".into());
+    if data.behind || data.invalid {
+        agent.notes.push(
+            "TTAM did not read all of its transcript, so its token counts can be too low.".into(),
+        );
     }
 }

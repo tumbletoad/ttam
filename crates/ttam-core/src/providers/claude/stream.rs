@@ -381,7 +381,10 @@ pub(super) struct StreamData {
     pub(super) agent_id: Option<String>,
     pub(super) parent_agent_id: Option<String>,
     pub(super) open: HashMap<(String, String), StartEvent>,
+    /// Read to its end, where a whole record ends.
     pub(super) complete: bool,
+    /// The latest read did not reach its end.
+    pub(super) behind: bool,
     pub(super) invalid: bool,
     pub(super) history_omitted: bool,
 }
@@ -829,6 +832,7 @@ impl Stream {
         out: &mut ProviderResult,
     ) {
         self.state.complete = false;
+        self.state.behind = true;
         let Ok(Some(mut file)) = open_regular(path) else {
             self.read_failed();
             warn(out, "stream unreadable; coverage is partial");
@@ -938,12 +942,12 @@ impl Stream {
         if self.offset <= baseline_end {
             self.newest_at = self.newest_at.max(self.state.last_at);
         }
-        self.state.complete =
-            self.offset == meta.len() && self.partial.is_empty() && !self.skipping;
-        if !self.state.complete {
+        self.state.behind = self.offset < meta.len();
+        self.state.complete = !self.state.behind && self.partial.is_empty() && !self.skipping;
+        if self.state.behind {
             warn(
                 out,
-                "stream has incomplete writes or bounded backlog; coverage is partial",
+                "Sessions can show less than they did last: this scan did not read all that they wrote.",
             );
         }
         // Once the cut record has ended, an unfinished final write does not
@@ -1392,10 +1396,14 @@ impl Stream {
         if file.seek(SeekFrom::Start(start)).is_err() {
             self.state.invalid = true;
         }
-        warn(
-            out,
-            "transcript history/burst omitted; recent bounded sample only",
-        );
+        // Of what the file held at its first read no output counts, and the
+        // search behind the sample looks for the context and the model.
+        if self.baseline_end.is_some_and(|end| end < start) {
+            warn(
+                out,
+                "The output of a session can be too low: it wrote more since the last scan than TTAM reads in one.",
+            );
+        }
     }
     /// Keeps only the sum of the oldest call. Records repeat a call at once,
     /// or after a compaction, which makes it a copy.

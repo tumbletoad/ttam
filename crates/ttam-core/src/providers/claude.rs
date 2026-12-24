@@ -252,7 +252,7 @@ impl ClaudeCollector {
                 }
                 None => {
                     let writer = writers[&root.session];
-                    (shared_agent(home, &root, writer, self.now), Vec::new())
+                    (shared_agent(home, &root, writer), Vec::new())
                 }
             };
             let measured = statusline
@@ -320,7 +320,7 @@ impl ClaudeCollector {
         budget: &mut Budget,
         out: &mut ProviderResult,
     ) -> (Agent, Vec<Candidate>) {
-        let mut agent = root_agent(home, root, self.now);
+        let mut agent = root_agent(home, root);
         let mut children = Vec::new();
         let transcript = plan.transcript.as_deref();
         let data = transcript.map(|path| {
@@ -371,16 +371,14 @@ impl ClaudeCollector {
                 .notes
                 .push("transcript not found within bounded project discovery".into());
         }
-        // The stale status of a helper's registration hides no activity.
+        // A helper's state is not shown, so nothing of it is missing.
         if agent.prompt == Prompt::Seen
-            && agent
-                .notes
-                .iter()
-                .any(|n| n.starts_with("registration status is stale"))
+            && let Some(registration) = &root.registration
+            && registration.status_at().is_none()
         {
             warn(
                 out,
-                "registration activity status is stale or has no understood timestamp",
+                "TTAM cannot tell since when a session is in its state: its registration does not say.",
             );
         }
         (agent, children)
@@ -416,8 +414,8 @@ fn registered_turn(root: &Root) -> Result<(), &'static str> {
 }
 
 /// The row of a session that `writer`, another process, most likely writes.
-fn shared_agent(home: &Home, root: &Root, writer: ProcessKey, now: u64) -> Agent {
-    let mut agent = root_agent(home, root, now);
+fn shared_agent(home: &Home, root: &Root, writer: ProcessKey) -> Agent {
+    let mut agent = root_agent(home, root);
     agent.prompt = match registered_turn(root) {
         Ok(()) => Prompt::Seen,
         Err(registration) => Prompt::NotSeen(vec![

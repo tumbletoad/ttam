@@ -230,9 +230,9 @@ fn native_completion_resumed_parent_and_actual_nested_hierarchy() {
     assert_eq!(result.agents.len(), 1);
     assert!(
         result
-            .diagnostics
+            .verdicts
             .iter()
-            .any(|d| d.message.contains("resumed-run liveness is unknown"))
+            .any(|v| v.reason.contains("resumed-run liveness is unknown"))
     );
 }
 

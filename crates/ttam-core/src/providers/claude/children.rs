@@ -373,18 +373,20 @@ impl ClaudeCollector {
         let live_since = root.process.started_by_ms();
         let earlier = started < live_since;
         if earlier && data.last_at.is_none_or(|at| at < live_since) {
-            warn(
-                out,
-                "unfinished native candidate predates live parent incarnation; resumed-run liveness is unknown",
-            );
-            out.verdict(native_verdict(root, id,
-                VerdictStatus::Unknown,
-                if started < root.process.started_at_ms {
-                    "unfinished child run started before the live parent process, and no record of it since then was read; resumed-run liveness is unknown"
-                } else {
-                    START_UNCERTAIN
-                },
-            ));
+            // One that an earlier process left at work is nothing missing: a
+            // process that sends it on writes to its transcript.
+            if data.last_at >= Some(root.process.started_at_ms) {
+                warn(
+                    out,
+                    "A subagent can be missing: it last wrote at about the start of its session's process, so it can be of an earlier one.",
+                );
+            }
+            let reason = if started < root.process.started_at_ms {
+                "unfinished child run started before the live parent process, and no record of it since then was read; resumed-run liveness is unknown"
+            } else {
+                START_UNCERTAIN
+            };
+            out.verdict(native_verdict(root, id, VerdictStatus::Unknown, reason));
             return None;
         }
         let parent = meta.parent_agent_id.or(data.parent_agent_id.clone());

@@ -134,7 +134,15 @@ pub(super) struct Registration {
     #[serde(default)]
     pub(super) waiting_for: Option<serde_json::Value>,
     pub(super) started_at: Option<Scalar>,
-    pub(super) status_updated_at: Option<Scalar>,
+    status_updated_at: Option<Scalar>,
+}
+
+impl Registration {
+    /// When it got its status, which it keeps while nothing changes: a time
+    /// long ago is no doubt about it.
+    pub(super) fn status_at(&self) -> Option<u64> {
+        self.status_updated_at.as_ref().and_then(Scalar::timestamp)
+    }
 }
 
 impl ClaudeCollector {

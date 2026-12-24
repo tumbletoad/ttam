@@ -172,7 +172,7 @@ fn registry_metadata_names_versions_shell_and_basename_fallback() {
         session: SESSION.into(),
         evidence: "synthetic".into(),
     };
-    let agent = root_agent(&f.home, &root, now_ms());
+    let agent = root_agent(&f.home, &root);
     assert_eq!(agent.name, "Synthetic review");
     assert_eq!(agent.version.as_deref(), Some("2.1.0"));
     assert_eq!(agent.activity, Activity::Shell);
@@ -180,14 +180,14 @@ fn registry_metadata_names_versions_shell_and_basename_fallback() {
     // The entrypoint names the surface, else the kind.
     let reg = root.registration.as_mut().unwrap();
     reg.kind = Some("interactive".into());
-    let agent = root_agent(&f.home, &root, now_ms());
+    let agent = root_agent(&f.home, &root);
     assert_eq!(agent.surface.as_deref(), Some("interactive"));
     assert_eq!(
         agent.surface_source.as_deref(),
         Some(r#"Claude session registration kind "interactive""#)
     );
     root.registration.as_mut().unwrap().entrypoint = Some("t3-code".into());
-    let agent = root_agent(&f.home, &root, now_ms());
+    let agent = root_agent(&f.home, &root);
     assert_eq!(agent.surface.as_deref(), Some("t3-code"));
     assert_eq!(
         agent.surface_source.as_deref(),
@@ -195,15 +195,15 @@ fn registry_metadata_names_versions_shell_and_basename_fallback() {
     );
     for name in [None, Some(" \u{200e} ".into())] {
         root.registration.as_mut().unwrap().name = name;
-        assert_eq!(root_agent(&f.home, &root, now_ms()).name, "example");
+        assert_eq!(root_agent(&f.home, &root).name, "example");
     }
     // A verbatim working directory reaches the row without its prefix.
     root.registration.as_mut().unwrap().cwd = Some(r"\\?\C:\Users\u\Projects\thing".into());
-    let agent = root_agent(&f.home, &root, now_ms());
+    let agent = root_agent(&f.home, &root);
     assert_eq!(agent.project.as_deref(), Some(r"C:\Users\u\Projects\thing"));
     assert_eq!(agent.name, "thing");
     root.registration = None;
-    assert_eq!(root_agent(&f.home, &root, now_ms()).name, "fixture");
+    assert_eq!(root_agent(&f.home, &root).name, "fixture");
 }
 
 #[test]
