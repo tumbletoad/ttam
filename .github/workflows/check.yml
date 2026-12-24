@@ -47,9 +47,9 @@ jobs:
           web=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
             git diff --quiet --no-renames HEAD^1 HEAD -- web crates/ttam/src/web crates/ttam/src/ui.rs \
-              crates/ttam/src/ui crates/ttam-core/src/demo.rs 'crates/ttam/tests/web*.rs' \
-              scripts/web-smoke.mjs 'Cargo.*' 'crates/*/Cargo.toml' rust-toolchain.toml \
-              .github/workflows/check.yml
+              crates/ttam/src/ui crates/ttam-core/src/demo.rs crates/ttam-core/src/demo \
+              'crates/ttam/tests/web*.rs' scripts/web-smoke.mjs 'Cargo.*' 'crates/*/Cargo.toml' \
+              rust-toolchain.toml .github/workflows/check.yml
           then
             web=false
           fi
