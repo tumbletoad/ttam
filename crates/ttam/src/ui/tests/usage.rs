@@ -210,6 +210,46 @@ fn once_sums_each_account_up() {
     );
 }
 
+/// `--once` counts the sessions, says what they, a group's shared host and
+/// each helper use, and gives each list a title of its own.
+#[test]
+fn once_lists_shared_hosts_events_helpers_and_notes() {
+    let once = format_once(&demo());
+    let counts = "TTAM · demo-host\n12 agents · 7 working · 2 waiting · 1 shell · 1 failed · 3 idle · 1 suspended · 1 quiet · 1 unknown · 5 subagents (3 reported)\n";
+    assert!(once.starts_with(counts), "{once}");
+    for part in [
+        "\ncpu 38.6% · mem 2.5G · 10 hosting processes, each counted once · load 1.34 2.31 6.54\n",
+        "\n\nCODEX · codex-work · 4 sessions · 1 subagent · host 7700 · cpu 1.2% · mem 340M · 3 threads\n",
+        "\n\nEvents (newest first):\n    3m ago ▲ Antigravity · gemini-4-flash · Review the cache eviction started\n",
+        "\n\nHelpers (not counted as agents):\n  Codex app server · VS Code · no loaded threads · pid 7802 · cpu 0.0% · mem 260M\n",
+        "\n\nCoverage:\n  ",
+        "\n  info · demo: Synthetic data. No agent files or processes were read.\n",
+    ] {
+        assert!(once.contains(part), "{part:?} is not in\n{once}");
+    }
+}
+
+/// Without a session `--once` says so, and before the first collection that
+/// there has been none. One process is no plural.
+#[test]
+fn once_says_why_it_lists_no_session() {
+    let mut s = Snapshot::empty();
+    for (generation, why) in [
+        (0, "Waiting for the first collection.".to_owned()),
+        (1, no_sessions()),
+    ] {
+        s.generation = generation;
+        let once = format_once(&s);
+        let part =
+            format!("\nscan 0 ms · generation {generation}\n\n{why}\n\nUsage:\n  no readings\n\n");
+        assert!(once.contains(&part), "{once}");
+    }
+    let mut s = demo();
+    s.resources.truncate(1);
+    let once = format_once(&s);
+    assert!(once.contains(" · 1 hosting process, each"), "{once}");
+}
+
 #[test]
 fn an_account_without_a_reading_says_why_in_the_details() {
     let s = ttam_core::demo::with_providers_at(NOW);
