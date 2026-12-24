@@ -163,12 +163,24 @@ function rowOf(target) {
   return row instanceof HTMLElement ? row.dataset["rowId"] ?? null : null;
 }
 
-/** @param {import("./selection.js").Selection} next */
-function choose(next) {
-  const moved = next.focus !== selection.focus;
+/**
+ * Chooses, and is the one place that says what is in the window after that:
+ * - `details`: all of DETAILS, or its start where it is higher than the
+ *   window, and the row too where both have room;
+ * - `both`: the row, with as much of DETAILS as has room;
+ * - `row`: the row alone, for the keys that go over the rows.
+ * @param {import("./selection.js").Selection} next @param {"details" | "both" | "row"} shows
+ */
+function choose(next, shows) {
   selection = next;
   render();
-  if (moved && next.focus !== null) draw.row(next.focus)?.focus();
+  const row = next.focus === null ? null : draw.row(next.focus);
+  if (row === null) return;
+  row.focus({ preventScroll: true });
+  const start = detailsPane.offsetHeight > innerHeight ? detailsPane.querySelector("section") ?? row : detailsPane;
+  // Each comes into view in this order, and the last one stays there.
+  const parts = { details: [row, start], both: [detailsPane, row], row: [row] }[shows];
+  for (const part of parts) part.scrollIntoView({ block: "nearest" });
 }
 
 let noticeEnds = 0;
@@ -183,12 +195,7 @@ document.addEventListener("keydown", (event) => {
     noticeEnds = setTimeout(() => write(notice, ""), 5000);
     return;
   }
-  // DETAILS stays in view for whoever goes through the sessions to read it.
-  const { top, bottom } = detailsPane.getBoundingClientRect();
-  const read = top + bottom > 0 && top + bottom < 2 * innerHeight;
-  choose(next);
-  draw.row(next.focus)?.focus();
-  if (read) detailsPane.scrollIntoView({ block: "nearest" });
+  choose(next, "details");
 });
 
 /** Gives `target` the focus again, or the page's start where it is gone or was nothing. @param {Element | null} target */
@@ -312,14 +319,11 @@ agents.addEventListener("keydown", (event) => {
   const next = afterKey(from === null ? selection : { ...selection, focus: from }, ids, event.key);
   if (next === null) return;
   event.preventDefault();
-  choose(next);
+  choose(next, selection.chosen === null && next.chosen !== null ? "both" : "row");
 });
 agents.addEventListener("click", (event) => {
   const id = rowOf(event.target);
-  if (id === null) return;
-  // A choice made with a pointer brings all of DETAILS into view.
-  choose(afterPick(selection, id));
-  detailsPane.scrollIntoView({ block: "nearest" });
+  if (id !== null) choose(afterPick(selection, id), "details");
 });
 // A block opens and closes by a click or tap anywhere outside its details,
 // whose text stays free to select, and by its head's button from the
