@@ -75,12 +75,11 @@ fn a_state_began_when_its_provider_says_or_a_pass_saw_it_begin() {
 /// The first row of the demo after passes that read it as each of
 /// `passes`: when, after a gap or not, its activity and its record of it.
 fn after_passes(passes: &[(u64, bool, Activity, Option<u64>)]) -> Snapshot {
-    // Without a turn's ID an error goes by its time.
-    after_turns(passes.iter().map(|&(at_ms, gap, activity, recorded)| {
-        let error = recorded.filter(|_| activity == Activity::Failed);
-        let id = error.map(|at| at.to_string());
-        (at_ms, gap, activity, recorded, id)
-    }))
+    after_turns(
+        passes
+            .iter()
+            .map(|&(at_ms, gap, activity, recorded)| (at_ms, gap, activity, recorded, None)),
+    )
 }
 
 fn after_turns(
@@ -164,9 +163,10 @@ fn an_error_that_ends_a_turn_is_an_event_and_the_end_of_a_wait() {
 /// between two passes that show one error. The next turn's is another.
 #[test]
 fn an_error_is_one_event_however_often_the_row_comes_back_to_it() {
-    use Activity::{Failed, Idle, Suspended, Waiting, Working};
+    use Activity::{Failed, Idle, Suspended, Waiting};
     let snapshot = after_passes(&[
-        (100, false, Working, Some(50)),
+        // A dialog closed after the error, before TTAM read of it.
+        (170, false, Idle, Some(160)),
         (200, false, Failed, Some(150)),
         (300, false, Idle, Some(250)),
         (400, false, Failed, Some(150)),
