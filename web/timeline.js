@@ -61,9 +61,8 @@ function hourOf(agent, now, end) {
   return hour.filter(({ shown, from, to }) => from < to || PAUSE[shown] !== undefined);
 }
 
-/** @param {readonly Stretch[]} hour @param {Shown} shown @param {number} [from] @param {number} [to] */
-const timeIn = (hour, shown, from = 0, to = Infinity) =>
-  hour.reduce((ms, stretch) => (stretch.shown === shown ? ms + Math.max(Math.min(stretch.to, to) - Math.max(stretch.from, from), 0) : ms), 0);
+/** @param {readonly Stretch[]} hour @param {Shown} shown */
+const timeIn = (hour, shown) => hour.reduce((ms, stretch) => (stretch.shown === shown ? ms + (stretch.to - stretch.from) : ms), 0);
 
 /** A time of up to an hour, to the second. @param {number} ms */
 export function lasted(ms) {
@@ -116,18 +115,32 @@ export function lastHour({ snapshot, shown: states }, index) {
  * @param {readonly Stretch[]} hour @param {number} end @param {number} cells
  */
 function stripOf(hour, end, cells) {
+  const start = end - HOUR_MS;
   const part = HOUR_MS / cells;
-  return Array.from({ length: cells }, (_, cell) => {
-    const from = end - HOUR_MS + cell * part;
-    /** @type {Shown | null} */
-    let most = null;
-    let spent = 0;
-    for (const shown of STATES) {
-      const ms = timeIn(hour, shown, from, from + part);
-      if (ms > 0 && ms >= spent) [most, spent] = [shown, ms];
+  /** @type {(Shown | null)[]} */
+  const strip = Array(cells).fill(null);
+  const most = new Uint32Array(cells);
+  const spent = new Uint32Array(cells);
+  // Add separate visits to the same state. A tie goes to the later state
+  // in the legend, just as in the terminal.
+  for (const state of STATES) {
+    spent.fill(0);
+    for (const { shown, from, to } of hour) {
+      if (shown !== state) continue;
+      for (let at = from; at < to; ) {
+        const cell = Math.floor((at - start) / part);
+        const until = Math.min(to, start + (cell + 1) * part);
+        const ms = (spent[cell] ?? 0) + (until - at);
+        spent[cell] = ms;
+        if (ms >= (most[cell] ?? 0)) {
+          most[cell] = ms;
+          strip[cell] = state;
+        }
+        at = until;
+      }
     }
-    return most;
-  });
+  }
+  return strip;
 }
 
 /** A strip's cells as segments, one for each run of a state. @param {readonly (Shown | null)[]} strip */
