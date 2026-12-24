@@ -137,7 +137,8 @@ function marks(strip) {
 }
 
 /** A time in WORKED or WAITED. None at all beside a state not known is no zero. @param {number} ms @param {boolean} unknown @param {string} role */
-const timeSeg = (ms, unknown, role) => (ms === 0 ? seg(unknown ? "?" : "0", "shade") : seg(age(ms), role));
+const timeSeg = (ms, unknown, role) =>
+  ms === 0 ? seg(unknown ? "?" : "0", "shade") : seg(ms < 1000 ? "<1s" : age(ms), role);
 
 /** Output tokens in WROTE, which are unknown where nothing counts them. @param {number | null} wrote */
 const wroteSeg = (wrote) => (wrote === null ? seg("—", "shade") : wrote === 0 ? seg("0", "shade") : seg(tokens(wrote), "text"));
