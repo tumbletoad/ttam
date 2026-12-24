@@ -109,25 +109,22 @@ impl Room<'_> {
     pub(super) fn arrange(&self, sizes: &Sizes, plan_rules: u16) -> Arrangement {
         let height = self.size.height;
         let mut slots = self.slots(sizes);
-        let used = total(&slots);
-        let mut spare = height.saturating_sub(used);
+        // A table that is cut takes every line it can get, so where one is
+        // left the table is whole.
+        let mut spare = height.saturating_sub(total(&slots));
         let mut spend = |lines: u16, wanted: bool| {
             let fits = wanted && lines <= spare;
             spare -= if fits { lines } else { 0 };
             fits
         };
-        let agents = Pane::Agents as usize;
-        let whole = used <= height && sizes[agents] == self.ranges[agents].map(|(_, full)| full);
         let between = self.view.groups().saturating_sub(1) as u16;
         let rules = spend(plan_rules, sizes[Pane::Plan as usize].is_some());
-        let header_gap = spend(1, whole);
-        let gaps = spend(between, whole && between > 0 && height >= 28);
+        let header_gap = spend(1, true);
+        let gaps = spend(between, between > 0 && height >= 28);
         for slot in &mut slots {
             match slot {
                 Slot::Plan(h) if rules => *h += plan_rules,
                 Slot::Agents(h) if gaps => *h += between,
-                // A table taller than the body at its smallest scrolls in it.
-                Slot::Agents(h) => *h = h.saturating_sub(used.saturating_sub(height)),
                 _ => {}
             }
         }
