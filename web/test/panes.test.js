@@ -139,6 +139,14 @@ for (const at of CELLS.cases) {
   });
 }
 
+test("TIMELINE spells out brief work and waits for screen readers", () => {
+  const at = CELLS.cases.find((/** @type {{name: string}} */ entry) => entry.name === "pauses");
+  const lines = timelinePane(paneOf(at).pane.table)?.lines ?? [];
+  const row = lines.find(({ strip, worked, waited }) => strip && worked[0] === "<1s" && waited[0] === "<1s");
+  assert.match(row?.strip?.spoken ?? "", /working less than one second/);
+  assert.match(row?.strip?.spoken ?? "", /waiting less than one second/);
+});
+
 test("TIMELINE's legend names a state that only a shorter strip draws", () => {
   const { pane } = paneOf(CELLS.cases[0]);
   const { snapshot } = pane.table;
