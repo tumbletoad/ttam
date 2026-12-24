@@ -1137,6 +1137,11 @@ fn a_row_calls_once_for_each_question_and_error() {
         id: "resumed".into(),
         ..sessions[0].clone()
     };
+    // One with its ID in another home.
+    sessions[8] = sessions[0].clone();
+    sessions[8].id = "in another home".into();
+    sessions[8].home_id = "another home".into();
+    sessions[8].conversation.home_id = "another home".into();
     let mut history = History::default();
     let mut begun = 0;
     for (at_ms, rows, expected, why) in [
@@ -1204,6 +1209,7 @@ fn a_row_calls_once_for_each_question_and_error() {
             "resumed with that error",
         ),
         (47, vec![(6, Failed, Some(42))], 1, "another session's"),
+        (48, vec![(8, Failed, Some(42))], 1, "another home's"),
         (
             90_000,
             vec![(3, Failed, Some(2))],
