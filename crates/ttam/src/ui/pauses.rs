@@ -153,6 +153,10 @@ enum End {
 }
 
 impl Concurrent {
+    const FULL: (&str, &str) = ("any session waiting ", " · two or more at once ");
+    const SHORT: (&str, &str) = ("1+ waiting ", " · 2+ at once ");
+    const PEAK: &str = " · peak ";
+
     fn times(&self, one: &'static str, two: &'static str, cells: usize, t: Theme) -> Line<'static> {
         Line::from(vec![
             Span::styled(one, t.s(Role::Dim)),
@@ -162,21 +166,24 @@ impl Concurrent {
         ])
     }
 
-    fn totals(&self, width: usize, peak: usize, t: Theme) -> Line<'static> {
-        let count = peak.to_string();
+    fn with_peak(mut line: Line<'static>, count: String, t: Theme) -> Line<'static> {
+        line.push_span(Span::styled(Self::PEAK, t.s(Role::Dim)));
+        line.push_span(Span::styled(count, t.bold(Role::Yellow)));
+        line
+    }
+
+    fn totals(&self, width: usize, count: String, t: Theme) -> Line<'static> {
         let mut fallback = None;
         for (one, two) in [
-            ("any session waiting ", " · two or more at once "),
-            ("1+ waiting ", " · two or more at once "),
-            ("1+ waiting ", " · 2+ at once "),
+            Self::FULL,
+            (Self::SHORT.0, Self::FULL.1),
+            Self::SHORT,
             ("waiting ", " · 2+ "),
             ("wait ", "  2+ "),
         ] {
-            let mut line = self.times(one, two, 6, t);
-            if line.width() + tw(" · peak ") + count.len() <= width {
-                line.push_span(Span::styled(" · peak ", t.s(Role::Dim)));
-                line.push_span(Span::styled(count, t.bold(Role::Yellow)));
-                return line;
+            let line = self.times(one, two, 6, t);
+            if line.width() + tw(Self::PEAK) + count.len() <= width {
+                return Self::with_peak(line, count, t);
             }
             if line.width() <= width && fallback.is_none() {
                 fallback = Some(line);
@@ -187,18 +194,27 @@ impl Concurrent {
     }
 
     fn summary(&self, width: usize, t: Theme) -> Line<'static> {
-        let peak = self.peak();
-        let mut line = self.totals(width, peak, t);
-        // Keep the axis steady as seconds tick over to minutes. The long
-        // labels with two 59m59s durations take 63 cells before the count.
-        let reserved = 63 + peak.to_string().len().max(2);
-        // Keep both ends of the hour and at most five minutes per bar.
+        let count = self.peak().to_string();
         let (left, right) = ("−1h ", " now");
         let labels = tw(left) + tw(right);
-        let room = width.saturating_sub(line.width().max(reserved) + labels + 1);
-        let Some(cells) = [60, 30, 20, 15, 12].into_iter().find(|&n| n <= room) else {
-            return line;
+        // Keep the scale and wording steady from 59m59s to 1h. Prefer
+        // full labels once they fit beside three-minute bars.
+        let fixed = 2 * 6 + tw(Self::PEAK) + count.len().max(2) + 1 + labels;
+        let layouts = [
+            (Self::FULL, 60),
+            (Self::FULL, 30),
+            (Self::FULL, 20),
+            (Self::SHORT, 20),
+            (Self::SHORT, 15),
+            (Self::SHORT, 12),
+        ];
+        let Some(((one, two), cells)) = layouts
+            .into_iter()
+            .find(|&((one, two), n)| fixed + tw(one) + tw(two) + n <= width)
+        else {
+            return self.totals(width, count, t);
         };
+        let mut line = Self::with_peak(self.times(one, two, 6, t), count, t);
         let gap = width - line.width() - cells - labels;
         line.push_span(Span::styled(format!("{:>gap$}{left}", ""), t.s(Role::Dim)));
         for part in self.bars(60 / cells, Role::Yellow, t) {
@@ -402,7 +418,7 @@ impl List {
             hints,
             summary: waiting
                 .as_ref()
-                .map(|w| w.totals(WIDTH, w.peak(), ctx.theme)),
+                .map(|w| w.totals(WIDTH, w.peak().to_string(), ctx.theme)),
             minutes: waiting.map(|w| w.peaks),
             columns: table
                 .columns
