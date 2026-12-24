@@ -29,7 +29,7 @@
 //! its check included: a read that does not finish within them is
 //! [`Unread::Failed`].
 
-use crate::account_usage::{Stamp, handle_stamp};
+use crate::files::{Stamp, handle_stamp};
 use rusqlite::{Connection, OpenFlags, ffi};
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_int, c_void};
@@ -1922,14 +1922,14 @@ mod tests {
         // Hidden while they do not exist, the files have no stamp once they
         // do, as a link has none where links are refused.
         for file in [&path, &log] {
-            crate::account_usage::tests::hide_changes(file);
+            crate::files::tests::hide_changes(file);
         }
         let writer = Writer::at(&path);
         assert!(log.exists());
         let answer = read(&path, deadline(), value);
         drop(writer);
         for file in [&path, &log] {
-            crate::account_usage::tests::show_changes(file);
+            crate::files::tests::show_changes(file);
         }
         assert_eq!(answer, Err(Unread::Failed));
     }
@@ -2026,7 +2026,7 @@ mod tests {
         let queried = Rc::new(Cell::new(false));
         let after_query = Rc::clone(&queried);
         for file in [&path, &log] {
-            crate::account_usage::tests::hide_changes(file);
+            crate::files::tests::hide_changes(file);
         }
         let answer = pausing(
             move |part, offset, _| {
@@ -2057,7 +2057,7 @@ mod tests {
             },
         );
         for file in [&path, &log] {
-            crate::account_usage::tests::show_changes(file);
+            crate::files::tests::show_changes(file);
         }
         assert_eq!(std::fs::metadata(&log).unwrap().len(), one_frame);
         assert!(
@@ -2839,7 +2839,7 @@ mod tests {
     #[test]
     #[ignore = "measures the platform's file times: prints its numbers"]
     fn file_times_at_each_commit_and_checkpoint() {
-        use crate::account_usage::native_stamp;
+        use crate::files::native_stamp;
         const ROUNDS: usize = 20;
         let gap = Duration::from_millis(50);
         let dir = tempfile::tempdir().unwrap();

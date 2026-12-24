@@ -12,7 +12,7 @@ use std::{
 };
 
 use crate::{
-    account_usage::open_regular,
+    files::open_regular,
     model::{Agent, now_ms},
     wire::display_path,
 };

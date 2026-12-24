@@ -559,9 +559,9 @@ fn run(route: Route, seed: u64, locks: bool) -> usize {
                 hidden,
             } => {
                 if hidden {
-                    crate::account_usage::tests::hide_changes(&path);
+                    crate::files::tests::hide_changes(&path);
                 } else {
-                    crate::account_usage::tests::show_changes(&path);
+                    crate::files::tests::show_changes(&path);
                 }
                 let content = route.content(file).unwrap();
                 if keep_time {
@@ -589,7 +589,7 @@ fn run(route: Route, seed: u64, locks: bool) -> usize {
                 }
             }
             Event::Remove => {
-                crate::account_usage::tests::show_changes(&path);
+                crate::files::tests::show_changes(&path);
                 fs::remove_file(&path).unwrap();
                 model.file = File::Absent;
                 model.changed_at = step;
@@ -667,7 +667,7 @@ events:
         }
     }
     service.shutdown();
-    crate::account_usage::tests::show_changes(&path);
+    crate::files::tests::show_changes(&path);
     model.live
 }
 

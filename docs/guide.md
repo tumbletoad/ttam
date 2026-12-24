@@ -316,10 +316,11 @@ for you, and the tokens they wrote. A folder in a worktree counts for the same f
 repository, and a folder below another one has its own line. Tab sorts by tokens instead, and SHARE
 follows the column marked ↓. Press `P` or Esc to return.
 
-AGENTS says what the project's agents do now, as in [resources](#resources). The times and tokens are
-those of the [timeline](#timeline), and here a session that ended in the hour still counts, up to when
-TTAM last saw it. `2 +1` in SESSIONS is two sessions and one that ended. Where all have ended, AGENTS
-says how long ago the last one did. TTAM keeps the latest hundred.
+AGENTS says what the project's agents do now, as in [resources](#resources). The times and tokens
+are those of the [timeline](#timeline), and here a session that ended in the hour still counts, up
+to when TTAM last saw it. `2 +1` in SESSIONS is two sessions and one that ended. Where all have
+ended, AGENTS says how long ago TTAM last saw one of them. TTAM keeps at most a hundred ended
+sessions: past that it drops those it saw longest ago.
 
 On the browser page PROJECTS says what all sessions did together, and `P` opens the list. A click on
 WORKED or WROTE in its first line sorts it.
