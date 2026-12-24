@@ -261,7 +261,8 @@ fn hosted_codex_threads_are_never_called_detached() {
 #[test]
 fn plain_output_is_escape_free_with_human_ages() {
     let mut s = demo();
-    let hostile = "synthetic\u{1b}]0;title\u{7}\r\n\tvalue";
+    let hostile = "synthetic\u{1b}]0;title\u{7}\r\n\t\u{202e}\u{2066}value";
+    let steers = |c: char| c.is_control() || matches!(c, '\u{202e}' | '\u{2066}');
     s.host = hostile.into();
     s.agents[0].name = hostile.into();
     s.agents[0].project = Some(hostile.into());
@@ -282,9 +283,8 @@ fn plain_output_is_escape_free_with_human_ages() {
         balance: Some(hostile.into()),
     });
     let once = format_once(&s);
-    for control in ['\u{1b}', '\u{7}', '\r', '\t'] {
-        assert!(!once.contains(control), "{control:?} in plain output");
-    }
+    let lines: String = once.split('\n').collect();
+    assert!(!lines.contains(steers), "{lines:?}");
     assert!(
         once.contains("Events (newest first):") && once.contains("1s ago"),
         "{once}"
@@ -305,7 +305,7 @@ fn plain_output_is_escape_free_with_human_ages() {
         let buf = render(&s, &mut state, w, h);
         for cell in buf.content() {
             assert!(
-                !cell.symbol().chars().any(char::is_control),
+                !cell.symbol().contains(steers),
                 "control in cell at {w}x{h}"
             );
         }

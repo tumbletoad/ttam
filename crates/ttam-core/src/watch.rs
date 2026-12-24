@@ -243,9 +243,7 @@ impl Marks {
 /// in a folder's name, would break the line that shows it, and a long path
 /// keeps its beginning and its end.
 fn shown(name: &mut String) {
-    if name.contains(|c: char| c.is_control() || c == '\u{2028}' || c == '\u{2029}') {
-        *name = crate::model::clean_text(name);
-    }
+    *name = crate::model::clean_text(name);
     // A character takes at least a byte.
     let count = if name.len() > SUBJECT_MAX {
         name.chars().count()

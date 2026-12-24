@@ -8,7 +8,7 @@
 
 use crate::model::{
     Activity, Agent, Liveness, PerProvider, ProcessKey, ProcessRole, Provider, RowAction, RowKind,
-    Snapshot, clean_text,
+    Snapshot, printable,
 };
 use crate::platform::{self, Stop, TerminateReport, Termination};
 use std::collections::HashMap;
@@ -56,11 +56,11 @@ const HIDDEN: [RangeInclusive<char>; 8] = [
 /// out as its code point, in a terminal and on the page alike.
 pub fn shown(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
-    for c in clean_text(text).chars() {
+    for c in text.chars() {
         if HIDDEN.iter().any(|hidden| hidden.contains(&c)) {
             shown.push_str(&format!("<U+{:04X}>", u32::from(c)));
         } else {
-            shown.push(c);
+            shown.push(printable(c));
         }
     }
     shown

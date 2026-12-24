@@ -601,20 +601,22 @@ pub struct Snapshot {
     pub promptless: Vec<Agent>,
 }
 
-/// Text from agent metadata with every control character, line separator
-/// and paragraph separator replaced by a space, so it cannot steer a
-/// terminal.
+/// Text from agent metadata that cannot steer a terminal: [`printable`], and
+/// without the characters that turn the text around them, which can reach
+/// past its end.
 pub fn clean_text(value: &str) -> String {
-    value
-        .chars()
-        .map(|c| {
-            if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect()
+    let turns = |c: &char| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    let kept = value.chars().filter(|c| !turns(c));
+    kept.map(printable).collect()
+}
+
+/// `c`, or a space for a control character and for one that ends a line.
+pub(crate) fn printable(c: char) -> char {
+    if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+        ' '
+    } else {
+        c
+    }
 }
 
 impl Snapshot {
