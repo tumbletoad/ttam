@@ -888,7 +888,49 @@ async function linesByKey(tab, dir) {
       await press(tab, key);
     }
   }
+  // A summary stays in the document even when its pane disappears.
+  await evaluate(tab, 'document.getElementById("timeline-head").focus()');
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    check(same(await evaluate(tab, stands), ["filter", true]), "the filter takes the focus when the last session leaves TIMELINE");
+  });
+  check(same(await evaluate(tab, stands), ["filter", true]), "TIMELINE returning leaves the filter in view");
+  // Put the fold just above the bottom of the filter. It fits at the top
+  // of the page only while the sessions are gone.
+  const bottom = await evaluate(tab, 'document.getElementById("filter").getBoundingClientRect().bottom + scrollY');
+  await resize(tab, 320, Math.round(bottom) - 10);
+  await evaluate(tab, 'document.getElementById("timeline-head").focus(); window.scrollTo(0, 0)');
+  const away = await evaluate(tab, stands);
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    check(same(away, ["timeline-head", false]) && (await evaluate(tab, 'document.activeElement.id === "filter" && scrollY === 0')), "losing TIMELINE leaves a reader at the top of the page");
+    // Losing the window's focus leaves the document's active element in place.
+    await evaluate(tab, `document.activeElement.dispatchEvent(new FocusEvent("blur"));
+      document.activeElement.dispatchEvent(new FocusEvent("focus"))`);
+    check(await evaluate(tab, "scrollY === 0"), "returning to the tab keeps the reader at the top");
+  });
+  check(await evaluate(tab, 'document.activeElement.id === "filter" && scrollY === 0'), "returning sessions leave the reader there too");
+  await tab.send("Input.insertText", { text: "scout" });
+  check(same(await evaluate(tab, stands), ["filter", true]), "typing brings the filter back into view");
+  await press(tab, "Escape");
+
+  // A click can focus the pane itself, even if only its top is in view.
+  await evaluate(tab, 'document.getElementById("timeline-details").open = true');
+  await afterPaint(tab, "open TIMELINE");
+  const frame = 'document.getElementById("timeline-pane")';
+  await evaluate(tab, `${frame}.focus(); ${frame}.scrollIntoView(); scrollBy(0, 60 - innerHeight)`);
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    check(same(await evaluate(tab, stands), ["filter", true]), "the filter takes the focus from a partly visible pane");
+  });
   await resize(tab, 1440, 900);
+  await evaluate(tab, `${frame}.focus(); ${frame}.scrollIntoView({block:"end"}); scrollBy(0, 4)`);
+  const title = `${frame}.getBoundingClientRect().top`;
+  const top = await evaluate(tab, title);
+  await rewritten(tab, (s) => {
+    const agent = s.agents.find((/** @type {any} */ a) => a.row_id === "claude-dev-72");
+    s.agents.push({ ...agent, row_id: "extra", conversation: { ...agent.conversation, session_id: "extra" } });
+  }, async () => {
+    check(Math.abs((await evaluate(tab, title)) - top) <= 1, "a growing TIMELINE keeps its title in place");
+  });
+  await evaluate(tab, 'document.getElementById("timeline-details").open = false');
 }
 
 /** The lines of EVENTS that lead to a session, which no key opens; shots with `dir`. @param {any} tab @param {string} [dir] */
@@ -900,7 +942,8 @@ async function eventLines(tab, dir) {
     const lines = await evaluate(tab, `[...document.querySelectorAll("#events .leads")].map((button) => [button.id, button.dataset.row])`);
     const [first, second] = lines;
     const last = JSON.stringify(lines.at(-1)[0]);
-    const room = await evaluate(tab, `(() => { const line = document.getElementById(${last}); line.focus(); line.scrollIntoView({ block: "end" }); return Math.round(innerHeight - line.getBoundingClientRect().bottom); })()`);
+    // Round here. DevTools omits the value for a result of negative zero.
+    const room = Math.round(await evaluate(tab, `(() => { const line = document.getElementById(${last}); line.focus(); line.scrollIntoView({ block: "end" }); return innerHeight - line.getBoundingClientRect().bottom; })()`));
     let count = 4;
     const newer = (/** @type {any} */ s) => s.events.unshift(...s.agents.slice(0, count).map((/** @type {any} */ agent) => ({ ...s.events[0], row_id: agent.row_id, at_ms: s.captured_at_ms - 1000 })));
     await rewritten(tab, newer, async () => {
@@ -937,6 +980,10 @@ async function eventLines(tab, dir) {
     const ended = await evaluate(tab, `[...document.querySelectorAll("#events li")].filter((line) => line.textContent.endsWith(" ended")).every((line) => line.querySelector("button") === null)`);
     check(ended, `${width}px: an event of a session that ended leads nowhere`);
   }
+  await evaluate(tab, 'document.querySelector("#events .leads").focus()');
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    check((await evaluate(tab, stands)) === "filter true", "the filter takes the focus when the last link leaves EVENTS");
+  });
 }
 
 /** What is in the window after a click, `w`, Enter and Escape: DETAILS and the row it belongs to. @param {any} tab */
