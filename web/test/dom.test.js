@@ -683,6 +683,8 @@ test("PLAN shows a block per account, each closed until it is opened", () => {
   assert.deepEqual(reached?.children.map((part) => part.textContent), ["✗ ", "reached"]);
 });
 
+// Compare node identities before asserting. Reporting two whole nodes on
+// failure can expand the parent, children and focus links many times over.
 test("an open block shows the terminal's usage details of its account, and its head keeps the focus while it opens, ticks and closes", () => {
   const { at, show, log } = page();
   show(START_MS);
@@ -691,9 +693,9 @@ test("an open block shows the terminal's usage details of its account, and its h
   const head = /** @type {Element} */ (block.children[0]);
   head.focus();
   show(START_MS, 1, NOTHING, new Set([key]));
-  assert.equal(at.plan.children[2], block);
-  assert.equal(block.children[0], head);
-  assert.equal(log.focused, head);
+  assert.ok(at.plan.children[2] === block, "opening keeps the block");
+  assert.ok(block.children[0] === head, "opening keeps its heading");
+  assert.ok(log.focused === head, "opening keeps focus");
   assert.equal(head.getAttribute("aria-expanded"), "true");
   assert.equal(blocksOf(at.plan)[2]?.[0], "▍codex-personal  Plus  ● 1m ▾");
   const details = block.children.at(-1);
@@ -716,13 +718,49 @@ test("an open block shows the terminal's usage details of its account, and its h
   // A line that says the same keeps its element, so a selection in it holds.
   const source = details?.children[5];
   show(START_MS + 60_000, 1, NOTHING, new Set([key]));
-  assert.equal(block.children.at(-1), details);
-  assert.equal(details?.children[5], source);
-  assert.equal(log.focused, head);
+  assert.ok(block.children.at(-1) === details, "a tick keeps the details");
+  assert.ok(details?.children[5] === source, "a tick keeps the source line");
+  assert.ok(log.focused === head, "a tick keeps focus");
   show(START_MS + 60_000);
   assert.equal(head.getAttribute("aria-expanded"), "false");
   assert.ok(block.children.every((line) => line.className !== "b-details"));
-  assert.equal(log.focused, head);
+  assert.ok(log.focused === head, "closing keeps focus");
+});
+
+test("PLAN keeps the keyboard with a home when accounts join and split", () => {
+  let stage = "apart";
+  const { at, show, log } = page((snapshot) => {
+    const [claude, work, personal, last] = snapshot.account_usage;
+    if (stage === "joined") work.same_account = personal.same_account = work.home_id;
+    if (stage === "personal") snapshot.account_usage = [claude, personal, last];
+    if (stage === "gone") snapshot.account_usage = [claude, last];
+  });
+  const button = (/** @type {number} */ atIndex) => at.plan.children[atIndex]?.children[0];
+  show(START_MS);
+  const old = button(2);
+  assert.ok(old);
+  old.focus();
+  stage = "joined";
+  show(START_MS, 2);
+  assert.equal(at.plan.children.length, 3);
+  assert.ok(log.focused === button(1), "the joined account has focus");
+  assert.equal(log.focused?.getAttribute("aria-expanded"), "false");
+  stage = "apart";
+  show(START_MS, 3);
+  assert.ok(log.focused === button(1), "the first home has focus after a split");
+  stage = "joined";
+  show(START_MS, 4);
+  assert.ok(log.focused === button(1), "the joined account gets focus again");
+  stage = "personal";
+  show(START_MS, 5);
+  assert.ok(log.focused === button(1), "the remaining home has focus");
+  stage = "gone";
+  show(START_MS, 6);
+  assert.ok(log.focused === button(1), "focus moves to the next account");
+  at.agents.focus();
+  stage = "joined";
+  show(START_MS, 7);
+  assert.ok(log.focused === at.agents, "regrouping leaves the sessions focused");
 });
 
 test("an open block stays open and keeps the focus when an account before it leaves PLAN", () => {
@@ -738,9 +776,9 @@ test("an open block stays open and keeps the focus when an account before it lea
   show(START_MS, 1, NOTHING, open);
   gone = true;
   show(START_MS, 2, NOTHING, open);
-  assert.equal(at.plan.children[1], block);
+  assert.ok(at.plan.children[1] === block, "the open account moves up");
   assert.equal(head.getAttribute("aria-expanded"), "true");
-  assert.equal(log.focused, head);
+  assert.ok(log.focused === head, "focus moves with the open account");
 });
 
 test("a PLAN head shows a long home label whole, and a scoped label is its period and a word, with its whole name as its title", () => {

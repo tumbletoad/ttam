@@ -2,6 +2,7 @@
 import { providerRole } from "./agents.js";
 import { fixed, part, setAttribute, setData, setHidden } from "./elements.js";
 import { REACHED } from "./plan.js";
+import { goOn } from "./selection.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./plan.js").Block} Block */
@@ -10,11 +11,12 @@ import { REACHED } from "./plan.js";
 /** @typedef {import("./view.js").Text} Text */
 
 /** @param {Elements} make @param {Pick<import("./dom.js").Places, "planPane" | "plan">} at */
-export function drawPlan({ keeping, element, span, around, holding }, at) {
+export function drawPlan({ focused, keeping, element, span, around, holding }, at) {
   const fill = keeping(at.plan);
-  const newBlock = () => {
+  /** @param {readonly string[]} homes */
+  const newBlock = (homes) => {
     const [node, head, details] = [element("article", "block"), element("button", "b-head"), element("div", "b-details")];
-    return { node, head, details, lines: keeping(node), parts: keeping(head), facts: keeping(details) };
+    return { node, head, homes, details, lines: keeping(node), parts: keeping(head), facts: keeping(details) };
   };
   /** @type {Map<string, ReturnType<typeof newBlock>>} */
   let blocks = new Map();
@@ -92,7 +94,7 @@ export function drawPlan({ keeping, element, span, around, holding }, at) {
     const live = ["live", [[pane.live, "dim"]]];
     const children = pane.blocks.map((block) => {
       const { key } = block;
-      const kept = blocks.get(key) ?? newBlock();
+      const kept = blocks.get(key) ?? newBlock(block.homes);
       const shown = open.has(key);
       setData(kept.node, "block", key);
       const label = `${block.names.join(" + ")}${block.plan === null ? "" : `, ${block.plan}`}: ${block.asking ? "refreshing, " : ""}${block.spoken}`;
@@ -104,12 +106,24 @@ export function drawPlan({ keeping, element, span, around, holding }, at) {
       next.set(key, kept);
       return fixed(key, kept.node);
     });
-    blocks = next;
     if (children.length === 0) {
       const facts = factsOf([[null, [["No usage readings.", "dim"]]], live]);
       children.push(part("none", pane.live, () => around("div", "b-details b-none", facts.map((line) => line.make()))));
     }
+    const focus = focused();
     fill(children);
+    if (focus !== focused()) {
+      // A new reading can join two homes into one block or split it in two.
+      // Keep the focus with a home, even when the block's key has changed.
+      const was = [...blocks].find(([, block]) => block.head === focus);
+      if (was) {
+        const [key, { homes }] = was;
+        const same = pane.blocks.find((block) => block.homes.some((id) => homes.includes(id)));
+        const target = same?.key ?? goOn(key, [...blocks.keys()], [...next.keys()]);
+        if (target !== null) next.get(target)?.head.focus({ preventScroll: true });
+      }
+    }
+    blocks = next;
   }
 
   /** @param {Text["plan"]} pane @param {ReadonlySet<string>} open */

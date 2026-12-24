@@ -2,6 +2,7 @@
 //! the next one is due and the row it shows.
 
 use super::attempt::{Answer, Attempt, Done, empty, source_name};
+use super::job::Job;
 use super::program::{NoProgram, not_started};
 use super::route::{self, ChildMode, Not, On};
 use super::state::{Ended, Fact, Fault, Seen, State};
@@ -156,20 +157,23 @@ impl Slot {
     }
 
     /// Run `job`, which sets `work` running, on a worker of its own for the
-    /// sign-in of `generation`, by the pass that began at `at`.
+    /// sign-in of `generation`, by the pass that began at `at`. `stop` ends
+    /// it too: the service's own, which ends every query at one moment.
     pub(super) fn start(
         &mut self,
         at: Instant,
         generation: Generation,
         work: Work,
-        cancel: Arc<AtomicBool>,
-        job: Box<dyn FnOnce() -> Done + Send>,
+        stop: &Arc<AtomicBool>,
+        job: Job,
     ) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flags = [Arc::clone(&cancel), Arc::clone(stop)];
         let (sender, receiver) = mpsc::channel();
         match thread::Builder::new()
             .name("ttam-account-usage".into())
             .spawn(move || {
-                let _ = sender.send(job());
+                let _ = sender.send(job(&flags));
             }) {
             Ok(worker) => {
                 self.unread = false;

@@ -433,7 +433,8 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs, filter = "") {
   const alike = new Map();
   for (const { project, branch, worktree_of } of agents) {
     if (project === null || branch === null) continue;
-    for (const named of [project, worktree_of ?? project]) {
+    for (const named of [project, worktree_of]) {
+      if (named === null) continue;
       const sure = sureOf(named, branch);
       alike.set(sure, (alike.get(sure) ?? new Set()).add(plainPath(project)));
     }

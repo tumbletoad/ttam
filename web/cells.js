@@ -186,6 +186,10 @@ export function width(text) {
 
 /** The longest start (or end) of `text` in at most `max` cells, and its width. @param {string} text @param {number} max @param {boolean} [fromEnd] */
 export function takeWidth(text, max, fromEnd = false) {
+  if (Number.isInteger(max) && max > 0 && PRINTABLE_ASCII.test(text)) {
+    const used = Math.min(max, text.length);
+    return { text: fromEnd ? text.slice(text.length - used) : text.slice(0, used), used };
+  }
   const parts = graphemes(text);
   if (fromEnd) parts.reverse();
   let used = 0;
