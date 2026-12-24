@@ -327,6 +327,28 @@ test("TIMELINE distinguishes one second from a millisecond less", () => {
   assert.equal(row?.strip?.spoken, "working less than one second, waiting 1s");
 });
 
+test("TIMELINE adds separate waits in one cell and breaks ties in legend order", () => {
+  const { snapshot, setup } = paneOf(CELLS.cases[0]);
+  const end = snapshot.captured_at_ms;
+  // The first minute splits evenly, as does the full three-minute cell.
+  const timeline = [
+    { activity: "waiting", since_ms: end - 180_000 },
+    { activity: "working", since_ms: end - 165_000 },
+    { activity: "waiting", since_ms: end - 135_000 },
+    { activity: "working", since_ms: end - 120_000 },
+    { activity: "waiting", since_ms: end - 60_000 },
+    { activity: "failed", since_ms: end },
+  ];
+  const agent = { ...snapshot.agents[0], activity: "failed", timeline: timeline.map((part) => ({ ...part, waiting_for: null })) };
+  const { table } = agentsPane({ ...snapshot, agents: [agent] }, setup, end);
+  const strip = timelinePane(table)?.lines.find((line) => line.strip)?.strip;
+  assert.ok(strip);
+  const text = (/** @type {readonly import("../cells.js").Seg[]} */ parts) => parts.map(([mark]) => mark).join("");
+  assert.equal(text(strip.long), " ".repeat(95) + "▆▆▆◆◆");
+  assert.equal(text(strip.full), " ".repeat(57) + "◆▆◆");
+  assert.equal(text(strip.short), " ".repeat(19) + "◆");
+});
+
 test("TIMELINE's legend names a state that only a shorter strip draws", () => {
   const { pane } = paneOf(CELLS.cases[0]);
   const { snapshot } = pane.table;
