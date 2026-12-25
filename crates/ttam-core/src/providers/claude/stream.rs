@@ -30,8 +30,8 @@ pub(super) const MAX_LINE: usize = 1024 * 1024;
 const JOURNAL_READ_BYTES: usize = 256 * 1024;
 
 const HEADER_RECORDS: usize = 64;
-// Bounded backwards search for the newest assistant usage or compaction
-// boundary behind a recent sample, on startup or after a burst.
+// Bounded backwards search for what a recent sample does not tell, on startup
+// or after a burst.
 const BOOTSTRAP_SEARCH_BYTES: u64 = 4 * 1024 * 1024;
 const BOOTSTRAP_CHUNK: usize = 64 * 1024;
 
@@ -472,7 +472,8 @@ pub(super) struct Stream {
     /// When the newest compaction or tool call so far was. A compaction writes
     /// older calls again, so an older one than this is no new call.
     tool_floor: Option<u64>,
-    /// A message of a turn was read since the latest skip.
+    /// A message of a turn, or a record that can be one, came since the latest
+    /// skip.
     sampled_turn: bool,
     /// Newest compaction boundary in the observed range.
     compaction: Option<Reading>,
@@ -515,7 +516,7 @@ struct Marks {
     model: Option<Key>,
 }
 
-/// The latest tool, of the calls since the latest skip.
+/// The latest tool, as far as the calls that were read tell it.
 #[derive(Clone, Default)]
 enum LatestTool {
     /// No call was read.
@@ -543,7 +544,6 @@ impl LatestTool {
 /// until the search completes.
 #[derive(Default)]
 struct Staged {
-    /// Of a child's transcript only.
     last_at: Option<u64>,
     context: Option<Reading>,
     model: Option<StagedModel>,
@@ -1145,7 +1145,8 @@ impl Stream {
             tool: false,
         };
         let mut floor = before.saturating_sub(BOOTSTRAP_SEARCH_BYTES);
-        // A complete sample only needs a marker check, not older calls.
+        // A sample with the context and the model only needs a check for a
+        // boundary behind it. A tool that it lacks is taken along on the way.
         // Share the history deadline, but reserve the decoder's byte budget
         // for samples missing a reading. Otherwise four ordinary long logs
         // can leave every later session without context in a one-shot.
