@@ -82,7 +82,7 @@ function eventsOf(snapshot, setup, atMs, ids) {
     // A session has at most one event in a pass. The demo makes each time
     // anew at the same age.
     const at = setup.demo ? snapshot.captured_at_ms - at_ms : at_ms;
-    return { key: `${row_id} ${at}`, row_id: row_id !== null && ids.includes(row_id) ? row_id : null, segs };
+    return { key: `${row_id} ${at}`, row_id: ids.includes(row_id) ? row_id : null, segs };
   });
 }
 

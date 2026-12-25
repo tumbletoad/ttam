@@ -288,25 +288,17 @@ fn name_unknown_provider(line: String) -> String {
         assert_eq!(line.matches(&from).count(), count, "{from}");
         line.replace(&from, &to)
     };
-    let row = unknown_row().id;
-    // The row, its conversation and the account; the home; the event that
-    // the row was first observed.
+    // Row, conversation, account and event all carry the same home ID.
     let line = rename(
         line,
         format!(r#""provider":"claude","home_id":"{UNKNOWN_HOME}""#),
         format!(r#""provider":"{UNKNOWN_PROVIDER}","home_id":"{UNKNOWN_HOME}""#),
-        3,
-    );
-    let line = rename(
-        line,
-        format!(r#""id":"{UNKNOWN_HOME}","provider":"claude""#),
-        format!(r#""id":"{UNKNOWN_HOME}","provider":"{UNKNOWN_PROVIDER}""#),
-        1,
+        4,
     );
     rename(
         line,
-        format!(r#""provider":"claude","label":"synthetic-project","row_id":"{row}""#),
-        format!(r#""provider":"{UNKNOWN_PROVIDER}","label":"synthetic-project","row_id":"{row}""#),
+        format!(r#""id":"{UNKNOWN_HOME}","provider":"claude""#),
+        format!(r#""id":"{UNKNOWN_HOME}","provider":"{UNKNOWN_PROVIDER}""#),
         1,
     )
 }
@@ -461,6 +453,14 @@ pub(crate) fn assert_identity_rules(s: &Snapshot, queried: bool) {
             assert_eq!(a.conversation, parent.conversation, "{}", a.id);
             assert_eq!(a.owner, parent.owner, "{}", a.id);
         }
+    }
+    for event in &s.events {
+        if let Some(row) = rows.get(event.row_id.as_str()) {
+            assert_eq!(event.provider, row.provider);
+            assert_eq!(event.home_id, row.home_id);
+        }
+        assert!(event.waiting_for.is_none() || event.kind == EventKind::Waiting);
+        assert!(event.failure.is_none() || event.kind == EventKind::Failed);
     }
     assert_account_entries(&s.homes, &s.account_usage, queried);
 }
@@ -737,6 +737,17 @@ fn the_lines_schema_rejects_drift() {
             "accepted {what}"
         );
     }
+}
+
+#[test]
+fn json_keeps_only_the_newest_thirty_events() {
+    let snapshot = crate::demo::overflow_at(NOW, 40);
+    assert!(snapshot.events.len() > 30);
+    let value = serde_json::to_value(&snapshot).unwrap();
+    assert_eq!(
+        value["events"],
+        serde_json::to_value(&snapshot.events[..30]).unwrap()
+    );
 }
 
 #[test]

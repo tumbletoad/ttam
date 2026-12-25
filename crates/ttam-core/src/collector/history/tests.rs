@@ -52,7 +52,7 @@ fn a_held_home_keeps_its_rows_without_events_until_it_is_read() {
     history.observe(&others, 5, false, &Held::default(), &Paused::default());
     let events = history.events();
     assert!(events.iter().all(|e| e.kind == EventKind::Ended));
-    let ended: HashSet<_> = events.iter().filter_map(|e| e.row_id.clone()).collect();
+    let ended: HashSet<_> = events.iter().map(|e| e.row_id.clone()).collect();
     let expected: HashSet<_> = agents
         .iter()
         .filter(|a| a.home_id == row.home_id)
@@ -198,6 +198,68 @@ fn each_wait_keeps_its_own_request_when_the_session_resumes_and_ends() {
 }
 
 #[test]
+fn events_keep_the_row_and_reason_observed_at_each_transition() {
+    let mut history = History::default();
+    let mut s = Snapshot::empty();
+    let mut agent = crate::demo::snapshot().agents.remove(0);
+    agent.name = "deploy: failed".into();
+    agent.activity_since_ms = None;
+    agent.error_id = None;
+    for (i, activity) in [
+        Activity::Idle,
+        Activity::Waiting,
+        Activity::Working,
+        Activity::Failed,
+        Activity::Suspended,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.captured_at_ms = 100 * (1 + i as u64);
+        agent.activity = activity;
+        agent.waiting_for = (activity == Activity::Waiting).then_some(WaitingFor::Question);
+        agent.failure = (activity == Activity::Failed).then_some(TurnFailure::RateLimit);
+        s.agents = vec![agent.clone()];
+        history.record(
+            &mut s,
+            &HashMap::new(),
+            false,
+            Held::default(),
+            &Paused::default(),
+        );
+    }
+    s.agents.clear();
+    s.captured_at_ms = 600;
+    history.record(
+        &mut s,
+        &HashMap::new(),
+        false,
+        Held::default(),
+        &Paused::default(),
+    );
+    let events: Vec<_> = s
+        .events
+        .iter()
+        .map(|event| {
+            assert_eq!(event.row_id, agent.id);
+            assert_eq!(event.home_id, agent.home_id);
+            assert_eq!(event.provider, agent.provider);
+            assert_eq!(event.name, "deploy: failed");
+            (event.kind, event.waiting_for, event.failure)
+        })
+        .collect();
+    assert_eq!(
+        events,
+        [
+            (EventKind::Ended, None, None),
+            (EventKind::Suspended, None, None),
+            (EventKind::Failed, None, Some(TurnFailure::RateLimit)),
+            (EventKind::Waiting, Some(WaitingFor::Question), None),
+        ]
+    );
+}
+
+#[test]
 fn two_questions_or_errors_on_successive_passes_are_two() {
     use Activity::{Failed, Idle, Unknown, Waiting, Working};
     for calls in [Waiting, Failed] {
@@ -220,7 +282,12 @@ fn two_questions_or_errors_on_successive_passes_are_two() {
             ]
         );
         let events: Vec<_> = snapshot.events.iter().map(|e| (e.kind, e.at_ms)).collect();
-        assert_eq!(events, [(EventKind::State, 400), (EventKind::State, 200)]);
+        let kind = if calls == Waiting {
+            EventKind::Waiting
+        } else {
+            EventKind::Failed
+        };
+        assert_eq!(events, [(kind, 400), (kind, 200)]);
         assert_eq!(snapshot.calls, 2);
     }
 }
@@ -236,11 +303,8 @@ fn an_error_that_ends_a_turn_is_an_event_and_the_end_of_a_wait() {
     ]);
     let expected = [(Waiting, 50), (Failed, 150), (Working, 350)];
     assert_eq!(stretches(&snapshot), expected);
-    let events = snapshot.events.iter();
-    let events: Vec<_> = events.map(|e| (e.at_ms, e.message.as_str())).collect();
-    assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!(events[0].0, 200);
-    assert!(events[0].1.ends_with(": failed"), "{events:?}");
+    let events: Vec<_> = snapshot.events.iter().map(|e| (e.at_ms, e.kind)).collect();
+    assert_eq!(events, [(200, EventKind::Failed)]);
 }
 
 /// A dialog, or a pass that could not read a transcript to its end, comes
@@ -1208,7 +1272,7 @@ fn events_name_the_row_they_concern() {
     );
     let events = history.events();
     assert_eq!(events.len(), 2);
-    let ids: HashSet<_> = events.iter().filter_map(|e| e.row_id.as_deref()).collect();
+    let ids: HashSet<_> = events.iter().map(|e| e.row_id.as_str()).collect();
     assert_eq!(
         ids,
         HashSet::from([agents[0].id.as_str(), agents[1].id.as_str()])
@@ -1388,9 +1452,7 @@ fn lead_thread(waits: bool, resumes: bool) -> Paused {
 
 fn lifecycle(history: &History) -> Vec<(EventKind, String, u64)> {
     let events = history.events().into_iter();
-    events
-        .map(|e| (e.kind, e.row_id.unwrap_or_default(), e.at_ms))
-        .collect()
+    events.map(|e| (e.kind, e.row_id, e.at_ms)).collect()
 }
 
 /// A T3 Code thread whose process T3 Code ends while it waits for its
@@ -2212,10 +2274,5 @@ fn missing_evidence_is_not_a_confirmed_exit() {
         &Paused::default(),
     );
     history.observe(&[], 2, false, &Held::default(), &Paused::default());
-    assert!(
-        history
-            .events()
-            .iter()
-            .all(|e| e.message.starts_with("No longer observed:"))
-    );
+    assert!(history.events().iter().all(|e| e.kind == EventKind::Ended));
 }

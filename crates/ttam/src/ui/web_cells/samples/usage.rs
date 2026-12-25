@@ -165,60 +165,35 @@ pub(super) fn usage_states() -> Snapshot {
         other,
         lone,
     ]);
-    // The state changes EVENTS words in its own way, the events it cannot
-    // name a row or a provider for, a model without an effort, and an age
-    // over a day that widens every line's age.
-    let event = |ms: u64, kind, provider, label: &str, message: &str| ttam_core::model::Event {
+    // Include unnamed rows, a model without effort and an age over a day.
+    let event = |ms: u64, kind, provider, name: &str| ttam_core::model::Event {
         at_ms: NOW - ms,
-        message: message.into(),
         kind,
         provider,
-        label: label.into(),
-        row_id: None,
+        home_id: "home".into(),
+        name: name.into(),
+        row_id: format!("row-{ms}"),
+        waiting_for: None,
+        failure: None,
         model: None,
         effort: None,
     };
-    let modelled = |ms, model: &str, effort: &str, label| ttam_core::model::Event {
+    let modelled = |ms, model: &str, effort: &str, name| ttam_core::model::Event {
         model: Some(model.into()),
         effort: Some(effort.into()),
-        ..event(ms, EventKind::Started, Some(Provider::Codex), label, label)
+        ..event(ms, EventKind::Started, Provider::Codex, name)
     };
     s.events = vec![
-        event(
-            5_000,
-            EventKind::State,
-            Some(Provider::Claude),
-            "notes",
-            "notes: suspended",
-        ),
+        event(5_000, EventKind::Suspended, Provider::Claude, "notes"),
         event(
             9_000,
-            EventKind::State,
-            Some(Provider::Codex),
-            "Release",
-            "Release: compacting",
+            EventKind::Waiting,
+            Provider::Codex,
+            "Release: failed",
         ),
-        event(
-            70_000,
-            EventKind::State,
-            Some(Provider::Grok),
-            "",
-            "a state change without a row",
-        ),
-        event(
-            4 * HOUR,
-            EventKind::Started,
-            None,
-            "  ",
-            "Started: an unnamed session",
-        ),
-        event(
-            26 * HOUR,
-            EventKind::Ended,
-            Some(Provider::Cursor),
-            "Composer",
-            "Composer ended",
-        ),
+        event(70_000, EventKind::Failed, Provider::Grok, ""),
+        event(4 * HOUR, EventKind::Started, Provider::Claude, "  "),
+        event(26 * HOUR, EventKind::Ended, Provider::Cursor, "Composer"),
         modelled(30 * HOUR, "gpt-6.1-sol", " ", "Blank effort"),
         modelled(36 * HOUR, "gpt-6.1-sol", "xhigh", "Release"),
     ];

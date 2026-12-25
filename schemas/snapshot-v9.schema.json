@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json",
+  "$id": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v9.schema.json",
   "title": "TTAM snapshot",
   "description": "One observation of local coding agents, as printed by `ttam --json`. Field reference and identity rules: docs/json-schema.md. Every listed field is always present; unknown values are null. Every integer is at most 2^53-1; identities that could exceed it are decimal strings. Consumers ignore unknown fields and treat unknown enum values as unknown. A breaking change of the output raises schema_version; an added field or enum value does not.",
   "type": "object",
@@ -21,7 +21,7 @@
     "account_usage"
   ],
   "properties": {
-    "schema_version": { "const": 8 },
+    "schema_version": { "const": 9 },
     "captured_at_ms": {
       "$ref": "#/$defs/SafeUInt",
       "description": "When collection finished, Unix epoch milliseconds."
@@ -76,6 +76,7 @@
     "events": {
       "type": "array",
       "items": { "$ref": "#/$defs/Event" },
+      "maxItems": 30,
       "description": "Recent lifecycle events of this TTAM process, newest first, at most 30."
     },
     "account_usage": {
@@ -185,7 +186,7 @@
     "EventKind": {
       "description": "Open set.",
       "anyOf": [
-        { "enum": ["started", "ended", "state"] },
+        { "enum": ["started", "ended", "waiting", "failed", "suspended"] },
         { "type": "string" }
       ]
     },
@@ -464,17 +465,25 @@
     },
     "Event": {
       "type": "object",
-      "required": ["at_ms", "message", "kind", "provider", "label", "row_id", "model", "effort"],
+      "required": ["at_ms", "kind", "provider", "home_id", "row_id", "name", "waiting_for", "failure", "model", "effort"],
       "properties": {
-        "at_ms": { "$ref": "#/$defs/SafeUInt" },
-        "message": { "type": "string" },
+        "at_ms": { "$ref": "#/$defs/SafeUInt", "description": "When TTAM observed the event." },
         "kind": { "$ref": "#/$defs/EventKind" },
-        "provider": { "anyOf": [{ "$ref": "#/$defs/Provider" }, { "type": "null" }] },
-        "label": { "type": "string" },
+        "provider": { "$ref": "#/$defs/Provider" },
+        "home_id": { "type": "string", "minLength": 1 },
         "row_id": {
-          "type": ["string", "null"],
+          "type": "string",
           "minLength": 1,
           "description": "The row the event concerns. It may no longer be in the snapshot."
+        },
+        "name": { "type": "string", "description": "The row name when observed." },
+        "waiting_for": {
+          "anyOf": [{ "$ref": "#/$defs/WaitingFor" }, { "type": "null" }],
+          "description": "What the waiting event asked for. Null for other events or an unknown reason."
+        },
+        "failure": {
+          "anyOf": [{ "$ref": "#/$defs/TurnFailure" }, { "type": "null" }],
+          "description": "The error observed on a failed event. Null for other events or an unknown reason."
         },
         "model": { "$ref": "#/$defs/NullableString", "description": "The row's model at the time of the event, or the first model the row reported after it." },
         "effort": { "$ref": "#/$defs/NullableString", "description": "The row's reasoning effort, taken with its model." }

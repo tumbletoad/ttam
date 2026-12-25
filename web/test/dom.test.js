@@ -935,7 +935,7 @@ test("a line of EVENTS leads to its session while the page shows it, and Tab sto
     ended[0] = first.row_id;
     if (newer) snapshot.events.unshift({ ...second, at_ms: second.at_ms + 200_000, row_id: "claude-notes" });
     // It ended and came back in its row a second later.
-    snapshot.events.splice(2, 0, { ...second, at_ms: second.at_ms - 1000, kind: "ended", message: "No longer observed: scan fixtures" });
+    snapshot.events.splice(2, 0, { ...second, at_ms: second.at_ms - 1000, kind: "ended" });
     snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => !ended.includes(agent.row_id));
     // The demo dates its events anew on each pass.
     snapshot.captured_at_ms += later;

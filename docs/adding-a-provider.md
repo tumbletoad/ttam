@@ -143,7 +143,7 @@ which no compiler checks. Where the two differ, the page's PLAN disagrees with t
   `world/monitor.rs` and the provider's answers to usage queries in `world/accounts.rs`.
   Describe the result under [Recorded conversations](json-schema.md#recorded-conversations).
 - **The schemas.** Add the value to the `Provider` enum in
-  [schemas/snapshot-v8.schema.json](../schemas/snapshot-v8.schema.json) and to the provider lists
+  [schemas/snapshot-v9.schema.json](../schemas/snapshot-v9.schema.json) and to the provider lists
   of [the JSON reference](json-schema.md), then regenerate the web page's types with
   `npm run wire`.
 - **Bless and review the diff:** `TTAM_BLESS=1 cargo test json_samples`,

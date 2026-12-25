@@ -38,11 +38,13 @@ fn narrow_events_keep_the_name_and_add_only_whole_actions() {
     let mut s = demo();
     s.events = vec![LifecycleEvent {
         at_ms: NOW - 60_000,
-        message: "Observed scan fixtures".into(),
         kind: EventKind::Started,
-        provider: Some(Provider::Claude),
-        label: "scan fixtures".into(),
-        row_id: None,
+        provider: Provider::Claude,
+        name: "scan fixtures".into(),
+        row_id: "scan fixtures".into(),
+        home_id: "home".into(),
+        waiting_for: None,
+        failure: None,
         model: None,
         effort: None,
     }];
@@ -79,11 +81,13 @@ fn waiting_events(names: &[(&str, Provider)]) -> Snapshot {
         .iter()
         .map(|&(label, provider)| LifecycleEvent {
             at_ms: NOW - 60_000,
-            message: format!("{label}: waiting"),
-            kind: EventKind::State,
-            provider: Some(provider),
-            label: label.into(),
-            row_id: None,
+            kind: EventKind::Waiting,
+            provider,
+            name: label.into(),
+            row_id: label.into(),
+            home_id: "home".into(),
+            waiting_for: None,
+            failure: None,
             model: None,
             effort: None,
         })
@@ -134,15 +138,13 @@ fn shared_names_do_not_hide_the_difference_between_a_name_and_an_action() {
     ]);
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('E'));
-    for provider in [Some(Provider::Claude), Some(Provider::Cursor), None] {
+    for provider in [Provider::Claude, Provider::Cursor] {
         s.events[1].provider = provider;
         for width in 20..=45 {
             let frame = text(&render(&s, &mut state, width, 8));
             let names = wait_names(&frame);
             assert_eq!(names.len(), 3, "{frame}");
-            if (width == 20 && provider == Some(Provider::Cursor))
-                || (width == 32 && provider.is_none())
-            {
+            if width == 20 && provider == Provider::Cursor {
                 assert!(names.contains("build waiting"), "{frame}");
             }
             if width >= 43 {
@@ -159,7 +161,6 @@ fn different_marks_distinguish_an_action_from_a_name() {
         ("build started", Provider::Codex),
     ]);
     s.events[0].kind = EventKind::Started;
-    s.events[0].message = "build started".into();
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('E'));
     let frame = text(&render(&s, &mut state, 20, 8));
@@ -223,8 +224,7 @@ fn matching_event_names_still_identify_the_provider() {
     // At 20 columns only the start is visible. Keep the providers as
     // the names diverge, even before the whole action fits.
     for (i, event) in s.events.iter_mut().enumerate() {
-        event.label = format!("部署 fixtures for {i}");
-        event.message = format!("{}: waiting", event.label);
+        event.name = format!("部署 fixtures for {i}");
     }
     for width in [20, 32, 38] {
         let frame = text(&render(&s, &mut state, width, 8));
@@ -262,11 +262,13 @@ fn events_are_newest_first_labelled_and_expand_to_two_hundred() {
     s.events = (0..210)
         .map(|n| LifecycleEvent {
             at_ms: NOW - n * 60_000,
-            message: format!("Observed task-{n:02}"),
             kind: EventKind::Started,
-            provider: Some(Provider::Codex),
-            label: format!("task-{n:02}"),
-            row_id: None,
+            provider: Provider::Codex,
+            name: format!("task-{n:02}"),
+            row_id: format!("task-{n:02}"),
+            home_id: "home".into(),
+            waiting_for: None,
+            failure: None,
             model: None,
             effort: None,
         })
@@ -1368,7 +1370,7 @@ fn events_of_one_pass_lead_to_their_own_sessions() {
     use KeyCode::*;
     let mut s = waiting_events(&[("One", Provider::Claude), ("Two", Provider::Claude)]);
     for i in 0..2 {
-        s.events[i].row_id = Some(s.agents[i].id.clone());
+        s.events[i].row_id = s.agents[i].id.clone();
     }
     let mut state = UiState::new();
     for code in [Char('E'), Down, Down, Enter] {
@@ -1383,7 +1385,7 @@ fn an_old_end_leads_to_a_session_that_is_back_in_its_row() {
     let mut s = waiting_events(&[("Back", Provider::Claude)]);
     let id = Some(s.agents[0].id.clone());
     s.events[0].kind = EventKind::Ended;
-    s.events[0].row_id = id.clone();
+    s.events[0].row_id = s.agents[0].id.clone();
     let mut state = UiState::new();
     for code in [Char('E'), Down, Enter] {
         key(&mut state, &s, code);
@@ -1397,7 +1399,7 @@ fn a_picked_event_stays_picked_as_others_come_in() {
     let mut s = waiting_events(&[("Same", Provider::Claude), ("Same", Provider::Claude)]);
     s.events[1].at_ms -= 1_000;
     for event in &mut s.events {
-        event.row_id = Some(s.agents[0].id.clone());
+        event.row_id = s.agents[0].id.clone();
     }
     let mut state = UiState::new();
     for code in [Char('E'), Down, Down] {
@@ -1448,7 +1450,7 @@ fn event_paging_uses_the_visible_rows_including_before_the_first_draw() {
         .map(|i| {
             let mut event = event.clone();
             event.at_ms = NOW - (i as u64 + 1) * 60_000;
-            event.row_id = Some(s.agents[i].id.clone());
+            event.row_id = s.agents[i].id.clone();
             event
         })
         .collect();

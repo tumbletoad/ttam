@@ -1,5 +1,5 @@
 {
-  "schema_version": 8,
+  "schema_version": 9,
   "captured_at_ms": 1794385800000,
   "generation": 4,
   "collection_ms": 31,
@@ -953,21 +953,25 @@
   "events": [
     {
       "at_ms": 1794385770000,
-      "message": "Observed Check the build",
       "kind": "started",
       "provider": "claude",
-      "label": "Check the build",
+      "home_id": "claude-5f148154e0293a0b",
       "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:wf_synthetic-0001/c3d4e5f60718293a",
+      "name": "Check the build",
+      "waiting_for": null,
+      "failure": null,
       "model": "claude-opus-5-5",
       "effort": null
     },
     {
       "at_ms": 1794385740000,
-      "message": "No longer observed: Lint the workspace",
       "kind": "ended",
       "provider": "claude",
-      "label": "Lint the workspace",
+      "home_id": "claude-5f148154e0293a0b",
       "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:d4e5f60718293a4b",
+      "name": "Lint the workspace",
+      "waiting_for": null,
+      "failure": null,
       "model": "claude-opus-5-5",
       "effort": null
     }

@@ -1,12 +1,12 @@
-# JSON schema v8
+# JSON schema v9
 
 TTAM's machine-readable output is its wire contract. This page is its field reference.
 
 - The machine-readable schemas (JSON Schema draft 2020-12) are
-  [schemas/snapshot-v8.schema.json](../schemas/snapshot-v8.schema.json),
-  [schemas/explain-v8.schema.json](../schemas/explain-v8.schema.json),
-  [schemas/usage-v8.schema.json](../schemas/usage-v8.schema.json) and
-  [schemas/lines-v8.schema.json](../schemas/lines-v8.schema.json).
+  [schemas/snapshot-v9.schema.json](../schemas/snapshot-v9.schema.json),
+  [schemas/explain-v9.schema.json](../schemas/explain-v9.schema.json),
+  [schemas/usage-v9.schema.json](../schemas/usage-v9.schema.json) and
+  [schemas/lines-v9.schema.json](../schemas/lines-v9.schema.json).
 - Synthetic samples of every document are in [tests/fixtures/json/](../tests/fixtures/json/);
   consumers can replay them in their own tests.
 
@@ -32,7 +32,7 @@ TTAM's machine-readable output is its wire contract. This page is its field refe
 
 ## Versioning
 
-- `schema_version` is `8`. Each version has its own schema files, named after it.
+- `schema_version` is `9`. Each version has its own schema files, named after it.
 - Until TTAM 1.0.0 every breaking change of the output raises `schema_version`: a field renamed,
   retyped or removed, or a value whose meaning changes.
   - An added field, enum value or row kind does not.
@@ -46,7 +46,7 @@ TTAM's machine-readable output is its wire contract. This page is its field refe
 - Every field listed here is always present. A value that is unknown is `null`, never omitted.
 - Array order carries no meaning unless stated. `events` is newest first; `cpu_history` and
   `timeline` are oldest first.
-- Timestamps named `*_ms` are Unix epoch milliseconds (UTC).
+- Timestamps use Unix epoch milliseconds (UTC). Durations such as `collection_ms` are elapsed milliseconds.
 
 ## Numbers
 
@@ -200,7 +200,7 @@ system.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | `8` | Schema version. |
+| `schema_version` | `9` | Schema version. |
 | `captured_at_ms` | integer | When collection finished. |
 | `generation` | integer | Collection counter of this TTAM process. It starts again after a restart. |
 | `collection_ms` | integer | How long collection took. |
@@ -479,13 +479,25 @@ at least 200 ms earlier; it can exceed 100 on several cores. It is null while no
 | Field | Type | Meaning |
 |---|---|---|
 | `at_ms` | integer | When TTAM observed it. |
-| `message` | string | Display text. |
-| `kind` | `started`, `ended`, `state` | Row first observed, no longer observed, or entered `waiting`, `failed` or `suspended`. A row first observed in one of these states has at most `started`. A row that leaves `failed` and comes back to its latest error adds none, if the provider's record dates that error or names its turn. A session that never became a row has no event. A T3 Code thread that waits for its delegates while T3 Code ended its process does not end, and the row of its next turn does not start (see the [guide](guide.md#t3-code-threads)). |
-| `provider` | Provider or null | Provider. |
-| `label` | string | Row name at the time. |
-| `row_id` | string or null | The row it concerns. That row may no longer be in the snapshot. |
+| `kind` | `started`, `ended`, `waiting`, `failed`, `suspended` | Row first observed, no longer observed, or entering the named state. |
+| `provider` | Provider | Provider of the row. |
+| `home_id` | string | ID of the row's home. |
+| `row_id` | string | Opaque ID of the row, also used in `agents` and `ended_sessions`. |
+| `name` | string | Row name at the time. |
+| `waiting_for` | string or null | The reason recorded at the time of a `waiting` event, with the same values as the row's `waiting_for`. Otherwise null. |
+| `failure` | string or null | The error recorded at the time of a `failed` event, with the same values as the row's `failure`. Otherwise null. |
 | `model` | string or null | The row's model at the time. A row that had none yet gives the event the first model it reports later. |
 | `effort` | string or null | The row's reasoning effort, taken with its model. |
+
+Use `kind` to decide what happened and `row_id` to find the row. Names can change or repeat.
+The event keeps its details even when the row has left both lists. An `ended` event records
+the loss of the row. Its process may still be running.
+
+A row first observed waiting, failed or suspended has at most `started`. A row that leaves `failed` and
+comes back to its latest error adds none, if the provider's record dates that error or names its
+turn. A session that never became a row has no event. A T3 Code thread that waits for its
+delegates while T3 Code ended its process does not end, and the row of its next turn does not
+start (see the [guide](guide.md#t3-code-threads)).
 
 ### AccountUsage
 
@@ -747,7 +759,7 @@ unknown. It is a debugging aid; its `reason` and `details` texts are for people 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | `8` | Schema version. |
+| `schema_version` | `9` | Schema version. |
 | `captured_at_ms` | integer | When collection finished. |
 | `homes` | array of Home | Every home. |
 | `verdicts` | array of Verdict | Decisions matching the optional ID. |
@@ -782,7 +794,7 @@ session rows; Codex's cached rate limits come from its session files.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | `8` | Schema version. |
+| `schema_version` | `9` | Schema version. |
 | `captured_at_ms` | integer | When the readings were collected. |
 | `homes` | array of Home | Every home whose account is read, as in a snapshot. |
 | `account_usage` | array of AccountUsage | One entry per home, as in a snapshot, also for a home beyond the 16 per provider whose usage is read. |
@@ -810,13 +822,13 @@ ever runs from them.
 
 Every line is one compact JSON object in UTF-8, ended by `\n` and flushed. Diagnostics go to
 standard error. The schema of the lines TTAM writes is
-[schemas/lines-v8.schema.json](../schemas/lines-v8.schema.json).
+[schemas/lines-v9.schema.json](../schemas/lines-v9.schema.json).
 
 ### Lines TTAM writes
 
 | Line | Fields |
 |---|---|
-| hello | `type` `hello`, `version` (string, for display), `build` (the commit, string or null, for display), `schema_version` (`8`), `query_version` (`2`) |
+| hello | `type` `hello`, `version` (string, for display), `build` (the commit, string or null, for display), `schema_version` (`9`), `query_version` (`2`) |
 | snapshot | `id` (the request's ID, null in `ttam stream`), `type` `snapshot`, `settling` (boolean), `usage` (`cached` or `live`), `snapshot` (exactly the object `ttam --json` prints) |
 | waiting | `id` (the ID of the request whose pass waits, null in `ttam stream` and while no request waits), `type` `waiting`, `subject` (what the pass waits for, in words, for display only), `since_ms` (when what it waits for last moved) |
 | error | `id` (the request's ID, or null when it had none that can be repeated), `type` `error`, `code` |

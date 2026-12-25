@@ -339,9 +339,10 @@ mod tests {
             assert!(s.events.is_sorted_by(|a, b| a.at_ms >= b.at_ms));
             for agent in &s.agents {
                 let name = &agent.name;
-                let seen = s.events.iter().find(|event| {
-                    event.kind == EventKind::Started && event.row_id.as_ref() == Some(&agent.id)
-                });
+                let seen = s
+                    .events
+                    .iter()
+                    .find(|event| event.kind == EventKind::Started && event.row_id == agent.id);
                 let start = agent.started_at_ms.max(seen.map(|event| event.at_ms));
                 let states = agent.timeline.iter().map(|stretch| stretch.since_ms);
                 for at in states

@@ -60,6 +60,7 @@ type Rows = HashMap<String, Seen>;
 struct Seen {
     name: String,
     activity: Activity,
+    failure: Option<TurnFailure>,
     waiting_for: Option<WaitingFor>,
     /// When `activity` began, where the provider or a pass dated it.
     since_ms: Option<u64>,
@@ -310,6 +311,7 @@ impl Seen {
         Self {
             name: agent.name.clone(),
             activity: agent.activity,
+            failure: agent.failure,
             waiting_for: agent.waiting_for,
             since_ms: since_ms.filter(|&at| at <= at_ms),
             read_ms: at_ms,
@@ -385,19 +387,23 @@ impl Seen {
     }
 
     fn event(&self, id: &str, kind: EventKind, at_ms: u64) -> Event {
-        let name = &self.name;
-        let message = match kind {
-            EventKind::Started => format!("Observed {name}"),
-            EventKind::Ended => format!("No longer observed: {name}"),
-            EventKind::State => format!("{name}: {}", self.activity.label()),
-        };
         Event {
             at_ms,
-            message,
             kind,
-            provider: Some(self.provider),
-            label: name.clone(),
-            row_id: Some(id.to_owned()),
+            provider: self.provider,
+            home_id: self.home_id.clone(),
+            row_id: id.to_owned(),
+            name: self.name.clone(),
+            waiting_for: if kind == EventKind::Waiting {
+                self.waiting_for
+            } else {
+                None
+            },
+            failure: if kind == EventKind::Failed {
+                self.failure
+            } else {
+                None
+            },
             model: self.model.clone(),
             effort: self.effort.clone(),
         }
@@ -653,7 +659,7 @@ impl History {
         self.events.truncate(if self.terminal {
             super::TERMINAL_EVENTS
         } else {
-            30
+            JSON_EVENTS
         });
         self.end(gone, at_ms);
         self.rows = Some(current);
@@ -703,7 +709,7 @@ impl History {
     /// A row often has no model yet in the pass that first shows it.
     fn name_models(&mut self, current: &Rows) {
         for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
-            if let Some(seen) = event.row_id.as_ref().and_then(|id| current.get(id))
+            if let Some(seen) = current.get(&event.row_id)
                 && seen.model.is_some()
             {
                 event.model.clone_from(&seen.model);
@@ -750,12 +756,14 @@ impl History {
             (None, Some(left)) => left.output.resumed(),
             (None, None) => Output::default(),
         };
-        let state = fails
-            || matches!(between, Between::Calls { .. })
-            || seen.turned(before) && seen.activity != Activity::Failed && seen.activity.is_event();
         match old {
             _ if !compare => None,
-            Some(_) => state.then_some(EventKind::State),
+            Some(_) if fails => Some(EventKind::Failed),
+            Some(_) if seen.activity == Activity::Failed => None,
+            Some(_) if seen.turned(before) || matches!(between, Between::Calls { .. }) => {
+                EventKind::for_activity(seen.activity)
+            }
+            Some(_) => None,
             None => parked.is_none().then_some(EventKind::Started),
         }
     }

@@ -29,12 +29,6 @@ impl Activity {
         }
     }
 
-    /// Whether EVENTS tells that a row came to this state: it stopped before
-    /// its work was done.
-    pub(crate) fn is_event(self) -> bool {
-        matches!(self, Self::Waiting | Self::Failed | Self::Suspended)
-    }
-
     /// Whether a row in this state may be spending its account's usage: it
     /// works, or nothing says it does not, as in a Cursor chat with an open turn.
     pub(crate) fn may_work(self) -> bool {

@@ -31,7 +31,7 @@ pub(super) struct Cursor {
 /// A session has at most one event in a collection.
 #[derive(Debug, PartialEq)]
 struct Choice {
-    row: Option<String>,
+    row: String,
     /// Its date. The demo recreates every event at the same age on each
     /// pass, so there it is the age.
     at: u64,
@@ -69,7 +69,7 @@ impl Cursor {
     pub(super) fn session<'a>(&self, view: &View<'a>, demo: bool) -> Option<&'a str> {
         let events = shown(view);
         let event = events[self.locate(&events, view, demo)?];
-        let row = event.row_id.as_deref()?;
+        let row = event.row_id.as_str();
         view.selectable().map(|(_, id)| id).find(|id| *id == row)
     }
 

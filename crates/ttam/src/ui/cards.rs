@@ -56,7 +56,7 @@ pub(super) fn event_segs(
                     .iter()
                     .enumerate()
                     .any(|(j, name)| name == &names[i] && events[j].provider != events[i].provider);
-                if shared && events[i].provider.is_some() {
+                if shared {
                     // Two letters and an ellipsis distinguish Claude, Codex and Cursor.
                     line.provider_width = room.saturating_sub(tw(&line.label) + tw(" · ")).max(3);
                 } else {
@@ -104,9 +104,8 @@ pub(super) fn event_segs(
                 seg(format!("{age:>cells$}"), t.s(Role::Dim)),
                 seg(format!("{pad}{}{pad}", line.mark), t.s(line.role)),
             ];
-            if line.provider_width > 0
-                && let Some(provider) = event.provider
-            {
+            if line.provider_width > 0 {
+                let provider = event.provider;
                 let name = truncate(provider.label(), line.provider_width);
                 segs.push(seg(name, t.s(t.provider_detail(provider))));
                 segs.push(seg(" · ", t.s(Role::Dim)));
@@ -145,25 +144,12 @@ struct EventLine {
 }
 
 fn event_line(event: &Event, t: Theme) -> EventLine {
-    let name = said(Some(&event.label));
     let (mark, role, verb) = match event.kind {
-        EventKind::Started => ("▲", Role::Green, "started".to_owned()),
-        EventKind::Ended => ("▼", Role::Red, "ended".to_owned()),
-        EventKind::State => {
-            let word = event
-                .message
-                .strip_prefix(&format!("{}: ", event.label))
-                .map(str::trim)
-                .filter(|w| !w.is_empty() && !event.label.is_empty())
-                .unwrap_or("changed state");
-            let (mark, role) = match word {
-                "waiting" => ("◆", Role::Yellow),
-                "failed" => ("✗", Role::Red),
-                "suspended" => ("‖", Role::Purple),
-                _ => ("◇", Role::Dim),
-            };
-            (mark, role, clean(word))
-        }
+        EventKind::Started => ("▲", Role::Green, "started"),
+        EventKind::Ended => ("▼", Role::Red, "ended"),
+        EventKind::Waiting => ("◆", Role::Yellow, "waiting"),
+        EventKind::Failed => ("✗", Role::Red, "failed"),
+        EventKind::Suspended => ("‖", Role::Purple, "suspended"),
     };
     let mut model = Vec::new();
     if let Some(name) = event.model.as_deref() {
@@ -173,19 +159,17 @@ fn event_line(event: &Event, t: Theme) -> EventLine {
             model.push(seg(effort, t.s(Role::Accent)));
         }
     }
-    let (label, verb) = match name {
-        Some(name) => (name, format!(" {verb}")),
-        None => (clean(&event.message), String::new()),
-    };
+    let label = said(Some(&event.name)).unwrap_or_else(|| "unnamed".into());
+    let verb = format!(" {verb}");
     let action_width = tw(&label) + tw(&verb);
-    let provider_width = event.provider.map_or(0, |p| tw(p.label()));
+    let provider_width = tw(event.provider.label());
     EventLine {
         mark,
         role,
         model,
         action_width,
         provider_width,
-        plain_width: action_width + event.provider.map_or(0, |_| provider_width + tw(" · ")),
+        plain_width: action_width + provider_width + tw(" · "),
         label,
         verb,
     }
@@ -207,7 +191,7 @@ fn dashboard_events(
     let action = widest(|r| tw(&r.verb));
     let name = widest(|r| tw(&r.label));
     let fixed = ages + 1 + provider + action;
-    let gaps = 2 + usize::from(provider > 0);
+    let gaps = 3;
     if width < 48 || width < fixed + gaps + name.min(24) {
         return event_segs(events, at_ms, t, spacing, width)
             .into_iter()
@@ -228,13 +212,12 @@ fn dashboard_events(
                 Span::styled(format!("{age:>ages$}{pad}"), t.s(Role::Dim)),
                 Span::styled(format!("{}{pad}", row.mark), t.s(row.role)),
             ];
-            if provider > 0 {
-                let app = event
-                    .provider
-                    .map(|p| seg(p.label(), t.s(t.provider_detail(p))));
-                spans.extend(fit(app.into_iter().collect(), provider, Align::Left));
-                spans.push(Span::raw(pad.clone()));
-            }
+            let app = seg(
+                event.provider.label(),
+                t.s(t.provider_detail(event.provider)),
+            );
+            spans.extend(fit(vec![app], provider, Align::Left));
+            spans.push(Span::raw(pad.clone()));
             if with_model {
                 spans.extend(fit(row.model, model, Align::Left));
                 spans.push(Span::raw(pad.clone()));

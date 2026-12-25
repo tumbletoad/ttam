@@ -631,7 +631,7 @@ fn a_session_with_no_prompt_seen_is_a_helper_and_no_event() {
         .iter()
         .map(|e| (e.kind, e.row_id.clone()))
         .collect();
-    assert_eq!(events, [(EventKind::Started, Some(rows[0].clone()))]);
+    assert_eq!(events, [(EventKind::Started, rows[0].clone())]);
 }
 
 /// Each source of evidence of a Claude prompt makes the session a row on
@@ -1711,7 +1711,7 @@ fn a_pass_after_a_gap_records_no_event_and_is_the_baseline_of_the_next() {
             let events: Vec<(EventKind, String)> = snapshot
                 .events
                 .iter()
-                .map(|event| (event.kind, event.row_id.clone().unwrap()))
+                .map(|event| (event.kind, event.row_id.clone()))
                 .collect();
             (rows, events)
         };
@@ -2091,7 +2091,7 @@ fn the_rows_of_a_home_found_from_a_process_end_once_with_it() {
         snapshot
             .events
             .iter()
-            .filter(|e| e.kind == EventKind::Ended && e.row_id.as_ref() == Some(&row))
+            .filter(|e| e.kind == EventKind::Ended && e.row_id == row)
             .count()
     };
     assert_eq!(ends(&pass(&mut collector, &[])), 1);
@@ -2431,7 +2431,7 @@ fn events_of(snapshot: &Snapshot, row: &str) -> Vec<EventKind> {
     let mut kinds: Vec<_> = snapshot
         .events
         .iter()
-        .filter(|event| event.row_id.as_deref() == Some(row))
+        .filter(|event| event.row_id == row)
         .map(|event| event.kind)
         .collect();
     kinds.reverse();
