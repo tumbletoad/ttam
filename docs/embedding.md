@@ -184,9 +184,8 @@ major version add only (fields, enum values, line types), and anything else come
 major version. Ignore fields you do not know, and treat an enum value you do not know as unknown
 ([versioning](json-schema.md#versioning)).
 
-This build speaks schema 9 and query protocol 2. Read an event's `kind` directly and
-use `waiting_for` or `failure` for the reason. A current row can have changed state or left
-the snapshot by the time you read the event.
+Read an [event's kind](json-schema.md#event) directly and use `waiting_for` or `failure` for
+the reason. A current row can have changed state or left the snapshot by the time you read it.
 
 ## Test your side without agents
 

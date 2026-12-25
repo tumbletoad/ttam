@@ -347,6 +347,7 @@ fn characters_that_only_direct_text_change_nothing_that_is_drawn() {
     }
     for event in &mut marked.events {
         mark(&mut event.name);
+        mark(event.effort.get_or_insert_default());
     }
     for helper in &mut marked.helpers {
         mark(&mut helper.label);

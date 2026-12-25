@@ -46,7 +46,7 @@ TTAM's machine-readable output is its wire contract. This page is its field refe
 - Every field listed here is always present. A value that is unknown is `null`, never omitted.
 - Array order carries no meaning unless stated. `events` is newest first; `cpu_history` and
   `timeline` are oldest first.
-- Timestamps use Unix epoch milliseconds (UTC). Durations such as `collection_ms` are elapsed milliseconds.
+- Timestamps use Unix epoch milliseconds (UTC). Durations such as `collection_ms` are in milliseconds.
 
 ## Numbers
 
@@ -493,11 +493,11 @@ Use `kind` to decide what happened and `row_id` to find the row. Names can chang
 The event keeps its details even when the row has left both lists. An `ended` event records
 the loss of the row. Its process may still be running.
 
-A row first observed waiting, failed or suspended has at most `started`. A row that leaves `failed` and
-comes back to its latest error adds none, if the provider's record dates that error or names its
-turn. A session that never became a row has no event. A T3 Code thread that waits for its
-delegates while T3 Code ended its process does not end, and the row of its next turn does not
-start (see the [guide](guide.md#t3-code-threads)).
+A row first observed waiting, failed or suspended has at most `started`.
+A row that leaves `failed` and comes back to its latest error adds none if the provider's
+record dates that error or names its turn. A session that never became a row has no event.
+A T3 Code thread that waits for its delegates while T3 Code ended its process does not end,
+and the row of its next turn does not start (see the [guide](guide.md#t3-code-threads)).
 
 ### AccountUsage
 
