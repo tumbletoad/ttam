@@ -251,7 +251,8 @@ room for more columns. On the browser page the timeline is a pane of its own.
   same half hour make an hour of work. When sessions overlap, a separate row shows clock time.
   `1+ working` counts time with at least one session at work and `2+ at once` counts time with at
   least two. `peak` is the most at once, and a bar shows it for each part of the hour. The bars
-  use both summary lines when they fit beside the totals.
+  use both summary lines when they fit beside the totals. On this two-row chart, full height
+  represents five working sessions or the hour’s peak, whichever is higher.
 
 TTAM keeps the hour in memory, so it begins anew with TTAM. A session that ends takes its row along,
 until the same process opens it again; [pauses](#pauses) and [projects](#projects) still count it.
