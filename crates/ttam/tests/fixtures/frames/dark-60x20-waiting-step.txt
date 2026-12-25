@@ -1,5 +1,5 @@
   12 work 7 wait 2          ◌ 12s a step after codex:spare  
- ╭───────────────────────────────────────────── W pauses ─╮ 
+ ╭ AGENTS ───────────────────────────────────── W pauses ─╮ 
  │ STATE           AGENT                CONTEXT      LAST │ 
  │ ────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 

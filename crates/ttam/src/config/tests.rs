@@ -282,21 +282,37 @@ fn panes_and_layout_default_to_the_plan() {
     assert_eq!(layout, LayoutSettings::default());
     assert_eq!(
         layout.order.map(Pane::name),
-        ["plan", "agents", "details", "events", "helpers", "coverage"]
+        [
+            "plan",
+            "agents",
+            "details",
+            "events",
+            "resources",
+            "helpers",
+            "coverage"
+        ]
     );
     assert_eq!(
         layout.priority.map(Pane::name),
-        ["agents", "plan", "events", "details", "helpers", "coverage"]
+        [
+            "agents",
+            "plan",
+            "resources",
+            "events",
+            "details",
+            "helpers",
+            "coverage"
+        ]
     );
     let shown: Vec<_> = Pane::ALL
         .into_iter()
         .filter(|&pane| layout.panes.shown(pane))
         .map(Pane::name)
         .collect();
-    assert_eq!(shown, ["plan", "agents", "events"]);
+    assert_eq!(shown, ["plan", "agents", "events", "resources"]);
     assert_eq!(
         (layout.two_columns_width, layout.three_columns_width),
-        (150, 240)
+        (110, 240)
     );
     assert!(layout.stack_helpers_coverage);
     assert_eq!(layout.spacing, 1);
@@ -306,8 +322,8 @@ fn panes_and_layout_default_to_the_plan() {
 fn panes_and_layout_keys_are_read() {
     let layout = layout_of(
         "[panes]\nagents = true\nplan = false\nevents = false\nhelpers = true\ncoverage = true\n\
-         [layout]\norder = ['agents', 'events', 'helpers', 'coverage', 'details', 'plan']\n\
-         priority = ['plan', 'agents', 'coverage', 'helpers', 'events', 'details']\n\
+         [layout]\norder = ['agents', 'events', 'helpers', 'coverage', 'details', 'plan', 'resources']\n\
+         priority = ['plan', 'agents', 'coverage', 'helpers', 'events', 'details', 'resources']\n\
          two_columns_width = 120\nthree_columns_width = 120\nstack_helpers_coverage = false\n\
          spacing = 2\n",
     )
@@ -317,6 +333,7 @@ fn panes_and_layout_keys_are_read() {
         Panes {
             plan: false,
             events: false,
+            resources: true,
             helpers: true,
             coverage: true,
         }
@@ -399,6 +416,7 @@ helpers = true  # handy
 priority = [
     'agents',
     'plan',
+    'resources',
     'events',
     'details',
     'helpers',
@@ -437,7 +455,15 @@ fn edits_set_replace_and_remove_one_key_and_keep_the_rest() {
     );
 
     // A reordered list keeps its multi-line layout.
-    let order = ["plan", "agents", "events", "details", "coverage", "helpers"];
+    let order = [
+        "plan",
+        "agents",
+        "events",
+        "details",
+        "coverage",
+        "helpers",
+        "resources",
+    ];
     let text = set(
         COMMENTED,
         "layout.priority",
@@ -445,7 +471,7 @@ fn edits_set_replace_and_remove_one_key_and_keep_the_rest() {
     );
     assert!(
         text.contains(
-            "priority = [\n    \"plan\",\n    \"agents\",\n    \"events\",\n    \"details\",\n    \"coverage\",\n    \"helpers\",\n]"
+            "priority = [\n    \"plan\",\n    \"agents\",\n    \"events\",\n    \"details\",\n    \"coverage\",\n    \"helpers\",\n    \"resources\",\n]"
         ),
         "{text}"
     );
@@ -475,7 +501,7 @@ fn edits_set_replace_and_remove_one_key_and_keep_the_rest() {
     assert_eq!(
         text,
         COMMENTED.replace(
-            "# kept longest first\npriority = [\n    'agents',\n    'plan',\n    'events',\n    'details',\n    'helpers',\n    'coverage',\n]\n",
+            "# kept longest first\npriority = [\n    'agents',\n    'plan',\n    'resources',\n    'events',\n    'details',\n    'helpers',\n    'coverage',\n]\n",
             ""
         )
     );
@@ -491,7 +517,15 @@ fn edits_set_replace_and_remove_one_key_and_keep_the_rest() {
 fn a_file_with_windows_line_ends_keeps_them() {
     use SettingValue::*;
     let windows = |text: &str| text.replace('\n', "\r\n");
-    let order = ["plan", "agents", "events", "details", "coverage", "helpers"];
+    let order = [
+        "plan",
+        "agents",
+        "events",
+        "details",
+        "coverage",
+        "helpers",
+        "resources",
+    ];
     for (key, value) in [
         ("theme", Some(Text("dark".into()))),
         (
@@ -643,9 +677,25 @@ fn every_setting_round_trips_through_the_loader() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("config.toml");
     let binary = tmp.path().join("bin").join("synthetic-claude");
-    let names = |panes: [&str; 6]| List(panes.map(String::from).to_vec());
-    let order = ["agents", "events", "helpers", "coverage", "details", "plan"];
-    let priority = ["plan", "agents", "coverage", "helpers", "events", "details"];
+    let names = |panes: [&str; 7]| List(panes.map(String::from).to_vec());
+    let order = [
+        "agents",
+        "events",
+        "resources",
+        "helpers",
+        "coverage",
+        "details",
+        "plan",
+    ];
+    let priority = [
+        "plan",
+        "agents",
+        "resources",
+        "coverage",
+        "helpers",
+        "events",
+        "details",
+    ];
     let edits = [
         ("theme", Text("ansi".into())),
         ("interval_seconds", Float(2.5)),
@@ -681,6 +731,7 @@ fn every_setting_round_trips_through_the_loader() {
         Panes {
             plan: false,
             events: false,
+            resources: true,
             helpers: false,
             coverage: true,
         }

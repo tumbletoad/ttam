@@ -168,7 +168,7 @@ pub(super) struct UiState {
     pub(super) pane_hint: Option<(Pane, Vec<String>, u64)>,
     /// Panes the last frame placed, by `Pane as usize`. None before the
     /// first frame and on screens that do not place panes.
-    pub(super) placed: Option<[bool; 6]>,
+    pub(super) placed: Option<[bool; Pane::ALL.len()]>,
     /// Whether the last frame drew account usage: PLAN, a group line with
     /// usage or USAGE. Each place that draws usage sets it.
     pub(super) usage_drawn: bool,
@@ -936,6 +936,7 @@ impl UiState {
             KeyCode::Enter if self.selected_id.is_some() => self.open_panel(Panel::Details),
             KeyCode::Char('p') => self.toggle(Pane::Plan, at_ms),
             KeyCode::Char('e') => self.toggle(Pane::Events, at_ms),
+            KeyCode::Char('r') => self.toggle(Pane::Resources, at_ms),
             KeyCode::Char('h') => self.toggle(Pane::Helpers, at_ms),
             KeyCode::Char('c') => self.toggle(Pane::Coverage, at_ms),
             KeyCode::Char('E') => self.open_panel(Panel::Events),

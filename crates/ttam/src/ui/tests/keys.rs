@@ -110,8 +110,16 @@ fn the_footer_names_w_while_a_session_waits() {
         (68, 20, "/ filter E events ? help"),
         (80, 24, "/ filter E events s settings ? help"),
         (80, 12, "/ filter E events s settings ? help"),
-        (100, 24, "/ filter p e h c panes E events s settings ? help"),
-        (120, 30, "/ filter p e h c panes E events s settings ? help"),
+        (
+            100,
+            24,
+            "/ filter p e r h c panes E events s settings ? help",
+        ),
+        (
+            120,
+            30,
+            "/ filter p e r h c panes E events s settings ? help",
+        ),
     ] {
         let footer = lines(&render(&s, &mut UiState::new(), w, h)).pop().unwrap();
         let words: Vec<&str> = footer.split_whitespace().collect();

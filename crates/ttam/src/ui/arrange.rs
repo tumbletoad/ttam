@@ -6,11 +6,11 @@ use ratatui::layout::Size;
 
 /// The smallest and the full size of each pane that can show, by
 /// `Pane as usize`: the lines of PLAN, AGENTS and DETAILS and the events of
-/// EVENTS. HELPERS and COVERAGE are as tall as their lines.
-pub(super) type Ranges = [Option<(u16, u16)>; 6];
+/// EVENTS or processes of RESOURCES. HELPERS and COVERAGE are as tall as their lines.
+pub(super) type Ranges = [Option<(u16, u16)>; Pane::ALL.len()];
 
 /// The size each pane gets of its range. `None` leaves it out.
-pub(super) type Sizes = [Option<u16>; 6];
+pub(super) type Sizes = [Option<u16>; Pane::ALL.len()];
 
 /// The part of the window between its two bars, and what wants to stand in it.
 pub(super) struct Room<'a> {
@@ -18,6 +18,7 @@ pub(super) struct Room<'a> {
     pub(super) layout: &'a LayoutSettings,
     pub(super) size: Size,
     pub(super) ranges: Ranges,
+    pub(super) timeline: bool,
 }
 
 /// The panes from top to bottom, and the lines that were left for decoration.
@@ -37,7 +38,7 @@ impl Room<'_> {
     /// outrank it, so a pane only ever gives way to a higher one.
     pub(super) fn sizes(&self) -> Sizes {
         let agents = Pane::Agents as usize;
-        let mut sizes: Sizes = [None; 6];
+        let mut sizes: Sizes = [None; Pane::ALL.len()];
         sizes[agents] = self.ranges[agents].map(|(least, _)| least);
         for pane in self.layout.priority.map(|pane| pane as usize) {
             let Some((least, full)) = self.ranges[pane] else {
@@ -55,7 +56,7 @@ impl Room<'_> {
         sizes
     }
 
-    /// The panes `sizes` admits, in configured order. Adjacent EVENTS, HELPERS
+    /// The panes `sizes` admits, in configured order. Adjacent EVENTS, RESOURCES, HELPERS
     /// and COVERAGE share rows of cards.
     fn slots(&self, sizes: &Sizes) -> Vec<Slot> {
         let Self {
@@ -78,6 +79,20 @@ impl Room<'_> {
             let slot = match pane {
                 Pane::Events => {
                     run.push(CardKind::Events(size.into()));
+                    continue;
+                }
+                // Leave room for both metrics and a recognisable process name.
+                Pane::Resources
+                    if (columns == 2 && self.size.width < 80)
+                        || (columns == 3 && self.size.width < 110) =>
+                {
+                    Slot::Cards(vec![CardRow::new(
+                        view,
+                        vec![vec![CardKind::Resources(size.into())]],
+                    )])
+                }
+                Pane::Resources => {
+                    run.push(CardKind::Resources(size.into()));
                     continue;
                 }
                 Pane::Helpers => {
@@ -109,7 +124,7 @@ impl Room<'_> {
     pub(super) fn arrange(&self, sizes: &Sizes, plan_rules: u16) -> Arrangement {
         let height = self.size.height;
         let mut slots = self.slots(sizes);
-        // PLAN's rules come first. The line under the bar and the gaps between
+        // The timeline reserves group gaps first. The line under the bar and the gaps between
         // groups wait for a whole table: a pane of lower priority that splits a
         // row of cards can leave lines beside a table that is cut.
         let agents = Pane::Agents as usize;
@@ -121,9 +136,10 @@ impl Room<'_> {
             fits
         };
         let between = self.view.groups().saturating_sub(1) as u16;
+        let priority_gaps = spend(between, self.timeline && whole && between > 0);
         let rules = spend(plan_rules, sizes[Pane::Plan as usize].is_some());
         let header_gap = spend(1, whole);
-        let gaps = spend(between, whole && between > 0 && height >= 28);
+        let gaps = priority_gaps || spend(between, whole && between > 0 && height >= 28);
         for slot in &mut slots {
             match slot {
                 Slot::Plan(h) if rules => *h += plan_rules,
@@ -185,6 +201,7 @@ fn card_rows_of(slots: &mut [Slot]) -> impl Iterator<Item = &mut CardRow> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CardKind {
     Events(usize),
+    Resources(usize),
     Helpers,
     Coverage,
 }
@@ -221,6 +238,7 @@ pub(super) fn card_height(view: &View<'_>, kind: CardKind) -> u16 {
     let s = view.s;
     let lines = match kind {
         CardKind::Events(shown) => shown.max(1),
+        CardKind::Resources(shown) => shown + 1,
         CardKind::Helpers => {
             s.helpers.len().min(HELPERS_MAX) + usize::from(s.helpers.len() > HELPERS_MAX)
         }
@@ -245,26 +263,22 @@ fn row_height(view: &View<'_>, columns: &[Vec<CardKind>]) -> u16 {
 fn card_rows(view: &View<'_>, kinds: &[CardKind], columns: usize, stack: bool) -> Vec<CardRow> {
     let is_side = |kind: &CardKind| matches!(kind, CardKind::Helpers | CardKind::Coverage);
     let side: Vec<CardKind> = kinds.iter().copied().filter(is_side).collect();
-    let events = kinds
-        .iter()
-        .position(|kind| matches!(kind, CardKind::Events(_)));
-    if stack && side.len() == 2 {
-        match events {
-            // Without EVENTS, the stacked column is the whole row.
-            None => return vec![CardRow::new(view, vec![side])],
-            Some(events) if columns >= 2 => {
-                let mut cols = vec![vec![kinds[events]], side];
-                if kinds.iter().position(is_side) < Some(events) {
-                    cols.reverse();
-                }
-                return vec![CardRow::new(view, cols)];
+    let stack = stack && side.len() == 2 && (columns >= 2 || kinds.len() == 2);
+    let mut groups = Vec::new();
+    let mut grouped = false;
+    for kind in kinds {
+        if stack && is_side(kind) {
+            if !grouped {
+                groups.push(side.clone());
+                grouped = true;
             }
-            Some(_) => {}
+        } else {
+            groups.push(vec![*kind]);
         }
     }
-    kinds
-        .chunks(columns.max(1))
-        .map(|chunk| CardRow::new(view, chunk.iter().map(|&kind| vec![kind]).collect()))
+    groups
+        .chunks(columns)
+        .map(|chunk| CardRow::new(view, chunk.to_vec()))
         .collect()
 }
 

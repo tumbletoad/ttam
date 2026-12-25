@@ -1,20 +1,20 @@
   ◆    agents 0    working 0    subagents 0     ● 08:30:00  
                                                             
- ╭────────────────────────────────────────────────────────╮ 
+ ╭ AGENTS ────────────────────────────────────────────────╮ 
  │ STATE           AGENT                                  │ 
  │ ────────────────────────────────────────────────────── │ 
  │ No sessions found.                                     │ 
- ╰──────────────────────────────── U usage · R resources ─╯ 
+ ╰────────────────────────────────────────────── U usage ─╯ 
  ╭ EVENTS ────────────────────────────────────────────────╮ 
  │ No starts or exits since TTAM opened.                  │ 
- │                                                        │ 
- │                                                        │ 
- │                                                        │ 
- │                                                        │ 
- │                                                        │ 
- │                                                        │ 
- │                                                        │ 
- │                                                        │ 
- │                                                        │ 
  ╰────────────────────────────────────────────────────────╯ 
+ ╭ RESOURCES ─────────────────────────────────────────────╮ 
+ │  CPU↓    MEM   PID  PROCESS                            │ 
+ │  0.0%   260M  7802  helper · Codex app server · VS Co… │ 
+ │  0.0%   188M  4420  helper · Claude CLI · no prompt s… │ 
+ │  0.0%    96M  4410  helper · Claude CLI · no session…  │ 
+ │  0.0%    52M  7740  helper · Codex node launcher       │ 
+ │  0.0%    24M  7690  helper · Codex daemon supervisor   │ 
+ │                                                        │ 
+ ╰────────────────────────────────────── R all resources ─╯ 
   q quit  / filter  E events  s settings  ? help         ✓  

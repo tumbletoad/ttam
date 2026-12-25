@@ -11,14 +11,14 @@
  │ ❯ shell    3m   Release checklist             ━━━━━  372k  93%           1s  shell             │ 
  │ ▍CODEX · codex-personal   1 session   ✗ week 100% 5d15h  ● 1m                                  │ 
  │ ✗ failed        Garden planner                ╌╌╌╌╌   80k    ?          50m  usage limit       │ 
- ╰────────────────────────────────────────────── t timeline · U usage · R resources · P projects ─╯ 
- ╭ EVENTS · 16 more ──────────────────────────────────────────────────────────────────────────────╮ 
- │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
- │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 
- │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                       │ 
- │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                   │ 
- │   9m  ▼  Antigravity · Draft the tile format notes ended                                       │ 
- │  10m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                │ 
- │  12m  ◆  Claude · sonnet-5.5·med · sdk-docs-6f waiting                                         │ 
- ╰───────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
+ ╰──────────────────────────────────────────────────────────── t timeline · U usage · P projects ─╯ 
+ ╭ RESOURCES · 9 more ────────────────────────────────────────────────────────────────────────────╮ 
+ │  CPU↓    MEM    PID  PROCESS                                                                   │ 
+ │ 23.4%   412M  41230  ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout                   │ 
+ │  6.8%   220M   7801  API documentation · T3 Code · ~/Dev/api docs/openapi                      │ 
+ │  4.6%   270M   8810  Port the tile cache to Rust · T3 Code · ~/Projects/atlas rust-tile-cache  │ 
+ │  2.1%   290M   5520  sdk-docs-6f · SDK · ~/Dev/Bookstore/docs/sdk/reference main               │ 
+ │  1.2%   340M   7700  3 threads · shared host                                                   │ 
+ │  0.4%   170M   9001  Garden planner · CLI · ~/Projects/garden main                             │ 
+ ╰────────────────────────────────────────────────────────────────────────────── R all resources ─╯ 
   q quit  ↑↓ select  w failed  / filter  Esc clear  E events  s settings  ? help          C 2 gaps  

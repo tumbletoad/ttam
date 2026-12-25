@@ -1,5 +1,5 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    │    cpu 38.6%      ● 08:30:00  
- ╭───────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
  │ STATE           AGENT                               MODEL               CONTEXT                  LAST ACTIVITY     │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                     │ 
@@ -27,4 +27,4 @@
  ╭ EVENTS · 22 more ──────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                          │ 
  ╰───────────────────────────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
-   q  quit   ↑↓  select   w  waiting   /  filter   p e h c  panes   E  events   s  settings   ?  help         C 2 gaps  
+   q  quit   ↑↓  select   w  waiting   /  filter   p e r h c  panes   E  events   s  settings   ?  help       C 2 gaps  

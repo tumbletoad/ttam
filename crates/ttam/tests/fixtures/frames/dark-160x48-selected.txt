@@ -8,7 +8,7 @@
  │                                                   │ ✗ week                      ━━━━━━━━━━ 100% 5d15h │   week · Argon              ━━━━━━━━━━   0%        │ 
  │                                                   │   credits 1,200                                   │                                                    │ 
  ╰───────────────────────────────────────────────────┴───────────────────────────────────────────────────┴──────────────────────────────────── U all details ─╯ 
- ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
  │ STATE           SURFACE      AGENT                     PROJECT               MODEL               CONTEXT                  LAST ACTIVITY       CPU          │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                             │ 
@@ -32,17 +32,17 @@
  │ ○ idle          CLI          Fix the flaky upload t…   uploader …/flaky-u…   gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command      ▁▁▁▁  0.0 │ 
  │ ⠸ working  4m   T3 Code      Port the tile cache to…   atlas rust-tile-ca…   gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command    ▁▂▃▂▃▂  4.6 │ 
  │ ⠧ working  3m                └─ Reviewer · Review t…                         gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                │ 
- ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources · P projects ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · P projects ─╯ 
  ╭ DETAILS · Garden planner ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                             ACTIVITY                                             RESOURCES AND USAGE                              │ 
  │ liveness  verified · exact live process identity     state     failed for 50m: usage limit                cpu/mem   0.4% · 170M                            │ 
- │ pid       9001                                       source    Codex thread_turns latest persisted st…    context   80k · window unknown · rollout token_… │ 
  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
- ╭ EVENTS · 18 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                                                                  │ 
- │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                                                                    │ 
- │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                                                                                   │ 
- │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                                                                               │ 
- │   9m  ▼  Antigravity · Draft the tile format notes ended                                                                                                   │ 
- ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
-   q  quit   ↑↓  select   w  waiting   /  filter   Esc  clear   Enter  open   x  kill   p e h c  panes   E  events   s  settings   ?  help            C 2 gaps  
+ ╭ EVENTS · 17 more ──────────────────────────────────────────────────────────────────────────╮ ╭ RESOURCES · 10 more ────────────────────────────────────────╮ 
+ │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                  │ │  CPU↓    MEM    PID  PROCESS                                │ 
+ │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                    │ │ 23.4%   412M  41230  ttam-ui · T3 Code · ttam …/wide-layout │ 
+ │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                   │ │  6.8%   220M   7801  API documentation · T3 Code            │ 
+ │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                               │ │  4.6%   270M   8810  Port the tile cache to Rust · T3 Code  │ 
+ │   9m  ▼  Antigravity · Draft the tile format notes ended                                   │ │  2.1%   290M   5520  sdk-docs-6f · SDK · reference main     │ 
+ │  10m  ▲  Claude · opus-5.5·high · Audit renderer parity started                            │ │  1.2%   340M   7700  3 threads · shared host                │ 
+ ╰───────────────────────────────────────────────────────────────────────────── E all events ─╯ ╰─────────────────────────────────────────── R all resources ─╯ 
+   q  quit   ↑↓  select   w  waiting   /  filter   Esc  clear   Enter  open   x  kill   p e r h c  panes   E  events   s  settings   ?  help          C 2 gaps  

@@ -22,6 +22,7 @@ fn default_layout_runs_plan_agents_details_events_top_down() {
         "{}",
         text(&buf)
     );
+    assert_eq!(y("EVENTS"), y("╭ RESOURCES"), "{}", text(&buf));
     // The configured order wins.
     let layout = LayoutSettings {
         order: [
@@ -31,6 +32,7 @@ fn default_layout_runs_plan_agents_details_events_top_down() {
             Pane::Helpers,
             Pane::Coverage,
             Pane::Plan,
+            Pane::Resources,
         ],
         ..LayoutSettings::default()
     };
@@ -54,6 +56,7 @@ fn cards_first() -> LayoutSettings {
             Pane::Coverage,
             Pane::Agents,
             Pane::Details,
+            Pane::Resources,
         ],
         ..LayoutSettings::default()
     }
@@ -63,7 +66,7 @@ fn cards_first() -> LayoutSettings {
 fn one_or_two_lines_left_go_to_the_bottom_pane_and_more_to_older_events() {
     let s = demo();
     let view = View::build(&s, "", NOW);
-    let mut ranges = [None; 6];
+    let mut ranges = [None; Pane::ALL.len()];
     ranges[Pane::Events as usize] = Some((3, 3));
     ranges[Pane::Agents as usize] = Some((12, 12));
     // EVENTS has two lines more than its events, and one stands under the
@@ -74,6 +77,7 @@ fn one_or_two_lines_left_go_to_the_bottom_pane_and_more_to_older_events() {
             layout: &cards_first(),
             size: Size::new(200, 18 + left),
             ranges,
+            timeline: false,
         };
         let slots = room.arrange(&room.sizes(), 0).slots;
         let [Slot::Cards(rows), Slot::Agents(height)] = &slots[..] else {
@@ -89,16 +93,17 @@ fn only_a_table_that_shows_every_row_gets_lines_for_decoration() {
     let s = demo();
     let view = View::build(&s, "", NOW);
     let agents = Pane::Agents as usize;
-    let mut ranges = [None; 6];
+    let mut ranges = [None; Pane::ALL.len()];
     ranges[agents] = Some((10, 25));
     let room = Room {
         view: &view,
         layout: &cards_first(),
         size: Size::new(200, 40),
         ranges,
+        timeline: false,
     };
     for (table, whole) in [(24, false), (25, true)] {
-        let mut sizes = [None; 6];
+        let mut sizes = [None; Pane::ALL.len()];
         sizes[agents] = Some(table);
         let arranged = room.arrange(&sizes, 0);
         assert_eq!((arranged.header_gap, arranged.gaps), (whole, whole));
@@ -122,6 +127,7 @@ fn a_line_that_split_cards_leave_shows_one_more_session_of_a_table_that_is_cut()
             Pane::Agents,
             Pane::Plan,
             Pane::Details,
+            Pane::Resources,
         ],
         stack_helpers_coverage: false,
         ..cards_first()
@@ -143,6 +149,7 @@ fn short_bodies_drop_panes_from_the_lowest_priority_and_shrink_the_table_last() 
         [
             t.contains("STATE"),
             t.contains("╭ PLAN"),
+            t.contains("╭ RESOURCES"),
             t.contains("EVENTS"),
             t.contains("DETAILS ·"),
             t.contains("HELPERS"),
@@ -153,12 +160,13 @@ fn short_bodies_drop_panes_from_the_lowest_priority_and_shrink_the_table_last() 
     let hide = [
         None,
         Some(KeyCode::Char('p')),
+        Some(KeyCode::Char('r')),
         Some(KeyCode::Char('e')),
         Some(KeyCode::Esc),
         Some(KeyCode::Char('h')),
         Some(KeyCode::Char('c')),
     ];
-    let mut previous: Option<([bool; 6], bool)> = None;
+    let mut previous: Option<([bool; 7], bool)> = None;
     for h in (13..=70u16).rev() {
         let buf = render_layout(&s, LayoutSettings::default(), &keys, 200, h);
         let now = shown(&buf);
@@ -166,8 +174,8 @@ fn short_bodies_drop_panes_from_the_lowest_priority_and_shrink_the_table_last() 
         assert!(now[0], "{h}: the table always stays\n{t}");
         // A pane shown without one it outranks takes none of the room
         // that one needs: with it hidden, the other still does not fit.
-        for higher in 0..6 {
-            for lower in higher + 1..6 {
+        for higher in 0..7 {
+            for lower in higher + 1..7 {
                 if now[higher] || !now[lower] {
                     continue;
                 }
@@ -183,8 +191,8 @@ fn short_bodies_drop_panes_from_the_lowest_priority_and_shrink_the_table_last() 
         // A pane comes back only into room that another one gives up.
         let card = t.contains("╭ PLAN");
         if let Some((previous, previous_card)) = previous {
-            let gave_up = (0..6).any(|pane| previous[pane] && !now[pane]);
-            for pane in 0..6 {
+            let gave_up = (0..7).any(|pane| previous[pane] && !now[pane]);
+            for pane in 0..7 {
                 assert!(
                     previous[pane] || !now[pane] || gave_up || (previous_card && !card),
                     "{h}: pane {pane} came back\n{t}"
@@ -208,7 +216,7 @@ fn short_bodies_drop_panes_from_the_lowest_priority_and_shrink_the_table_last() 
             200,
             70
         )),
-        [true; 6]
+        [true; 7]
     );
     let t = text(&render_layout(
         &s,
@@ -297,6 +305,11 @@ fn no_frame_leaves_rows_blank_that_a_hidden_pane_would_fit_in() {
                     ),
                     (Pane::Details, state.selected_id.is_some(), 4),
                     (Pane::Events, state.shown.shown(Pane::Events), 3),
+                    (
+                        Pane::Resources,
+                        state.shown.resources && (!s.resources.is_empty() || !s.helpers.is_empty()),
+                        4,
+                    ),
                     (
                         Pane::Helpers,
                         state.shown.helpers && !s.helpers.is_empty(),
@@ -432,6 +445,7 @@ fn details_that_outrank_the_table_shrink_it_first() {
             Pane::Events,
             Pane::Helpers,
             Pane::Coverage,
+            Pane::Resources,
         ],
         ..LayoutSettings::default()
     };
@@ -492,14 +506,55 @@ fn a_pane_between_two_cards_shrinks_a_line_at_a_time() {
         assert!(steps && sizes[0] < sizes[50], "{order:?}: {sizes:?}");
     };
     check(
-        [Events, Agents, Helpers, Details, Plan, Coverage],
-        [Events, Helpers, Agents, Details, Plan, Coverage],
+        [Events, Agents, Helpers, Details, Plan, Coverage, Resources],
+        [Events, Helpers, Agents, Details, Plan, Coverage, Resources],
         visible_names,
     );
     check(
-        [Agents, Events, Details, Helpers, Plan, Coverage],
-        [Agents, Events, Helpers, Details, Plan, Coverage],
+        [Agents, Events, Details, Helpers, Plan, Coverage, Resources],
+        [Agents, Events, Helpers, Details, Plan, Coverage, Resources],
         details,
+    );
+}
+
+#[test]
+fn resources_share_a_row_with_events_and_leave_the_side_cards_stacked() {
+    let s = demo();
+    for w in [160, 240] {
+        let buf = render_layout(&s, LayoutSettings::default(), &HC, w, 75);
+        let (events, y) = find(&buf, "╭ EVENTS").unwrap();
+        let (resources, ry) = find(&buf, "╭ RESOURCES").unwrap();
+        let (helpers, hy) = find(&buf, "╭ HELPERS").unwrap();
+        let (coverage, cy) = find(&buf, "╭ COVERAGE").unwrap();
+        assert!(events < resources && y == ry, "{}", text(&buf));
+        assert!(helpers == coverage && hy < cy, "{}", text(&buf));
+        assert_eq!(hy == y, w == 240, "{}", text(&buf));
+        assert_complete_cards(&buf, "resources beside events");
+    }
+}
+
+#[test]
+fn timeline_preserves_plan_and_shows_overlap_above_an_open_panel() {
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('t'));
+    let dashboard = text(&render(&s, &mut state, 160, 40));
+    assert!(
+        dashboard.contains("╭ PLAN") && dashboard.contains("peak 5"),
+        "{dashboard}"
+    );
+    let compact = text(&render(&s, &mut state, 128, 12));
+    assert!(
+        compact.lines().nth(2).unwrap().contains("peak 5")
+            && compact.lines().nth(3).unwrap().contains("STATE"),
+        "{compact}"
+    );
+    key(&mut state, &s, KeyCode::Char('R'));
+    let panel = text(&render(&s, &mut state, 160, 50));
+    let chart = panel.lines().find(|line| line.contains("peak 5")).unwrap();
+    assert!(
+        !chart.contains('─') && panel.find("peak 5") < panel.find("STATE"),
+        "{panel}"
     );
 }
 
@@ -509,7 +564,13 @@ fn helpers_and_coverage_stack_next_to_events_when_there_is_room() {
     let s = claude_and_codex();
     // Enough height: one column, HELPERS over COVERAGE, beside a wider
     // EVENTS card.
-    let buf = render_layout(&s, LayoutSettings::default(), &HC, 200, 50);
+    let buf = render_layout(
+        &s,
+        LayoutSettings::default(),
+        &[KeyCode::Char('r'), HC[0], HC[1]],
+        200,
+        50,
+    );
     let t = text(&buf);
     let (events_x, events_y) = find(&buf, "EVENTS").unwrap();
     let (helpers_x, helpers_y) = find(&buf, "HELPERS").unwrap();
@@ -525,7 +586,7 @@ fn helpers_and_coverage_stack_next_to_events_when_there_is_room() {
     let buf = render_layout(
         &s,
         LayoutSettings::default(),
-        &[KeyCode::Char('h')],
+        &[KeyCode::Char('r'), KeyCode::Char('h')],
         200,
         50,
     );
@@ -540,12 +601,17 @@ fn helpers_and_coverage_stack_next_to_events_when_there_is_room() {
         stack_helpers_coverage: false,
         ..LayoutSettings::default()
     };
-    let buf = render_layout(&s, unstacked, &HC, 240, 70);
+    let buf = render_layout(&s, unstacked, &[KeyCode::Char('r'), HC[0], HC[1]], 240, 70);
     let x = |needle| find(&buf, needle).unwrap().0;
     let (events_w, helpers_w) = (x("HELPERS") - x("EVENTS"), x("COVERAGE") - x("HELPERS"));
     assert!(events_w > helpers_w + 20, "{}", text(&buf));
     // Without EVENTS, HELPERS sits over COVERAGE across the whole row.
-    let keys = [KeyCode::Char('e'), KeyCode::Char('h'), KeyCode::Char('c')];
+    let keys = [
+        KeyCode::Char('r'),
+        KeyCode::Char('e'),
+        KeyCode::Char('h'),
+        KeyCode::Char('c'),
+    ];
     let buf = render_layout(&s, LayoutSettings::default(), &keys, 200, 50);
     let t = text(&buf);
     assert_eq!(
@@ -559,7 +625,13 @@ fn helpers_and_coverage_stack_next_to_events_when_there_is_room() {
     );
     assert_complete_cards(&buf, "stacked without events");
     // Too short to stack at two columns: COVERAGE goes by priority.
-    let buf = render_layout(&s, LayoutSettings::default(), &HC, 200, 40);
+    let buf = render_layout(
+        &s,
+        LayoutSettings::default(),
+        &[KeyCode::Char('r'), HC[0], HC[1]],
+        200,
+        40,
+    );
     let t = text(&buf);
     assert!(t.contains("HELPERS") && !t.contains("COVERAGE ·"), "{t}");
     assert_eq!(
@@ -567,7 +639,13 @@ fn helpers_and_coverage_stack_next_to_events_when_there_is_room() {
         find(&buf, "HELPERS").unwrap().1
     );
     // Three columns keep the stack.
-    let buf = render_layout(&s, LayoutSettings::default(), &HC, 240, 50);
+    let buf = render_layout(
+        &s,
+        LayoutSettings::default(),
+        &[KeyCode::Char('r'), HC[0], HC[1]],
+        240,
+        50,
+    );
     let t = text(&buf);
     assert!(
         find(&buf, "COVERAGE").unwrap().1 > find(&buf, "HELPERS").unwrap().1,
@@ -584,13 +662,13 @@ fn card_columns_start_at_the_configured_widths() {
     };
     // (width, EVENTS and HELPERS share a line, HELPERS and COVERAGE do)
     for (w, layout, events_helpers, helpers_coverage) in [
-        (149, unstacked.clone(), false, false),
-        (150, unstacked.clone(), true, false),
+        (109, unstacked.clone(), false, false),
+        (110, unstacked.clone(), true, false),
         (239, unstacked.clone(), true, false),
         (240, unstacked.clone(), true, true),
         // Stacking needs two columns.
-        (149, LayoutSettings::default(), false, false),
-        (150, LayoutSettings::default(), true, false),
+        (109, LayoutSettings::default(), false, false),
+        (110, LayoutSettings::default(), true, false),
         (
             100,
             LayoutSettings {
@@ -625,7 +703,7 @@ fn card_columns_start_at_the_configured_widths() {
         ),
     ] {
         let stacked = layout.stack_helpers_coverage;
-        let buf = render_layout(&s, layout, &HC, w, 70);
+        let buf = render_layout(&s, layout, &[KeyCode::Char('r'), HC[0], HC[1]], w, 70);
         let t = text(&buf);
         let line = |needle| {
             find(&buf, needle)
@@ -657,14 +735,14 @@ fn compact_layouts_explain_that_panes_need_room() {
     key(&mut state, &s, KeyCode::Char('h'));
     let t = text(&render(&s, &mut state, 100, 12));
     assert!(t.contains("HELPERS needs a larger window"), "{t}");
-    assert!(!t.contains("p e h c"), "{t}");
+    assert!(!t.contains("p e r h c"), "{t}");
 }
 
 #[test]
 fn pane_toggles_show_and_hide_each_pane_and_gaps_stay_marked() {
     let mut s = demo();
     let mut state = UiState::new();
-    let render_text = |state: &mut UiState, s: &Snapshot| text(&render(s, state, 200, 52));
+    let render_text = |state: &mut UiState, s: &Snapshot| text(&render(s, state, 200, 64));
     // HELPERS and COVERAGE are hidden by default, and the footer still
     // marks the coverage gaps.
     let t = render_text(&mut state, &s);
@@ -698,6 +776,7 @@ fn pane_toggles_show_and_hide_each_pane_and_gaps_stay_marked() {
         !t.contains("EVENTS") && !t.contains("scan fixtures started"),
         "{t}"
     );
+    key(&mut state, &s, KeyCode::Char('r'));
     // Only the table is left, and it keeps its place under the bar.
     let all = lines(&render(&s, &mut state, 200, 50));
     assert!(all[3].contains("STATE"), "{}", all.join("\n"));

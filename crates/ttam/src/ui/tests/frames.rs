@@ -1191,7 +1191,11 @@ fn agents_names_its_readers_in_its_frame() {
             let mut named = [false; 3];
             for w in 41..=200 {
                 let all = lines(&render(s, &mut state, w, h));
-                let shown = [t, " R resources "].map(|key| all.iter().any(|l| l.contains(key)));
+                let shown = [
+                    all.iter().any(|l| l.contains(t)),
+                    all.iter()
+                        .any(|l| l.contains(" R resources ") || l.contains(" R all resources ")),
+                ];
                 let case = format!("{filter:?} {timeline} {w}x{h}\n{}", all.join("\n"));
                 // The way to all usage is before R, or in PLAN's frame.
                 let usage = [" U usage ", " U all details "];
@@ -1233,6 +1237,7 @@ fn agents_names_its_readers_in_its_frame() {
     let mut state = UiState::new();
     state.layout.two_columns_width = 40;
     state.layout.three_columns_width = 40;
+    state.shown.resources = false;
     state.layout.stack_helpers_coverage = false;
     key(&mut state, &s, KeyCode::Char('h'));
     key(&mut state, &s, KeyCode::Char('c'));
@@ -1278,7 +1283,7 @@ fn footer_names_the_scroll_keys_only_where_a_page_goes_on() {
 fn footer_turns_plain_before_it_drops_a_key() {
     let s = demo_without_calls();
     let squeeze = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
-    let all = "q quit ↑↓ select / filter p e h c panes E events ? help C 2 gaps";
+    let all = "q quit ↑↓ select / filter p e r h c panes E events ? help C 2 gaps";
     let with_settings = all.replace("? help", "s settings ? help");
     // Plain bold keys keep every key that caps would lose. The pane keys
     // go first, the settings key stays down to 80 columns.
@@ -1538,6 +1543,7 @@ fn bottom_cards_reach_the_footer() {
     }
     // With no matches the events card fills its extra lines with events.
     let mut state = UiState::new();
+    state.shown.resources = false;
     state.filter = "zz".into();
     let t = text(&render(&s, &mut state, 100, 30));
     assert!(event_lines(&t) > EVENTS_DEFAULT, "{t}");
@@ -1652,7 +1658,7 @@ fn a_group_line_keeps_its_usage_in_a_wider_window() {
         for width in 30..=130 {
             let mut state = UiState::new();
             state.timeline = timeline;
-            let frame = lines(&render(&s, &mut state, width, 24));
+            let frame = lines(&render(&s, &mut state, width, 26));
             let shows = |group: &str, what: &str| {
                 let line = frame.iter().find(|l| l.contains('▍') && l.contains(group));
                 line.is_some_and(|line| line.contains(what))
@@ -1706,11 +1712,15 @@ fn a_groups_totals_take_nothing_from_its_line() {
             let group = frame.iter().find(|line| line.contains(&title)).unwrap();
             let totals = group.trim_end_matches([' ', '│']).ends_with('k');
             first = first.or(totals.then_some(width));
-            let ends = frame.iter().filter_map(|line| {
-                let (_, label) = line.split_once(" host ")?;
-                let label = label.split("  ").next()?.trim_end_matches([' ', '│']);
-                Some(end_col(line, label))
-            });
+            let ends = frame
+                .iter()
+                .skip_while(|line| !line.contains("STATE"))
+                .take_while(|line| !line.contains('╰'))
+                .filter_map(|line| {
+                    let (_, label) = line.split_once(" host ")?;
+                    let label = label.split("  ").next()?.trim_end_matches([' ', '│']);
+                    Some(end_col(line, label))
+                });
             let ends: Vec<_> = ends.collect();
             let frame = frame.join("\n");
             assert_eq!(totals, first.is_some(), "{width}\n{frame}");

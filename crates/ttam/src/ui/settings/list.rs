@@ -220,6 +220,10 @@ fn panes() -> impl Iterator<Item = Def> {
     let panes = [
         (Pane::Plan, "PLAN, the account usage."),
         (Pane::Events, "EVENTS, session starts and exits."),
+        (
+            Pane::Resources,
+            "RESOURCES, the processes using the most CPU.",
+        ),
         (Pane::Helpers, "HELPERS, the helper processes."),
         (Pane::Coverage, "COVERAGE notes."),
     ];
@@ -263,7 +267,7 @@ fn layout() -> impl Iterator<Item = Def> {
             "layout.two_columns_width",
             WIDTH,
             |s| SettingValue::Integer(s.layout.two_columns_width.into()),
-            "Terminal columns from which EVENTS, HELPERS and COVERAGE share a row in two columns, \
+            "Terminal columns from which EVENTS, RESOURCES, HELPERS and COVERAGE share a row in two columns, \
              40 to 1000.",
         ),
         Def::new(

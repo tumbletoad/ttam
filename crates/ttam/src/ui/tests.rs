@@ -345,7 +345,10 @@ fn assert_invariants(buf: &Buffer, label: &str, main_view: bool) {
 fn header(buf: &Buffer) -> String {
     lines(buf)
         .into_iter()
-        .find(|line| line.contains("STATE") || line.contains("AGENT"))
+        .find(|line| {
+            line.split_whitespace()
+                .any(|word| matches!(word, "STATE" | "AGENT"))
+        })
         .unwrap_or_default()
 }
 

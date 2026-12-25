@@ -767,7 +767,7 @@ fn worktrees_of_a_repository_read_apart_at_every_width() {
             for width in (85..=175).step_by(2) {
                 let drawn = lines(&render(&s, &mut state, width, 40));
                 let list = drawn.iter().skip_while(|line| !line.contains(heading));
-                let list: Vec<_> = list.collect();
+                let list: Vec<_> = list.take_while(|line| !line.contains('╰')).collect();
                 let at = |word| {
                     let (before, _) = list.first()?.split_once(word)?;
                     Some(before.chars().count())

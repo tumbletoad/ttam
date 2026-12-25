@@ -3,22 +3,22 @@
  │ File  none                                                                 │ 
  │       Demo: changes apply to this session and are never saved.             │ 
  │                                                                            │ 
- │     panes.helpers   false                                                  │ 
+ │     panes.events     true                                                  │ 
+ │       EVENTS, session starts and exits.                                    │ 
+ │     panes.resources  true                                                  │ 
+ │       RESOURCES, the processes using the most CPU.                         │ 
+ │     panes.helpers    false                                                 │ 
  │       HELPERS, the helper processes.                                       │ 
- │     panes.coverage  false                                                  │ 
+ │   ● panes.coverage   true                                                  │ 
+ │       default: false                                                       │ 
  │       COVERAGE notes.                                                      │ 
  │                                                                            │ 
  │ LAYOUT                                                                     │ 
- │ ›   layout.order                   reordering                              │ 
- │       › 1  agents                                                          │ 
- │         2  plan                                                            │ 
- │         3  details                                                         │ 
- │         4  events                                                          │ 
- │         5  helpers                                                         │ 
- │         6  coverage                                                        │ 
+ │ ›   layout.order                                                           │ 
+ │       plan, agents, details, events, resources, helpers, coverage          │ 
  │       Panes from top to bottom.                                            │ 
  │     layout.priority                                                        │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
- │ ↑↓ pick  K J  Shift+↑↓ move  Enter accept  Esc cancel                      │ 
- ╰─────────────────────────────────────────────────────────── 19–33 of 122 ↕ ─╯ 
-   q  quit    Esc  cancel                       ◐ 2 coverage gaps · scan 38 ms  
+ │ Enter reorder  r reset to default  ↑↓ select                               │ 
+ ╰─────────────────────────────────────────────────────────── 17–31 of 120 ↕ ─╯ 
+   q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  

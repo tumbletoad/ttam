@@ -9,6 +9,33 @@ fn resources_text(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> String {
 }
 
 #[test]
+fn dashboard_shows_the_busiest_hosts_even_when_agents_are_filtered() {
+    use KeyCode::*;
+    let s = demo();
+    let mut state = UiState::new();
+    state.filter = "Garden planner".into();
+    let card = resources_text(&s, &mut state, 128, 42);
+    let mut lines = card.lines().skip(1);
+    let header = lines.next().unwrap();
+    assert!(
+        header.contains("CPU↓") && header.contains("MEM") && header.contains("PROCESS"),
+        "{card}"
+    );
+    let first = lines.next().unwrap();
+    assert!(
+        first.contains("23.4%") && first.contains("41230") && first.contains("ttam-ui"),
+        "{card}"
+    );
+    assert_eq!(card.matches("3 threads").count(), 1, "{card}");
+    key(&mut state, &s, Char('r'));
+    assert!(!text(&render(&s, &mut state, 128, 42)).contains("╭ RESOURCES"));
+    key(&mut state, &s, Char('R'));
+    assert!(resources_text(&s, &mut state, 128, 42).contains("PEAK CPU"));
+    key(&mut state, &s, Tab);
+    assert!(resources_text(&s, &mut state, 128, 42).contains("MEM↓"));
+}
+
+#[test]
 fn resources_show_the_agents_behind_a_shared_host_and_follow_their_identity() {
     use KeyCode::*;
     let mut s = demo();
@@ -758,6 +785,7 @@ fn resources_page_over_processes_without_counting_the_header() {
 fn shared_host_numbers_appear_once_and_totals_sum_owners() {
     let s = demo();
     let t = text(&render(&s, &mut UiState::new(), 200, 50));
+    let t = t.split("╭ RESOURCES").next().unwrap();
     assert_eq!(t.matches("340M").count(), 1, "host memory once\n{t}");
     assert_eq!(
         t.matches("↳ 7700").count(),
@@ -818,6 +846,7 @@ fn separate_child_process_resources_are_visible_once() {
         Owned::Own(Some(_))
     ));
     let t = text(&render(&s, &mut UiState::new(), 200, 50));
+    let t = t.split("╭ RESOURCES").next().unwrap();
     assert_eq!(t.matches("181M").count(), 1, "{t}");
     assert!(!t.contains("↳ 9999"), "{t}");
     assert!(format_once(&s).contains("181M"));
@@ -828,6 +857,7 @@ fn separate_child_process_resources_are_visible_once() {
     s.agents.push(sibling);
     assert!(matches!(View::build(&s, "", NOW).owned(child), Owned::Hosted(p) if p == owner));
     let t = text(&render(&s, &mut UiState::new(), 200, 50));
+    let t = t.split("╭ RESOURCES").next().unwrap();
     assert_eq!(t.matches("181M").count(), 1, "{t}");
     assert_eq!(t.matches("↳ 9999").count(), 2, "{t}");
     // Its own host line, under the group's first host.

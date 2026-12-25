@@ -9,7 +9,7 @@
  │                                                   │ ✗ week                      ━━━━━━━━━━ 100% 5d15h │                                                    │ 
  │                                                   │   credits 53,137                                  │                                                    │ 
  ╰───────────────────────────────────────────────────┴───────────────────────────────────────────────────┴──────────────────────────────────── U all details ─╯ 
- ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
  │ STATE           SURFACE      AGENT                     PROJECT               MODEL               CONTEXT                  LAST ACTIVITY       CPU          │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                             │ 
@@ -37,4 +37,4 @@
  │ ⠸ working  4m   T3 Code      Port the tile cache to…   atlas rust-tile-ca…   gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command    ▁▂▃▂▃▂  4.6 │ 
  │ ⠧ working  3m                └─ Reviewer · Review t…                         gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                │ 
  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources · P projects ─╯ 
-   q  quit    ↑↓  select    w  waiting    /  filter    p e h c  panes    E  events    s  settings    ?  help                    C 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  select    w  waiting    /  filter    p e r h c  panes    E  events    s  settings    ?  help                  C 2 coverage gaps · scan 38 ms  

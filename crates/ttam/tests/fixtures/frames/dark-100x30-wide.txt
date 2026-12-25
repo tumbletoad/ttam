@@ -1,5 +1,5 @@
   ◆    agents 14    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
- ╭───────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ ╭ AGENTS ───────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
  │ STATE           AGENT                               CONTEXT                  LAST ACTIVITY     │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │ 
@@ -27,4 +27,4 @@
  │ ⠸ working  4m   Port the tile cache to Rust         ╌╌╌╌╌   96k    ? +4.3k    12s  run_command │ 
  │ ⠧ working  3m   └─ Reviewer · Review the cache e…   ╌╌╌╌╌   32k    ? +1.2k     2s  run_command │ 
  ╰────────────────────────────────────────────── t timeline · U usage · R resources · P projects ─╯ 
-  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  s settings  ? help     C 2 gaps  
+  q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help   C 2 gaps  

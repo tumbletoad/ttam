@@ -10,6 +10,7 @@ use super::{
     kill::{draw_kill, kill_layout},
     panels::draw_panel,
     plan::accounts,
+    resources,
     session::DetailsCard,
     settings,
     state::{Exposure, Panel, UiState, minimum, pane_title},
@@ -249,6 +250,7 @@ fn refusal(pane: Pane, present: bool) -> Option<Vec<String>> {
     match pane {
         _ if present => Some(pane_space_hints(pane, "does not fit at this height")),
         Pane::Plan => Some(vec!["no account usage to show".into()]),
+        Pane::Resources => Some(vec!["no processes to show".into()]),
         Pane::Helpers => Some(vec!["no helper processes right now".into()]),
         _ => None,
     }
@@ -294,15 +296,20 @@ fn draw_dashboard(
     let details = DetailsCard::build(view, state, ctx, at_ms, inner);
     let details_full = details.as_ref().map_or(0, |card| card.height() as u16 + 2);
     let rows = view.rows.len() as u16;
+    let header = if state.timeline { 6 } else { 4 };
+    let processes = (s.resources.len() + s.helpers.len()).min(5) as u16;
     let events = s.events.len().clamp(1, EVENTS_DEFAULT) as u16;
     // A pane with nothing to show takes no room.
     let ranges = Pane::ALL.map(|pane| match pane {
         Pane::Plan => plan.as_ref().map(|_| (plan_height, plan_height)),
-        Pane::Agents if view.agent_rows > 0 => Some((4 + rows.min(6), 4 + rows)),
+        Pane::Agents if view.agent_rows > 0 => {
+            Some(((header + rows.min(6)).min(body.height), header + rows))
+        }
         Pane::Agents => Some((5, 5)),
         Pane::Details => details
             .is_some()
             .then_some((details_full.min(4), details_full)),
+        Pane::Resources => (shown.resources && processes > 0).then_some((1, processes)),
         Pane::Events => shown.events.then_some((1, events)),
         Pane::Helpers => (shown.helpers && !s.helpers.is_empty()).then_some((0, 0)),
         Pane::Coverage => shown.coverage.then_some((0, 0)),
@@ -313,6 +320,7 @@ fn draw_dashboard(
         layout: &layout,
         size: body.as_size(),
         ranges,
+        timeline: state.timeline,
     };
     let sizes = room.sizes();
     state.placed = Some(sizes.map(|size| size.is_some()));
@@ -404,6 +412,7 @@ fn draw_card_row(
                 CardKind::Events(shown) => {
                     draw_events_card(buf, card, view, state, ctx, at_ms, shown)
                 }
+                CardKind::Resources(_) => resources::draw_card(buf, card, view, state, ctx),
                 CardKind::Helpers => {
                     draw_helpers_card(buf, card, view, ctx, state.layout.spacing.into())
                 }

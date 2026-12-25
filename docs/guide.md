@@ -246,10 +246,10 @@ brings them back. On the browser page the timeline is a pane of its own.
   Code, that until then a session wrote more between two collections than TTAM reads back. `—` is a
   row whose output TTAM has not read, or only once, or not in the last hour. A plan limit counts
   input as well, so WROTE hints at which session uses a limit up and does not measure it.
-- **The line above the table** adds up the rows of the sessions, not those of their subagents, and
-  with a filter only those that match. Where there is room, a group's heading line does so for its
-  home. Two sessions that work for the same half hour make an hour of work, so the line also counts
-  the time on the clock: `1+ working` with at least one session at work and `2+ at once` with at
+- **The summary above the table** adds up the matching sessions, excluding subagent rows. Where
+  there is room, each group heading gives the totals for that home. Two sessions that work for the
+  same half hour make an hour of work. When sessions overlap, a separate row shows clock time.
+  `1+ working` counts time with at least one session at work and `2+ at once` counts time with at
   least two. `peak` is the most at once, and a bar shows it for each part of the hour.
 
 TTAM keeps the hour in memory, so it begins anew with TTAM. A session that ends takes its row along,
@@ -313,9 +313,10 @@ Models appear when every line fits with them at your chosen spacing.
 
 ### Resources
 
-`R` lists the hosts and helpers by what they use, the busiest first, whatever the filter of AGENTS.
-A host is a process running one or more agents, so a shared server is one line, with its thread
-count. On narrow screens `h` marks a helper. Tab switches between CPU and resident memory.
+The dashboard shows the busiest processes by CPU when there is room. Press `r` to hide or show
+RESOURCES and `R` to open the full list. Both include hosts and helpers regardless of the AGENTS
+filter. A shared host appears once with its thread count. On narrow screens `h` marks a helper.
+In the full list, Tab switches between CPU and resident memory.
 
 - AGENTS, in a window with room for it, is what the agents of a host do now: `waiting` where one of
   them waits for you, else what the busiest does, so `idle` means that all of them are. Its time
@@ -346,9 +347,10 @@ those it saw longest ago. AGENTS says what the project's agents do now, as in
 
 The session table always shows. Up to 40 columns or 12 lines it fills the window without a
 border. The other panes take room in the order of `layout.priority`: by default the table, PLAN,
-EVENTS, DETAILS, HELPERS and COVERAGE. A pane that does not fit at its smallest is left out; the
-table scrolls, EVENTS shows fewer events and DETAILS is clipped. EVENTS, HELPERS and COVERAGE
-share rows of cards, two columns from 150 terminal columns and three from 240.
+RESOURCES, EVENTS, DETAILS, HELPERS and COVERAGE. A pane that cannot fit at its smallest is left
+out. The table scrolls, RESOURCES and EVENTS show fewer rows and DETAILS is clipped. EVENTS,
+RESOURCES, HELPERS and COVERAGE share rows of cards, two columns from 110 terminal columns and
+three from 240. RESOURCES takes its own row if sharing would leave too little room for names.
 
 Below 20 columns or five lines, TTAM shows a summary. After a resize, wait for the controls
 to reappear before typing. TTAM ignores edits read while the screen was being restored.
@@ -366,7 +368,7 @@ an open confirmation takes the key.
 | `←` `→` | in full DETAILS, move to the previous or next matching session |
 | `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
-| `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
+| `p` `e` `r` `h` `c` | show or hide PLAN, EVENTS, RESOURCES, HELPERS, COVERAGE for this run |
 | `E` | all [events](#events), newest first |
 | `R` | [hosts and helpers](#resources) by CPU or memory |
 | `P` | the last hour's [projects](#projects) |
@@ -749,13 +751,14 @@ bell = false            # true rings the terminal's bell when a session waits fo
 [panes]                # shown at start; AGENTS always shows, DETAILS while a session is selected
 plan = true
 events = true
+resources = true
 helpers = false
 coverage = false
 
 [layout]
-order = ["plan", "agents", "details", "events", "helpers", "coverage"]      # top to bottom
-priority = ["agents", "plan", "events", "details", "helpers", "coverage"]   # kept longest first
-two_columns_width = 150      # terminal columns from which cards share a row in two columns
+order = ["plan", "agents", "details", "events", "resources", "helpers", "coverage"]      # top to bottom
+priority = ["agents", "plan", "resources", "events", "details", "helpers", "coverage"]   # kept longest first
+two_columns_width = 110      # terminal columns from which cards share a row in two columns
 three_columns_width = 240    # and in three
 stack_helpers_coverage = true
 spacing = 1                  # extra spaces in every gap between columns: 0, 1 or 2
@@ -790,8 +793,9 @@ spacing = 1                  # extra spaces in every gap between columns: 0, 1 o
 # homes = { work = "/srv/accounts/grok-work" }
 ```
 
-`order` and `priority` each list all six panes once. The widths are between 40 and 1000, and
-`two_columns_width` is at most `three_columns_width`. `spacing` widens the gaps of the session
+`order` and `priority` each list all seven panes once. Both widths are between 40 and 1000,
+with `two_columns_width` at most `three_columns_width`.
+`spacing` widens the gaps of the session
 table, HELPERS, DETAILS, the top bar and EVENTS. `--interval SECONDS` overrides
 `interval_seconds` for one run, and the pane keys change what shows for the current run only.
 

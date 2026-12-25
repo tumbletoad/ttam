@@ -464,7 +464,7 @@ impl Timeline {
         }
     }
 
-    /// Use the rule under the headings. Each bar lines up with its column
+    /// Each bar lines up with its column
     /// of history, even on a table too narrow for the totals.
     pub(super) fn work_line(&self, before: usize, totals: bool, t: Theme) -> Option<Vec<Seg>> {
         let work = self.working.as_ref()?;
@@ -492,7 +492,7 @@ impl Timeline {
         }
         let gap = before.checked_sub(width_of(&line) + 1)?;
         line.push(dim(" "));
-        line.push(seg("─".repeat(gap), t.s(Role::Rule)));
+        line.push(dim(&" ".repeat(gap)));
         line.extend(work.bars(1, Role::Green, t));
         Some(line)
     }
@@ -816,13 +816,13 @@ mod tests {
         s.agents[0].timeline[1].since_ms -= 1_000;
         let lines = drawn(&s, &mut UiState::new(), 181, 10);
         assert!(
-            lines[0].contains("worked 58m59s · waited 1m01s"),
+            lines[1].contains("worked 58m59s · waited 1m01s"),
             "{}",
-            lines[0]
+            lines[1]
         );
         assert!(row(&s).ends_with("58m59s    1m01s    1.9k"), "{}", row(&s));
         for w in 40..110 {
-            let at = |s: &Snapshot| drawn(s, &mut UiState::new(), w, 10).remove(0);
+            let at = |s: &Snapshot| drawn(s, &mut UiState::new(), w, 10).join("\n");
             let even = at(&minutes);
             let odd = at(&s);
             for word in [
@@ -857,11 +857,11 @@ mod tests {
         );
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
         let lines = drawn(&s, &mut UiState::new(), 181, 10);
-        let summary =
-            "╭ last hour · 1 session worked 24m · waited 15m · wrote 1.9k in 23m · W pauses ─";
-        assert!(lines[0].starts_with(summary), "{}", lines[0]);
+        let summary = "│ last hour · 1 session worked 24m · waited 15m · wrote 1.9k in 23m";
+        assert!(lines[0].contains("W pauses"));
+        assert!(lines[1].starts_with(summary), "{}", lines[1]);
         let heads = "60m            45m            30m            15m         now   WORKED   WAITED   WROTE │";
-        assert!(lines[1].ends_with(heads), "{}", lines[1]);
+        assert!(lines[3].ends_with(heads), "{}", lines[3]);
         assert!(lines[9].starts_with("╰ ▆ working   ◆ waiting   ▁ idle   ? unknown ─"));
     }
 
@@ -909,7 +909,9 @@ mod tests {
                 );
                 shown = labels;
                 let bar = |c: char| super::super::SPARK.contains(&c);
-                let axis: Vec<_> = lines[1].chars().collect();
+                assert!(!chart.contains('─'));
+                assert!(lines[4].trim_matches(['│', ' ']).chars().all(|c| c == '─'));
+                let axis: Vec<_> = lines[3].chars().collect();
                 let start = chart.chars().position(bar).expect("work bars");
                 let end = start + chart.chars().filter(|&ch| bar(ch)).count();
                 assert_eq!(
@@ -945,7 +947,7 @@ mod tests {
             row(&s)
         );
         let lines = drawn(&s, &mut UiState::new(), 181, 10);
-        assert!(lines[0].contains("1 session worked ? · waited ? · wrote "));
+        assert!(lines[1].contains("1 session worked ? · waited ? · wrote "));
     }
 
     /// The table calls a subagent quiet that says nothing for 15 minutes, so
@@ -1001,7 +1003,7 @@ mod tests {
         let mut state = UiState::new();
         state.filter = "cohort".into();
         let lines = drawn(&s, &mut state, 280, 40);
-        let head = &lines[0];
+        let head = &lines[1];
         assert!(head.contains("3 sessions worked 48m"), "{head}");
         assert!(
             lines[2].contains("1+ working 34m · 2+ at once 9m · peak 3"),
@@ -1063,7 +1065,7 @@ mod tests {
         }
         let wrote = |s: &Snapshot| {
             let lines = drawn(s, &mut UiState::new(), 200, 40);
-            let summary = lines[0].split(" · W pauses").next().unwrap();
+            let summary = lines[1].trim_end_matches(['│', ' ']);
             let (_, sum) = summary.split_once("waited 50m").unwrap();
             let cell = |line: &String| {
                 line.trim_end_matches([' ', '│'])
@@ -1141,7 +1143,8 @@ mod tests {
         state.selected_id = Some(s.agents[0].id.clone());
         let lines = drawn(&s, &mut state, 160, 12);
         assert!(lines[0].contains("filter \"ttam-ui\" · "), "{}", lines[0]);
-        assert!(lines[0].contains(" · Esc clears · last hour · 1 session worked "));
+        assert!(lines[0].contains(" · Esc clears"));
+        assert!(lines[1].contains("last hour · 1 session worked "));
         assert!(
             lines
                 .iter()

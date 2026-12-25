@@ -1,5 +1,5 @@
   ◆    agents 14    working 8    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
- ╭───────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ ╭ AGENTS ───────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
  │ STATE           AGENT                               CONTEXT                  LAST ACTIVITY     │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │ 
@@ -27,4 +27,4 @@
  │ ? unknown       Tidy the billing exports            ━━━━━   41k  16%            —              │ 
  │ ▍GROK   1 session                              week  22% 5d     ● 0m                           │ 
  ╰─────────────────────────────── t timeline · U usage · R resources · P projects · 1–24 of 25 ↓ ─╯ 
-  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  s settings  ? help     C 2 gaps  
+  q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help   C 2 gaps  

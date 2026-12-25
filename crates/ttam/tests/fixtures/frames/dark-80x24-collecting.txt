@@ -21,4 +21,4 @@
                                                                                 
                                                                                 
                                                                                 
-   q  quit    /  filter    p e h c  panes    E  events    s  settings    ?  help
+   q  quit   /  filter   p e r h c  panes   E  events   s  settings   ?  help   

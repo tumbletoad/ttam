@@ -1,7 +1,9 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
- ╭ last hour · 12 sessions worked 3h18 · waited 50m ──────╮ 
+ ╭ AGENTS ───────────────────────────────────── W pauses ─╮ 
+ │ last hour · 12 sessions worked 3h18 · waited 50m       │ 
+ │ 2+ working 1h · peak 5  ▅█▆▆█▆▆█▅▆▆▆                   │ 
  │     AGENT               60m      now   WORKED   WAITED │ 
- │ 2+ working 1h · peak 5 ─▅█▆▆█▆▆█▅▆▆▆────────────────── │ 
+ │ ────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 
  │ ○   dev-72              ▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
  │ ‖   notes               ║║║║║║║║║║║║        0        0 │ 
@@ -14,7 +16,5 @@
  │ ▍CODEX · codex-work           week  71%  ○ 3h00        │ 
  │ ?   Old migration pl…   ????????????        ?        ? │ 
  │ ○   Debug Bluetooth…    ▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
- │ ⠹   API documentation   ▆▆▆▆▁▁▆▁▆▁▆▆      39m        0 │ 
- │ ⠦   └─ explorer · Ma…              ▆       5m        0 │ 
- ╰───────────── t hide timeline · U usage · 1–14 of 21 ↓ ─╯ 
+ ╰───────────── t hide timeline · U usage · 1–12 of 21 ↓ ─╯ 
   q quit  ↑↓ select  / filter  E events  ? help   C 2 gaps  
