@@ -1105,6 +1105,27 @@ async function choose(tab, dir) {
   check((await evaluate(tab, DETAILS)) !== null, "one click after the drag still opens DETAILS");
   await evaluate(tab, "getSelection().removeAllRanges()");
   await press(tab, "Escape");
+
+  await tab.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  try {
+    const [x, y, marked] = await evaluate(tab, `(() => {
+      const cell = document.querySelector('[data-row-id="${second}"] .c-agent');
+      cell.scrollIntoView({ block: "center" });
+      const selection = getSelection();
+      selection.selectAllChildren(cell);
+      const box = selection.getRangeAt(0).getBoundingClientRect();
+      return [box.left + box.width / 2, box.top + box.height / 2, !selection.isCollapsed];
+    })()`);
+    const closed = (await evaluate(tab, DETAILS)) === null;
+    await tab.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, id: 1 }] });
+    await tab.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const tapped = await waitFor(tab, 'document.querySelector("#agents [data-chosen]")?.dataset.rowId ?? null', LIVE_MS);
+    check(closed && marked && tapped === second && (await evaluate(tab, DETAILS)) !== null, "one tap on selected text opens DETAILS for that agent");
+  } finally {
+    await tab.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await evaluate(tab, "getSelection().removeAllRanges()");
+  }
+  await press(tab, "Escape");
   await tab.send("Emulation.clearDeviceMetricsOverride");
 }
 

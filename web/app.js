@@ -333,22 +333,15 @@ for (const list of ["projects", "resources"]) {
   });
 }
 
-// A click on selected text can clear it only after the click handler runs.
-// A drag that selects text gives the browser a new range.
-function markedText() {
-  const marked = getSelection();
-  return marked?.rangeCount && !marked.isCollapsed ? marked.getRangeAt(0) : null;
-}
-
-/** @type {Range | null} */
-let beforePress = null;
-addEventListener("pointerdown", () => { beforePress = markedText(); });
+// A tap can replace the selection's range without changing the text.
+// Allow four pixels of movement in a click or tap.
+let pressPoint = { x: 0, y: 0 };
+addEventListener("pointerdown", ({ clientX, clientY }) => { pressPoint = { x: clientX, y: clientY }; });
 
 /** @param {MouseEvent} event */
 function dragged(event) {
   if (event.detail === 0 || !(event.target instanceof Element) || event.target.closest("button")) return false;
-  const marked = markedText();
-  return marked !== null && marked !== beforePress;
+  return getSelection()?.isCollapsed === false && Math.hypot(event.clientX - pressPoint.x, event.clientY - pressPoint.y) > 4;
 }
 
 /** Enter a folder or host, or go back to its row even if it has moved. @param {keyof typeof picked} name @param {string | null} key */
