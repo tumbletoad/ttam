@@ -721,6 +721,66 @@ async function filterByKey(tab, dir) {
       check(none === `${on} | scout working | 0 of 17 | 0 | 0` && back === working && seen && next !== null && next !== back, `${opens} ${keys.join(" ")}: the keys go on in view from the only match once it is none any more (${none}, ${back}, ${seen}, ${next})`);
     });
   }
+  // An empty snapshot can take every row away for a single refresh.
+  const centerLast = () => evaluate(tab, `(() => {
+    const row = [...document.querySelectorAll("#agents [data-row-id]")].at(-1);
+    row.focus();
+    row.scrollIntoView({ block: "center" });
+  })()`);
+  await centerLast();
+  const [last, visible] = await evaluate(tab, stands);
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    check(await evaluate(tab, 'document.activeElement.matches("#agents > .empty")') && (await evaluate(tab, stands))[1], "the no-agents message holds the focus in view");
+    const free = await evaluate(tab, `["Enter", " "].every(key => {
+      const message = document.activeElement;
+      const send = type => message.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }));
+      const down = send("keydown");
+      const up = send("keyup");
+      return down && up;
+    })`);
+    check(free, "an empty table leaves Enter and Space to the browser");
+  });
+  const [returned, showing] = await evaluate(tab, stands);
+  check(last !== null && visible && returned === last && showing, "the last agent gets the focus back in view");
+
+  // Leave the last row below the fold, with room for the empty message.
+  const fold = await evaluate(tab, "Math.floor(document.activeElement.getBoundingClientRect().top + scrollY)");
+  await resize(tab, 320, fold);
+  await evaluate(tab, "window.scrollTo(0, 0)");
+  const [away, inView] = await evaluate(tab, stands);
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    const fits = await evaluate(tab, `(() => {
+      const { top, bottom } = document.querySelector("#agents > .empty").getBoundingClientRect();
+      return top > -1 && bottom < innerHeight + 1 && scrollY === 0;
+    })()`);
+    check(away === last && !inView && fits, "the empty message fits where the last row did not");
+  });
+  check((await evaluate(tab, FOCUSED)) === last && (await evaluate(tab, "scrollY")) === 0, "the last row returns without pulling a reader away from the top");
+
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    await evaluate(tab, 'document.getElementById("help-head").focus({ preventScroll: true })');
+    await click(tab, "#agents > .empty");
+  });
+  check((await evaluate(tab, FOCUSED)) === null, "clicking the empty message does not focus a returning agent");
+
+  await resize(tab, 1366, 768);
+  await evaluate(tab, `(() => {
+    document.querySelector("#agents [data-row-id]").focus({ preventScroll: true });
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  })()`);
+  const [first, seen] = await evaluate(tab, stands);
+  await rewritten(tab, (s) => (s.agents = []), async () => {});
+  const left = await evaluate(tab, "document.documentElement.scrollHeight - innerHeight - scrollY");
+  check(first !== null && !seen && (await evaluate(tab, FOCUSED)) === first && Math.abs(left) < 1, `a reader at the end stays there when the rows return (${left}px left)`);
+  await resize(tab, 390, 844);
+  await centerLast();
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    const start = await evaluate(tab, "scrollY");
+    await evaluate(tab, "window.scrollTo(0, 0)");
+    check(start > 0 && (await evaluate(tab, stands))[1], "scrolling to the top leaves the message in view");
+  });
+  check((await evaluate(tab, FOCUSED)) === last && (await evaluate(tab, "scrollY")) === 0, "a reader who scrolled up while the table was empty stays at the top");
+
   await resize(tab, 1440, 900);
   await onlyMatch();
   await evaluate(tab, `document.getElementById("help-head").focus()`);
