@@ -13,6 +13,7 @@ fn resources_share_a_row_then_open_a_dedicated_view() {
     use KeyCode::*;
     let s = demo();
     let mut state = UiState::new();
+    state.timeline = Some(true);
     for (width, height) in [(120, 30), (120, 40), (160, 40), (240, 60)] {
         let normal = render(&s, &mut state, width, height);
         let frame = text(&normal);

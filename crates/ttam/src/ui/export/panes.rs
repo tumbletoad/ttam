@@ -66,15 +66,22 @@ pub(super) fn history(out: &mut Vec<Scenario>, demo: &Snapshot, now: u64) {
     });
     few.resources
         .retain(|r| few.agents.iter().any(|a| a.owner == r.owner));
-    out.push(Scenario::new("dark-128x42-timeline", few, 128, 42).with(vec![Step::Key(Down)]));
+    out.push(
+        Scenario::new("dark-128x42-timeline", few, 128, 42)
+            .with(vec![Step::Key(Char('t')), Step::Key(Down)]),
+    );
     out.push(Scenario::new("dark-240x50-timeline", demo.clone(), 240, 50));
     for (w, h) in [(160, 40), (100, 24), (60, 20)] {
         out.push(
-            Scenario::new(format!("dark-{w}x{h}-columns"), demo.clone(), w, h)
+            Scenario::new(format!("dark-{w}x{h}-timeline"), demo.clone(), w, h)
                 .with(vec![Step::Key(Char('t'))]),
         );
     }
-    out.push(Scenario::new("mono-120x36-timeline", demo.clone(), 120, 36).palette(Palette::Mono));
+    out.push(
+        Scenario::new("mono-120x36-timeline", demo.clone(), 120, 36)
+            .palette(Palette::Mono)
+            .with(vec![Step::Key(Char('t'))]),
+    );
 }
 
 pub(super) fn account_usage(out: &mut Vec<Scenario>, demo: &Snapshot, now: u64) {

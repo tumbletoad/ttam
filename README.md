@@ -17,15 +17,13 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
 ```text
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00
  ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮
- │ last hour · 12 sessions worked 3h18 · waited 50m            ▁██▄▄█▄▄▁▄█▁▄▄▄▄        t timeline │
- │ 1+ working 1h · 2+ at once 1h · peak 5                      ████████████████          W pauses │
- │ STATE           AGENT                   CONTEXT      LAST   60m          now   WORKED   WAITED │
+ │ STATE           AGENT                       MODEL               CONTEXT      LAST ACTIVITY     │
+ │                                     t timeline   W pauses   P projects   U usage  1–15 of 21 ↓ │
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │
- │ ○ idle          dev-72                   646k  65%    12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │
- │ ‖ suspended     notes                     12k   6%   2h00   ║║║║║║║║║║║║║║║║        0        0 │
- │ ⠦ working 26m   ttam-ui                  182k  18%     3s   ▆▆◆▆▁▆▆▆◆▆▆▆▆▆▆▆      46m      10m │
- │ … quiet         ├─ general-purpose ·…     41k   4%    18m            ▆▆……………       7m        0 │
- │ ▆ working ◆ waiting ❯ shell ✗ failed ▁ idle ║ suspended … quiet ? unknown         1–13 of 21 ↓ │
+ │ ○ idle          dev-72                      opus-5.5·high        646k  65%    12h  Bash        │
+ │ ‖ suspended     notes                       haiku-5.5·low         12k   6%   2h00  Write       │
+ │ ⠦ working 26m   ttam-ui                     opus-5.5·high        182k  18%     3s  Edit        │
+ │ … quiet         ├─ Check resize behaviour   opus-5.5·high         41k   4%    18m  Bash        │
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯
  ╭ RESOURCES ─────────────────────────────────────────────────────────────────────────────────────╮
  │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G                            R open  1–2 of 15 ↓ │
@@ -36,7 +34,7 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
   q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help   C 2 gaps
 ```
 
-Press `t` to hide the timeline and make room for more session columns. Press `R` to explore
+The timeline appears from 180 columns. Press `t` to show or hide it and `R` to explore
 processes in RESOURCES. Try `ttam --demo` with synthetic sessions.
 
 ## Install

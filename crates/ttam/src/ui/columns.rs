@@ -86,11 +86,11 @@ const SHRINK_ORDER: [Shrink; 15] = [
     Shrink::Branches,
     Shrink::Drop(Col::Project),
     Shrink::Drop(Col::Cpu),
-    Shrink::Drop(Col::Model),
     Shrink::ContextDelta,
     Shrink::ContextMeter,
     Shrink::LastTool,
     Shrink::AgentNarrow,
+    Shrink::Drop(Col::Model),
     Shrink::Drop(Col::Context),
     Shrink::StateWord,
     Shrink::Drop(Col::Last),
@@ -410,7 +410,8 @@ impl Content {
                 // wider table gets another column.
                 short => short.max(self.folders.least(PROJECT_MAX)),
             }),
-            Col::Model => (self.model > 0).then_some(self.model.clamp(5, 17)),
+            // Room for a 13-cell model, the separator and a compact effort.
+            Col::Model => (self.model > 0).then_some(self.model.clamp(5, 19)),
             Col::Context => self.has_context.then(|| ctx_width(self.ctx)),
             Col::Last => (last > 0).then_some(last),
             Col::Up => (self.up > 0).then_some(self.up),
@@ -447,6 +448,12 @@ pub(super) fn plan_columns(
 ) -> ColumnPlan {
     let content = Content::measure(view, ctx);
     let mut plan = content.natural(GAP + spacing);
+    // Give a long effort its last few cells only after every column fits.
+    let model = content.model.min(24);
+    let extra = model.saturating_sub(plan.width(Col::Model));
+    if extra > 0 && plan.end() + extra <= inner {
+        plan.resize(Col::Model, model);
+    }
     plan.shrink(inner, &content);
     plan.grow(inner, &content);
     plan.folders = content.folders;

@@ -188,8 +188,8 @@ pub(super) struct UiState {
     pub(super) pauses: pauses::Cursor,
     pub(super) projects: projects::Cursor,
     pub(super) resources: resources::Cursor,
-    /// Whether the table shows what its rows did in the last hour.
-    pub(super) timeline: bool,
+    /// A manual choice lasts through resizes. Otherwise follow the terminal width.
+    pub(super) timeline: Option<bool>,
     /// First visible table row (group rows count).
     pub(super) offset: usize,
     /// Visible table data lines in the last frame.
@@ -277,14 +277,23 @@ impl UiState {
     #[cfg(test)]
     pub(super) fn without_timeline() -> Self {
         Self {
-            timeline: false,
+            timeline: Some(false),
             ..Self::new()
         }
     }
 
+    pub(super) fn shows_timeline(&self) -> bool {
+        self.timeline.unwrap_or_else(|| {
+            self.visible
+                .size
+                .is_some_and(|size| size.width >= Self::TIMELINE_WIDTH)
+        })
+    }
+
+    pub(super) const TIMELINE_WIDTH: u16 = 180;
+
     pub(super) fn with_layout(layout: LayoutSettings) -> Self {
         Self {
-            timeline: true,
             shown: layout.panes,
             layout,
             visible: Visible {
@@ -943,7 +952,7 @@ impl UiState {
             KeyCode::Char('u') => self.request_refresh(keys),
             KeyCode::Char('U') => self.open_panel(Panel::Usage),
             KeyCode::Char('C') => self.open_panel(Panel::Coverage),
-            KeyCode::Char('t') => self.timeline = !self.timeline,
+            KeyCode::Char('t') => self.timeline = Some(!self.shows_timeline()),
             KeyCode::Char('R') => self.open_panel(Panel::Resources(resources::Order::Cpu)),
             KeyCode::Char('P') => self.open_panel(Panel::Projects(projects::Order::Worked)),
             KeyCode::Char('s') => self.open_settings(at_ms),

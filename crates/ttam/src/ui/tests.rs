@@ -74,7 +74,7 @@ const NAMES: [&str; 17] = [
     "ttam-ui",
     "Audit ren",
     "scan fix",
-    "general-pur",
+    "Check res",
     "dev-72",
     "sdk-docs-6f",
     "notes",
@@ -501,6 +501,7 @@ fn render_layout(
     h: u16,
 ) -> Buffer {
     let mut state = UiState::with_layout(layout);
+    state.visible.size = Some(ratatui::layout::Size::new(w, h));
     for &code in keys {
         key(&mut state, snapshot, code);
     }

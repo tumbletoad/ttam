@@ -15,7 +15,7 @@
  │ ○ idle          CLI          dev-72                    ~/Dev                 opus-5.5·high       ━━━━━  646k  65%          12h  Bash                     — │ 
  │ ‖ suspended     CLI          notes                     ~/notes               haiku-5.5·low       ━━━━━   12k   6%         2h00  Write                    — │ 
  │ ⠦ working 26m   T3 Code      ttam-ui                   ttam …/wide-layout    opus-5.5·high       ━━━━━  182k  18% +12k      3s  Edit                     — │ 
- │ … quiet                      ├─ general-purpose · C…                         opus-5.5·high       ━━━━━   41k   4%          18m  Bash                       │ 
+ │ … quiet                      ├─ Check resize behavi…                         opus-5.5·high       ━━━━━   41k   4%          18m  Bash                       │ 
  │ ⠼ working 10m                └─ Explore · Audit ren…                         opus-5.5·high       ━━━━━   64k   6% +3.1k     1s  Read                       │ 
  │ ⠏ working  4m                   └─ scout · scan fix…                         haiku-5.5·low       ━━━━━   18k   9% +900      1s  Grep                       │ 
  │ ◆ approve 12m   SDK          sdk-docs-6f               reference main        sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright…              — │ 

@@ -1,19 +1,19 @@
   ◆    agents 12    working 7    waiting 2    failed 1              ● 08:30:00  
  ╭ AGENTS ────────────────────────────────────────────────────────────────────╮ 
- │ worked 3h18 · waited 50m                    ▁█▄▄█▄▄█▁▄▄▄                   │ 
- │ 1+ working 1h · 2+ at once 1h · peak 5      ████████████                   │ 
- │ STATE           AGENT                LAST   60m      now   WORKED   WAITED │ 
+ │ STATE           AGENT                MODEL               CONTEXT      LAST │ 
+ │                                                                1–9 of 21 ↓ │ 
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m       │ 
- │ ○ idle ╭ KILL ────────────────────────────────────────────────────╮      0 │ 
- │ ‖ susp │ End this agent's process?                                │      0 │ 
- │›⠦ work │                                                          │    10m │ 
- │ … quie │ Agent      ttam-ui                                       │      0 │ 
- │ ⠼ work │ Provider   Claude                                        │      0 │ 
- │ ⠏ work │ Project    ~/.t3/worktrees/ttam/t3-5e1f0c2d              │      0 │ 
- │ ◆ appr │ PID        41230, up 1h12                                │    12m │ 
- │ ◆ answ │ Also ends  3 subagents                                   │    28m │ 
- │ ▍CODEX │ Stop       SIGTERM (graceful)                            │ 00     │ 
- │        │                                                          │ f 21 ↓ │ 
+ │ ○ idle          dev-72               opus-5.5·high        646k  65%    12h │ 
+ │ ‖ susp ╭ KILL ────────────────────────────────────────────────────╮   2h00 │ 
+ │›⠦ work │ End this agent's process?                                │     3s │ 
+ │ … quie │                                                          │    18m │ 
+ │ ⠼ work │ Agent      ttam-ui                                       │     1s │ 
+ │ ⠏ work │ Provider   Claude                                        │     1s │ 
+ │ ◆ appr │ Project    ~/.t3/worktrees/ttam/t3-5e1f0c2d              │    12m │ 
+ │ ◆ answ │ PID        41230, up 1h12                                │      — │ 
+ ╰─────── │ Also ends  3 subagents                                   │ ───────╯ 
+ ╭ EVENTS │ Stop       SIGTERM (graceful)                            │ ───────╮ 
+ │   3m   │                                                          │ ted    │ 
  ╰─────── │  y  kill    any other key  cancel                        │ ───────╯ 
  ╭ RESOUR ╰──────────────────────────────────────────────────────────╯ ───────╮ 
  │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G                1–2 of 15 ↓ │ 

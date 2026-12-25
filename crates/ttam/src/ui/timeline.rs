@@ -599,7 +599,9 @@ pub(super) fn plan_with_hour(
         .filter(|room| *room >= mark + gap + SHORT_NAME + SHORT)
     {
         // The strip also has what a table with all its columns leaves over.
-        let cells = share(room, first).max(SHORT);
+        // Past one cell per minute, restore session columns before
+        // giving the strip more resolution.
+        let cells = share(room, first).clamp(SHORT, 60 + gap + WROTE_W);
         let cells = cells.max(room.saturating_sub(whole.end()));
         plan = plan_columns(view, ctx, room - cells, spacing);
         // The strip waits at its shortest beside WROTE until that has its
@@ -668,7 +670,7 @@ mod tests {
 
     /// The session table alone, with the timeline.
     fn drawn(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> Vec<String> {
-        state.timeline = true;
+        state.timeline = Some(true);
         let area = Rect::new(0, 0, w, h);
         let mut buf = Buffer::empty(area);
         let ctx = export::context(Palette::Dark, LiveUsage::default());
@@ -813,7 +815,7 @@ mod tests {
         let s = snapshot_at(NOW);
         let ctx = export::context(Palette::Dark, LiveUsage::default());
         let mut state = UiState::new();
-        state.timeline = true;
+        state.timeline = Some(true);
         for spacing in 0..=2 {
             state.layout.spacing = spacing;
             let mut header = |width, height| {

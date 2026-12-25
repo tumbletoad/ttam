@@ -1,7 +1,7 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
  ╭ AGENTS ────────────────────────────────────────────────╮ 
- │ work 3h18 · wait 50m    ▁█▄▄█▄▄█▁▄▄▄                   │ 
- │ 2+ working 1h · peak 5  ████████████                   │ 
+ │ STATE           AGENT                CONTEXT      LAST │ 
+ │                                          10–17 of 21 ↕ │ 
  │ ╭ KILL ──────────────────────────────────────────────╮ │ 
  │ │ End this agent's process?                          │ │ 
  │ │                                                    │ │ 
@@ -10,11 +10,11 @@
  │ │ Project    ~/Projects/garden                       │ │ 
  │ │ PID        9001, up 1h20                           │ │ 
  │ │ Also ends  nothing else                            │ │ 
- │ │ Stop       SIGTERM (graceful)                      │ │ 
- ╰ │                                                    │ ╯ 
- ╭ │  y  kill    any other key  cancel                  │ ╮ 
+ ╰ │ Stop       SIGTERM (graceful)                      │ ╯ 
+ ╭ │                                                    │ ╮ 
+ │ │  y  kill    any other key  cancel                  │ │ 
  │ ╰────────────────────────────────────────────────────╯ │ 
- │   CPU↓ SHARE   MEM   RECENT CPU   PID PROCESS          │ 
  │  23.4%   61%  412M ▂▂▃▆▅▄▆█▆▅▄▅ 41230 ttam-ui          │ 
+ │   6.8%   18%  220M      ▁▂▃▂▂▂▂  7801 API documentat…  │ 
  ╰────────────────────────────────────────────────────────╯ 
    y  kill   any other key  cancel                ◐ 2 gaps  

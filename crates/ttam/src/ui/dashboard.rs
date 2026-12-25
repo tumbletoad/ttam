@@ -298,7 +298,7 @@ fn draw_dashboard(
     let details = DetailsCard::build(view, state, ctx, at_ms, inner);
     let details_full = details.as_ref().map_or(0, |card| card.height() as u16 + 2);
     let rows = view.rows.len() as u16;
-    let header = if state.timeline { 6 } else { 4 };
+    let header = if state.shows_timeline() { 6 } else { 4 };
     let processes = (s.resources.len() + s.helpers.len()).clamp(1, 2) as u16;
     let agent_rows = ((u32::from(body.height) * 2 / 5) as u16).max(6);
     let events = s.events.len().clamp(1, EVENTS_DEFAULT) as u16;
@@ -323,7 +323,7 @@ fn draw_dashboard(
         view,
         size: body.as_size(),
         ranges,
-        timeline: state.timeline,
+        timeline: state.shows_timeline(),
     };
     let sizes = room.sizes();
     state.placed = Some(sizes.map(|size| size.is_some()));

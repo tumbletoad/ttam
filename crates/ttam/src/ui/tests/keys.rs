@@ -279,7 +279,7 @@ fn turned_spinners_give_the_frame_of_a_whole_draw() {
             state.shown.plan = false;
             state.shown.resources = false;
             state.shown.events = false;
-            state.timeline = false;
+            state.timeline = Some(false);
             let (first, later) = (NOW + 500, NOW + 800);
             let again = first + SPINNER.len() as u64 * 100;
             let mut screen = Terminal::new(TestBackend::new(w, h)).unwrap();

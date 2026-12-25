@@ -1,0 +1,40 @@
+  ◆    agents 12    working 7    waiting 2    failed 1              ● 08:30:00  
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────╮ 
+ │ STATE           AGENT              MODEL                 CONTEXT      LAST │ 
+ │                               t timeline   W pauses   P projects   U usage │ 
+ │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m       │ 
+ │ ○ idle          dev-72             opus-5.5·high          646k  65%    12h │ 
+ │ ‖ suspended     notes              haiku-5.5·low           12k   6%   2h00 │ 
+ │ ⠦ working 26m   ttam-ui            opus-5.5·high          182k  18%     3s │ 
+ │ … quiet         ├─ Check resize…   opus-5.5·high           41k   4%    18m │ 
+ │ ⠼ working 10m   └─ Audit render…   opus-5.5·high           64k   6%     1s │ 
+ │ ⠏ working  4m      └─ scan fixt…   haiku-5.5·low           18k   9%     1s │ 
+ │ ◆ approve 12m   sdk-docs-6f        sonnet-5.5·med         185k  18%    12m │ 
+ │ ◆ answer  28m   dev-72             opus-5.5·high         ↳ 3812          — │ 
+ │ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ 3h00     │ 
+ │ ? unknown       Old migration p…   gpt-6.1-sol·high          —          1d │ 
+ │ ○ idle          Debug Bluetooth…   gpt-6.1-sol·xhigh       50k  12%   3h57 │ 
+ │ ⠹ working  9m   API documentati…   gpt-6.3-astra·pers.    121k  30%     2s │ 
+ │ ⠦ working  5m   └─ Map endpoints   gpt-6.1-sol·med         33k   8%     4s │ 
+ │ ❯ shell    3m   Release checkli…   gpt-6.1-sol·med        372k  93%     1s │ 
+ │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m       │ 
+ │ ✗ failed        Garden planner     gpt-6.1·med             80k    ?    50m │ 
+ │ ▍ANTIGRAVITY   2 sessions             week · Gemini  30% 6d     ● 0m       │ 
+ │ ○ idle          Fix the flaky u…   gemini-4-pro            58k    ?     6m │ 
+ │ ⠸ working  4m   Port the tile c…   gemini-4-pro            96k    ?    12s │ 
+ │ ⠧ working  3m   └─ Review the c…   gemini-4-flash          32k    ?     2s │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS ────────────────────────────────────────────────────────────────────╮ 
+ │   3m  ▲  Antigravity  gemini-4-flash   Review the cache eviction   started │ 
+ │   4m  ▲  Claude       haiku-5.5·low    scan fixtures               started │ 
+ │   5m  ▲  Codex        gpt-6.1-sol·med  Map endpoints               started │ 
+ │   7m  ▲  Codex        gpt-6.1-sol·med  Release checklist           started │ 
+ │   9m  ▼  Antigravity                   Draft the tile format notes   ended │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ RESOURCES ─────────────────────────────────────────────────────────────────╮ 
+ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G        R open  1–2 of 15 ↓ │ 
+ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS              │ 
+ │  23.4% ━━━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui · T3 Code    │ 
+ │   6.8% ━━━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentation    │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+ q quit  ↑↓ select  w waiting  / filter  E events  s settings  ? help  C 2 gaps 

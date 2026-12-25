@@ -1,12 +1,12 @@
  ◆    agents 12    working 7    waiting 2    failed 1                ● 08:30:00 
- worked 3h18 · waited 50m                        ▁█▄▄█▄▄█▁▄▄▄                   
- 1+ working 1h · 2+ at once 1h · peak 5          ████████████                   
- STATE           AGENT                    LAST   60m      now   WORKED   WAITED 
-              t hide timeline   W pauses   U usage   R resources  13–17 of 21 ↕ 
+ STATE           AGENT                    MODEL               CONTEXT      LAST 
+      t timeline   W pauses   P projects   U usage   R resources  11–17 of 21 ↕ 
  ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ cached 3h00  
- ⠹ working  9m   API documentation          2s   ▆▆▆▆▁▁▆▁▆▁▆▆      39m        0 
- ⠦ working  5m   └─ explorer · Map end…     4s              ▆       5m        0 
- ❯ shell    3m   Release checklist          1s             ▆❯       4m        0 
+ ? unknown       Old migration plan       gpt-6.1-sol·high        —          1d 
+ ○ idle          Debug Bluetooth pairi…   gpt-6.1-sol·xhigh     50k  12%   3h57 
+ ⠹ working  9m   API documentation        gpt-6.1-sol·high     121k  30%     2s 
+ ⠦ working  5m   └─ explorer · Map end…   gpt-6.1-sol·med       33k   8%     4s 
+ ❯ shell    3m   Release checklist        gpt-6.1-sol·med      372k  93%     1s 
  ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m           
-›✗ failed        Garden planner            50m   ▆▆✗✗✗✗✗✗✗✗✗✗      10m        0 
+›✗ failed        Garden planner           gpt-6.1·med           80k    ?    50m 
  q quit  ↑↓ select  w waiting  / filter  Esc clear  E events  ? help   C 2 gaps 
