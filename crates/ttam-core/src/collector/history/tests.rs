@@ -4,6 +4,30 @@ use crate::output::tests::Records;
 use crate::providers::t3_code::T3Code;
 
 #[test]
+fn only_the_live_terminal_keeps_two_hundred_events() {
+    let agents = crate::demo::snapshot().agents;
+    for (terminal, limit) in [(false, 30), (true, 200)] {
+        let mut history = History {
+            terminal,
+            ..History::default()
+        };
+        for tick in 0..=205 {
+            history.observe(
+                &agents[..tick % 2],
+                tick as u64,
+                false,
+                &Held::default(),
+                &Paused::default(),
+            );
+        }
+        let events = history.events();
+        assert_eq!(events.len(), limit);
+        assert_eq!(events[0].at_ms, 205);
+        assert_eq!(events[limit - 1].at_ms, 206 - limit as u64);
+    }
+}
+
+#[test]
 fn a_held_home_keeps_its_rows_without_events_until_it_is_read() {
     let agents = crate::demo::snapshot().agents;
     let row = &agents[0];

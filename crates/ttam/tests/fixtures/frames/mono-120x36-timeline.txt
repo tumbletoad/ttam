@@ -26,11 +26,11 @@
  │ ⠸ working  4m   Port the tile cache to Rust         96k    ?    12s   ▁▁▆▆▆▁▆▁▆▆▆▆▁▁▆▆▁▆      38m        0    5.5k │ 
  │ ⠧ working  3m   └─ Reviewer · Review the cache…     32k    ?     2s                    ▆       3m        0    1.2k │ 
  ╰──────────────────────────────────────────────────────────────────────────────────────── t hide timeline · U usage ─╯ 
- ╭ EVENTS · 18 more ───────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ───────────╮ 
- │   3m ▲ Review the cache eviction        │ │   CPU↓ CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS            │ 
- │   4m ▲ Claude · scan fixtures started   │ │  23.4% ━━──  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui · T3 Code  │ 
- │   5m ▲ Codex · Map endpoints started    │ │   6.8% ━───  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentation  │ 
- │   7m ▲ Release checklist started        │ │   4.6% ━───  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Port the tile ca…  │ 
- │   9m ▼ Draft the tile format notes      │ │   2.1% ━───   5%  290M      ▁▂▁▁▂▁▁      4.0%  5520 sdk-docs-6f · SDK  │ 
- ╰────────────────────────── E all events ─╯ ╰ R focus ───────────────────────────────────────────────── 1–4 of 15 ↓ ─╯ 
+ ╭ EVENTS · 18 more ────────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ──────────╮ 
+ │   3m ▲ Antigravity Review the c… started │ │   CPU↓ CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS           │ 
+ │   4m ▲ Claude      scan fixtures started │ │  23.4% ━━──  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui           │ 
+ │   5m ▲ Codex       Map endpoints started │ │   6.8% ━───  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentati…  │ 
+ │   7m ▲ Codex       Release chec… started │ │   4.6% ━───  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Port the tile c…  │ 
+ │   9m ▼ Antigravity Draft the ti…   ended │ │   2.1% ━───   5%  290M      ▁▂▁▁▂▁▁      4.0%  5520 sdk-docs-6f       │ 
+ ╰─────────────────────────── E all events ─╯ ╰ R focus ──────────────────────────────────────────────── 1–4 of 15 ↓ ─╯ 
   q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help                       C 2 gaps  

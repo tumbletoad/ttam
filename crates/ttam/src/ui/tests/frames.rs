@@ -331,7 +331,7 @@ fn colors_mark_values_by_their_role() {
     assert_eq!(role("100%", "━━━━━━━━━━ 100%"), Some(Role::Red), "100%");
     assert_eq!(role("Draft the tile format", "▼"), Some(Role::Red), "ended");
     assert_eq!(
-        role("scan fixtures started", "Claude"),
+        role("4m  ▲  Claude", "Claude"),
         Some(Role::Provider(Provider::Claude))
     );
     assert_eq!(
@@ -371,7 +371,7 @@ fn ansi_keeps_claude_red_on_the_group_and_plan_only() {
         ("ttam-ui", "▄", "Claude sparkline"),
         ("API documentation", "▂", "Codex sparkline"),
         ("Explore", "Explore", "subagent type"),
-        ("scan fixtures started", "Claude", "event provider"),
+        ("4m  ▲  Claude", "Claude", "event provider"),
     ] {
         let cell = cell_at(&buf, row, needle);
         assert_eq!(cell.fg, Color::Reset, "{what}");

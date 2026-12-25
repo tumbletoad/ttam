@@ -1130,7 +1130,7 @@ fn spacing_widens_every_column_gap_and_the_top_bar() {
         let bar = &all[0];
         let events = all
             .iter()
-            .find(|l| l.contains("scan fixtures started"))
+            .find(|l| l.contains("scan fixtures") && l.contains('▲'))
             .unwrap();
         let helper = all
             .iter()

@@ -78,13 +78,13 @@
  │  50m ✗ Codex · Garden planner failed │ │   0.0%    0%   96M            —         —  4410 helper · Clau…  │ 
  │  52m ◆ Claude · ttam-ui waiting      │ │   0.0%    0%   52M            —         —  7740 helper · Code…  │ 
  │ 1h12 ▲ Claude · ttam-ui started      │ │   0.0%    0%   24M            —         —  7690 helper · Code…  │ 
- │ 1h20 ▲ Garden planner started        │ │                                                                 │ 
- │ 1h30 ▲ API documentation started     │ │                                                                 │ 
- │ 2h00 ‖ Claude · notes suspended      │ │                                                                 │ 
- │ 2h18 ▼ Codex · Nightly import ended  │ │                                                                 │ 
- │ 2h30 ▲ Claude · notes started        │ │                                                                 │ 
- │ 2h40 ▲ Fix the flaky upload test     │ │                                                                 │ 
- │ 4h10 ▲ Debug Bluetooth pairing       │ │                                                                 │ 
- │                                      │ │                                                                 │ 
- ╰──────────────────────────────────────╯ ╰ R focus ────────────────────────────────────────────────────────╯ 
+ │ 1h20 ▲ Garden planner started        │ ╰ R focus ────────────────────────────────────────────────────────╯ 
+ │ 1h30 ▲ API documentation started     │                                                                     
+ │ 2h00 ‖ Claude · notes suspended      │                                                                     
+ │ 2h18 ▼ Codex · Nightly import ended  │                                                                     
+ │ 2h30 ▲ Claude · notes started        │                                                                     
+ │ 2h40 ▲ Fix the flaky upload test     │                                                                     
+ │ 4h10 ▲ Debug Bluetooth pairing       │                                                                     
+ ╰──────────────────────────────────────╯                                                                     
+                                                                                                              
   q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help             C 2 gaps  

@@ -4,7 +4,7 @@ use super::{
     APP_TITLE, EVENTS_DEFAULT, ViewContext,
     arrange::{Arrangement, CardKind, CardRow, Room, Slot, card_height},
     blocks,
-    cards::{draw_coverage_card, draw_events_card, draw_helpers_card},
+    cards::{coverage_lines, draw_coverage_card, draw_events_card, draw_helpers_card},
     footer::draw_footer,
     help::draw_help,
     kill::{draw_kill, kill_layout},
@@ -400,7 +400,7 @@ fn draw_card_row(
     let count = row.columns.len() as u16;
     let gap = 1;
     let free = rect.width.saturating_sub(gap * count.saturating_sub(1));
-    let weights = row.weights();
+    let weights = row.weights(free);
     let parts: u16 = weights.iter().sum();
     let mut cx = rect.x;
     for (index, column) in row.columns.iter().enumerate() {
@@ -410,23 +410,40 @@ fn draw_card_row(
             (u32::from(free) * u32::from(weights[index]) / u32::from(parts)) as u16
         };
         let mut cy = rect.y;
-        for (n, &kind) in column.iter().enumerate() {
-            // The last card in a column reaches the bottom of the row.
-            let ch = if n + 1 == column.len() {
-                (rect.y + rect.height).saturating_sub(cy)
-            } else {
-                card_height(view, kind)
+        // Show processes before wrapping notes. Spend the rest on CPU history.
+        let mut spare = rect.height as usize;
+        for &kind in column {
+            let height = match kind {
+                CardKind::Resources(_) => state.resources.row_count(view).max(1) + 3,
+                _ => card_height(view, kind) as usize,
+            };
+            spare = spare.saturating_sub(height);
+        }
+        let mut free_height = rect.height;
+        let mut notes = Vec::new();
+        if column.contains(&CardKind::Coverage) {
+            notes = coverage_lines(view, ctx, cw.saturating_sub(4) as usize, spare);
+            free_height -= notes.len() as u16 + 2;
+        }
+        if column.contains(&CardKind::Helpers) {
+            free_height -= card_height(view, CardKind::Helpers);
+        }
+        for &kind in column {
+            let mut ch = match kind {
+                CardKind::Resources(_) => free_height,
+                CardKind::Coverage => notes.len() as u16 + 2,
+                _ => card_height(view, kind),
             };
             let card = Rect::new(cx, cy, cw, ch);
             match kind {
                 CardKind::Events(shown) => {
                     draw_events_card(buf, card, view, state, ctx, at_ms, shown)
                 }
-                CardKind::Resources(_) => resources::draw_card(buf, card, view, state, ctx),
+                CardKind::Resources(_) => ch = resources::draw_card(buf, card, view, state, ctx),
                 CardKind::Helpers => {
                     draw_helpers_card(buf, card, view, ctx, state.layout.spacing.into())
                 }
-                CardKind::Coverage => draw_coverage_card(buf, card, view, state, ctx),
+                CardKind::Coverage => draw_coverage_card(buf, card, view, state, ctx, &notes),
             }
             cy += ch;
         }

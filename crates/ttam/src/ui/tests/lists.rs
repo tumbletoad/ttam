@@ -235,19 +235,26 @@ fn matching_event_names_still_identify_the_provider() {
 }
 
 #[test]
-fn events_are_newest_first_labelled_and_expand_to_thirty() {
+fn events_are_newest_first_labelled_and_expand_to_two_hundred() {
     let mut s = demo();
     // Producer order must not matter.
     s.events.reverse();
     let t = text(&render(&s, &mut UiState::new(), 260, 50));
-    let first = t.find("scan fixtures started").unwrap();
-    let second = t.find("Audit renderer parity started").unwrap();
+    let events = t.split_once("╭ EVENTS").unwrap().1;
+    let first = events.find("scan fixtures").unwrap();
+    let second = events.find("Audit renderer parity").unwrap();
     assert!(first < second, "{t}");
-    // The title counts the events the card has no line for.
+    let scan = events
+        .lines()
+        .find(|line| line.contains("scan fixtures"))
+        .unwrap();
+    assert!(
+        scan.contains("Claude") && scan.contains("haiku-5.5·low") && scan.contains("started"),
+        "{scan}"
+    );
     let shown = event_lines(&t);
     assert!(
-        t.contains("Claude · haiku-5.5·low · scan fixtures started")
-            && t.contains(&format!("EVENTS · {} more", s.events.len() - shown)),
+        t.contains(&format!("EVENTS · {} more", s.events.len() - shown)),
         "{t}"
     );
     let once = format_once(&s);
@@ -255,7 +262,7 @@ fn events_are_newest_first_labelled_and_expand_to_thirty() {
         once.find("3m ago").unwrap() < once.find("2h18 ago").unwrap(),
         "{once}"
     );
-    s.events = (0..40)
+    s.events = (0..210)
         .map(|n| LifecycleEvent {
             at_ms: NOW - n * 60_000,
             message: format!("Observed task-{n:02}"),
@@ -271,12 +278,12 @@ fn events_are_newest_first_labelled_and_expand_to_thirty() {
     key(&mut state, &s, KeyCode::Char('E'));
     let t = text(&render(&s, &mut state, 100, 24));
     assert!(
-        t.contains("30 newest first") && t.contains("task-00"),
+        t.contains("200 newest first") && t.contains("task-00"),
         "{t}"
     );
     key(&mut state, &s, KeyCode::End);
     let t = text(&render(&s, &mut state, 100, 24));
-    assert!(t.contains("task-29") && !t.contains("task-30"), "{t}");
+    assert!(t.contains("task-199") && !t.contains("task-200"), "{t}");
     // e does not close the full view; E does.
     assert_eq!(
         key(&mut state, &s, KeyCode::Char('e')),

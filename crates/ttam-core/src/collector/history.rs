@@ -509,6 +509,9 @@ pub(crate) struct History {
     /// wrote has gone on to one above it.
     ended: Vec<(String, Seen)>,
     events: VecDeque<Event>,
+    /// Only the interactive terminal keeps a longer scrollback. Machine
+    /// snapshots and the browser keep the published limit of 30.
+    pub(super) terminal: bool,
     /// See [`Snapshot::calls`].
     calls: u64,
 }
@@ -647,7 +650,11 @@ impl History {
             let event = seen.event(id, EventKind::Ended, at_ms);
             self.events.push_front(event);
         }
-        self.events.truncate(30);
+        self.events.truncate(if self.terminal {
+            super::TERMINAL_EVENTS
+        } else {
+            30
+        });
         self.end(gone, at_ms);
         self.rows = Some(current);
     }

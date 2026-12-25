@@ -32,11 +32,11 @@
  │ uptime    1h12                            project   ~/.t3/worktrees/ttam/t3-5e1…    note      Synthetic demo row.          │ 
  │ evidence  exact process start identit…    branch    feature/wide-layout                                                    │ 
  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
- ╭ EVENTS · 18 more ──────────────────────────╮ ╭ RESOURCES · all 3 hosts + 5 helpers · CPU 31.4% · MEM 1.6G ─────────────────╮ 
- │   3m ▲ Review the cache eviction started   │ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS               │ 
- │   4m ▲ Claude · scan fixtures started      │ │  23.4% ━━━━━━  75%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui · T3 Code     │ 
- │   5m ▲ Codex · Map endpoints started       │ │   6.8% ━━━━━━  22%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentation     │ 
- │   7m ▲ Codex · Release checklist started   │ │   1.2% ━━━━━━   4%  340M        ▁▁▂▁▁      3.9%  7700 2 threads             │ 
- │   9m ▼ Draft the tile format notes ended   │ │   0.0% ━━━━━━   0%  260M            —         —  7802 helper · Codex app…   │ 
- ╰───────────────────────────── E all events ─╯ ╰ R focus ─────────────────────────────────────────────────────── 1–4 of 8 ↓ ─╯ 
+ ╭ EVENTS · 18 more ────────────────────────────────╮ ╭ RESOURCES · all 3 hosts + 5 helpers · CPU 31.4% · MEM 1.6G ───────────╮ 
+ │   3m ▲ Antigravity Review the cache evi… started │ │   CPU↓ CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS           │ 
+ │   4m ▲ Claude      scan fixtures         started │ │  23.4% ━━━━  75%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui           │ 
+ │   5m ▲ Codex       Map endpoints         started │ │   6.8% ━━━━  22%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentati…  │ 
+ │   7m ▲ Codex       Release checklist     started │ │   1.2% ━━━━   4%  340M        ▁▁▂▁▁      3.9%  7700 2 threads         │ 
+ │   9m ▼ Antigravity Draft the tile forma…   ended │ │   0.0% ━━━━   0%  260M            —         —  7802 helper · Codex…   │ 
+ ╰─────────────────────────────────── E all events ─╯ ╰ R focus ───────────────────────────────────────────────── 1–4 of 8 ↓ ─╯ 
   q quit  ↑↓ select  / filter  Esc clear  Enter open  x kill  p e r h c panes  E events  s settings  ? help           C 2 gaps  
