@@ -448,7 +448,7 @@ impl Machine {
             &self.reader_homes(),
             &mut crate::homes::Looks::default(),
             &mut sign_ins,
-            AccountUsageCollector::with_cache_home(None),
+            AccountUsageCollector::new(),
             Some(service),
             self.absent(),
             &clock,

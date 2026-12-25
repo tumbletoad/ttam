@@ -553,7 +553,7 @@ mod tests {
         assert!(
             result.diagnostics[0]
                 .message
-                .contains("coverage is incomplete")
+                .contains("sessions can be missing")
         );
     }
 

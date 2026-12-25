@@ -200,7 +200,7 @@ fn a_claude_home_its_own_settings_override_shows_no_account() {
     };
     exported(now_ms());
     let homes = PerProvider::claude_codex(vec![default.clone(), other.clone()], Vec::new());
-    let mut collector = AccountUsageCollector::with_cache_home(None);
+    let mut collector = AccountUsageCollector::new();
     let mut sign_ins = sign_ins(temp.path());
     let mut rows = || {
         let (mut rows, diagnostics) = collector.rows(&mut sign_ins, &homes);
@@ -271,7 +271,7 @@ fn a_claude_home_whose_settings_cannot_be_read_keeps_its_reading_but_not_live() 
     claude_fixture(temp.path(), "synthetic-current", 12.0);
     let default = home(temp.path(), ".claude");
     let homes = PerProvider::claude_codex(vec![default.clone()], Vec::new());
-    let mut collector = AccountUsageCollector::with_cache_home(None);
+    let mut collector = AccountUsageCollector::new();
     let mut sign_ins = sign_ins(temp.path());
     let first = collector.rows(&mut sign_ins, &homes).0.remove(0);
     crate::claude_settings::tests::save(&default.path, "{");

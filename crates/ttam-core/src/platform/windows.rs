@@ -1003,25 +1003,19 @@ pub(super) fn codex_owners(
         Ok(path) => path,
         Err(error) => {
             result.unchecked_owners.extend(candidates);
-            result.diagnostics.push(query_error(
-                "Writer resource directory could not be resolved",
-                &error,
-            ));
+            result.diagnostics.push(locks_unread(&error));
             return result;
         }
     };
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            result.diagnostics.push(Diagnostic::info("codex ownership", "No per-thread writer resource directory is present; Windows legacy rollout ownership is not available."));
+            result.diagnostics.push(Diagnostic::info("codex ownership", "TTAM finds no sessions in a Codex home: it has no folder that says which process holds them."));
             return result;
         }
         Err(error) => {
             result.unchecked_owners.extend(candidates);
-            result.diagnostics.push(query_error(
-                "Writer resource directory could not be read",
-                &error,
-            ));
+            result.diagnostics.push(locks_unread(&error));
             return result;
         }
     };
@@ -1090,22 +1084,23 @@ pub(super) fn codex_owners(
         result.diagnostics.push(Diagnostic::warning(
             "codex ownership",
             format!(
-                "{} native writer resource queries failed; ownership coverage is incomplete ({failure}).",
+                "Codex sessions can be missing: {} checks of which process holds a writer lock failed ({failure}).",
                 found.failed
             ),
         ));
     }
-    if directory_errors > 0 || found.unverified > 0 {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("{directory_errors} resource entries and {} process identity reads were inaccessible; ownership coverage is incomplete.", found.unverified)));
+    let unread = directory_errors + found.unverified;
+    if unread > 0 {
+        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("Codex sessions can be missing: TTAM could not read {unread} files or processes that can tell of them.")));
     }
     if limited {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("Writer resource discovery reached its limit of {MAX_DIRECTORY_ENTRIES} directory entries; coverage is incomplete.")));
+        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("Codex sessions can be missing: the folder that says which process holds them has more than {MAX_DIRECTORY_ENTRIES} entries.")));
     }
     if !all {
         result.diagnostics.push(Diagnostic::warning(
             "codex ownership",
             format!(
-                "{} writer locks exceed the limit of {limit} per pass. Checks rotate. TTAM cannot end any Codex process until one pass can check them all.",
+                "Codex sessions can be missing for a while: TTAM found {} writer locks in a home, and checks {limit} in each scan. It cannot end a Codex process until one scan checks them all.",
                 sessions.len()
             ),
         ));
@@ -1113,10 +1108,13 @@ pub(super) fn codex_owners(
     result
 }
 
-fn query_error(message: &str, error: &io::Error) -> Diagnostic {
+fn locks_unread(error: &io::Error) -> Diagnostic {
+    let why = os_error_text(error);
     Diagnostic::warning(
         "codex ownership",
-        format!("{message} ({}).", os_error_text(error)),
+        format!(
+            "Codex sessions can be missing: the folder that says which process holds them could not be read ({why})."
+        ),
     )
 }
 
@@ -1400,7 +1398,7 @@ mod tests {
     #[test]
     fn diagnostics_do_not_format_path_bearing_os_errors() {
         let error = io::Error::new(io::ErrorKind::PermissionDenied, "secret/path and argument");
-        let diagnostic = query_error("Resource query failed", &error);
+        let diagnostic = locks_unread(&error);
         assert!(!diagnostic.message.contains("secret"));
         assert!(diagnostic.message.contains("PermissionDenied"));
     }

@@ -403,9 +403,7 @@ fn a_gone_default_claude_home_is_not_read_and_its_report_is_incomplete() {
         &PerProvider::claude_codex(vec![default.clone()], Vec::new()),
         &mut Looks::default(),
         &mut SignIns::new(Some(temp.path().into()), None),
-        crate::account_usage::AccountUsageCollector::with_cache_home(Some(
-            temp.path().join("cache"),
-        )),
+        crate::account_usage::AccountUsageCollector::new(),
         Some(service),
         Vec::new(),
         &crate::model::Moment::now,
@@ -463,14 +461,11 @@ fn an_explicitly_selected_default_claude_home_is_known_by_the_account_file_insid
             .map(|r| r.resolve(now_ms()))
             .collect()
     };
-    // `XDG_CACHE_HOME` moves the export out of this fixture.
-    if std::env::var_os("XDG_CACHE_HOME").is_none() {
-        let unset = read(&mut SignIns::new(Some(temp.path().into()), None));
-        assert_eq!(
-            unset[0].own(WindowKind::Session).unwrap().used_percent,
-            81.0
-        );
-    }
+    let unset = read(&mut SignIns::new(Some(temp.path().into()), None));
+    assert_eq!(
+        unset[0].own(WindowKind::Session).unwrap().used_percent,
+        81.0
+    );
     let mut service = service(vec![default.clone()], "claude-success");
     service.sign_ins = SignIns::new(Some(temp.path().into()), Some(default.path.clone()));
     let passive = read(&mut service.sign_ins);

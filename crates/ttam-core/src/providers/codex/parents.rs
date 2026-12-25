@@ -62,7 +62,7 @@ pub(super) fn link(threads: &mut [Thread], diagnostics: &mut Diagnostics) -> Unl
             Parent::Unchecked => {
                 agent
                     .notes
-                    .push("Parent thread could not be checked this cycle.".into());
+                    .push("TTAM cannot tell whether another session started it.".into());
                 unlinked.unchecked.push(agent.id.clone());
             }
             Parent::Of(parent)
@@ -70,22 +70,25 @@ pub(super) fn link(threads: &mut [Thread], diagnostics: &mut Diagnostics) -> Unl
                     || parent == session
                     || has_cycle(session, &parents) =>
             {
-                agent
-                    .notes
-                    .push("Invalid or cyclic parent metadata ignored.".into());
+                agent.notes.push(
+                    "TTAM could not verify the parent that Codex names for it, so it shows without one."
+                        .into(),
+                );
                 diagnostics.warn(
                     "parent-cycle",
-                    "Invalid or cyclic Codex parent metadata was ignored.",
+                    "A session shows without its parent: TTAM could not verify the one that Codex names.",
                 );
                 unlinked.unobserved.push(agent.id.clone());
             }
-            Parent::Of(parent) => match rows.get(parent.as_str()) {
-                Some(row) => agent.parent_id = Some(row.clone()),
-                None => {
-                    agent.notes.push("Parent is not among the collected live sessions in this home; shown as a root.".into());
-                    unlinked.unobserved.push(agent.id.clone());
+            Parent::Of(parent) => {
+                match rows.get(parent.as_str()) {
+                    Some(row) => agent.parent_id = Some(row.clone()),
+                    None => {
+                        agent.notes.push("TTAM shows no row for its parent in this home, so it shows without one.".into());
+                        unlinked.unobserved.push(agent.id.clone());
+                    }
                 }
-            },
+            }
         }
     }
     unlinked
