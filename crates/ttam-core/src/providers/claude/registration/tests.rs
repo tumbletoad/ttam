@@ -827,17 +827,19 @@ fn stale_registrations_and_unidentified_clis_are_explained_not_shown() {
     assert_eq!(process.process, Some(f.process.key));
 }
 
-/// Two Claude homes can have the same trouble, so a note names its home.
+/// Two Claude homes can have the same trouble, so a note names its home and
+/// neither stands in for the other.
 #[test]
 fn a_note_names_the_home_it_is_about() {
+    let mut snapshot = crate::model::Snapshot::empty();
     for label in ["claude", "work"] {
         let mut f = Fixture::new();
         f.home.label = label.into();
         register(&f, json!({"pid":"not a number"}));
-        let notes = f.collect(&mut ClaudeCollector::new()).diagnostics;
-        let [note] = &notes[..] else {
-            panic!("{notes:?}");
-        };
-        assert_eq!(note.source, format!("claude:{label}"));
+        let mut result = f.collect(&mut ClaudeCollector::new());
+        snapshot.diagnostics.append(&mut result.diagnostics);
     }
+    crate::collector::settle_order(&mut snapshot);
+    let sources = snapshot.diagnostics.iter().map(|note| note.source.as_str());
+    assert_eq!(Vec::from_iter(sources), ["claude:claude", "claude:work"]);
 }
