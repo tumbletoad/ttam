@@ -724,6 +724,12 @@ fn the_latest_tool_is_found_behind_the_sample_or_is_missing() {
         ),
         (long.clone() + &compaction + &reply, "Bash", false),
         (compaction.clone() + &long + &reply, "Bash", false),
+        (compaction.clone() + &long + &copy, "Bash", false),
+        (
+            boundary(3300, 9_000) + &copy + &compaction + &long,
+            "Bash",
+            false,
+        ),
         (copied.clone() + &long, "Bash", false),
         (copied.clone() + &long + &reply, "Bash", false),
         (
