@@ -794,14 +794,13 @@ impl Agents {
     }
 }
 
-/// Return the height used so that the next card can start immediately below.
 pub(super) fn draw_card(
     buf: &mut Buffer,
-    mut rect: Rect,
+    rect: Rect,
     view: &View<'_>,
     state: &mut UiState,
     ctx: &ViewContext,
-) -> u16 {
+) {
     let t = ctx.theme;
     let focus = state.panel.resource_order();
     let order = focus.unwrap_or(Order::Cpu);
@@ -813,7 +812,7 @@ pub(super) fn draw_card(
     let host = cursor.open_host(view);
     if let (Some((usage, rows)), Some(agents)) = (host, &mut cursor.agents) {
         agents.draw(buf, rect, &rows, usage, ctx);
-        return rect.height;
+        return;
     }
     cursor.back();
     let mut rows = processes(view);
@@ -838,7 +837,7 @@ pub(super) fn draw_card(
             &mut state.panel_scroll,
             t,
         );
-        return rect.height;
+        return;
     }
     let table = Table::new(&rows, order, width, ctx);
     let graph = table
@@ -862,10 +861,12 @@ pub(super) fn draw_card(
         ((available / rows.len()).max(1), 0)
     };
     let stride = height + rule;
-    let used = 3 + rows.len() * stride - rule;
-    if focus.is_none() {
-        rect.height = used.min(rect.height as usize) as u16;
-    }
+    // Give taller graphs up to one extra line of separation each.
+    let gaps = if rule > 0 {
+        (available + rule - rows.len() * stride).min(rows.len() - 1)
+    } else {
+        0
+    };
     let mut title = card_title(t, "RESOURCES", None);
     // A short window puts the page number on this line. Reserve the
     // longest page even at the top so scrolling keeps the same totals.
@@ -906,8 +907,8 @@ pub(super) fn draw_card(
     );
     for (row, p) in rows[win.start..win.end].iter().enumerate() {
         let line = table.line(Some(p), ctx);
-        let start = area.y + (row * stride) as u16;
-        let y = start + (height / 2) as u16;
+        let start = area.y + (row * stride + row.min(gaps)) as u16;
+        let y = start + (height - 1) as u16;
         if row > 0 && rule > 0 {
             buf.set_string(area.x, start - 1, "─".repeat(width), t.s(Role::Track));
         }
@@ -935,5 +936,4 @@ pub(super) fn draw_card(
             mark_picked(buf, rect, area, y, table.columns[0].1, t);
         }
     }
-    rect.height
 }

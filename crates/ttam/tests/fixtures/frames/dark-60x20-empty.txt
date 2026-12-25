@@ -15,6 +15,6 @@
  │   0.0%           —   96M 4410 helper · Claude CLI      │ 
  │   0.0%           —   52M 7740 helper · Codex node la…  │ 
  │   0.0%           —   24M 7690 helper · Codex daemon…   │ 
+ │                                                        │ 
  ╰ R focus ───────────────────────────────────────────────╯ 
-                                                            
   q quit  / filter  E events  s settings  ? help         ✓  

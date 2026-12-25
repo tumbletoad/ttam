@@ -208,7 +208,7 @@ fn dashboard_events(
     let name = widest(|r| tw(&r.label));
     let fixed = ages + 1 + provider + action;
     let gaps = 2 + usize::from(provider > 0);
-    if width < fixed + gaps + name.min(12) {
+    if width < 48 || width < fixed + gaps + name.min(24) {
         return event_segs(events, at_ms, t, spacing, width)
             .into_iter()
             .map(|s| Line::from(fit(s, width, Align::Left)))

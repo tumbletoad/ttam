@@ -18,12 +18,13 @@ own, and how each provider behaves, as observed, is in the [design notes](design
 
 ### Panes
 
-The dashboard starts with PLAN (account usage), AGENTS (the session table), EVENTS and
-RESOURCES. DETAILS appears when you select a session. Nothing is selected at start. HELPERS lists processes that are not
-sessions, such as servers, TTAM's own usage queries and the [T3 Code threads](#t3-code-threads)
-that wait for their delegates. COVERAGE lists what TTAM could not read or check. The footer marks
-gaps even when the pane is hidden. Press `C` to read every note in full, with gaps first. The list
-updates with each collection. Use the arrow keys to scroll and `C` or Esc to return.
+The dashboard starts with PLAN (account usage), AGENTS (the session table), EVENTS and RESOURCES.
+DETAILS appears when you select a session. Nothing is selected at start. HELPERS lists processes
+that are not sessions, such as servers, TTAM's own usage queries and the [T3 Code
+threads](#t3-code-threads) that wait for their delegates. COVERAGE lists what TTAM could not read
+or check. The footer marks gaps even when the pane is hidden. Press `C` to read every note in
+full, with gaps first. The list updates with each collection. Use the arrow keys to scroll and
+`C` or Esc to return.
 
 The top bar marks old counts with `stale` once the last scan is more than three collection
 intervals and more than three seconds old. In very little space it can use `!` instead.
@@ -305,12 +306,13 @@ terminal. Errors and suspensions add nothing here.
 
 ### Events
 
-The live terminal keeps the latest 200 events in memory. Press `E` to browse them, newest first. `▲` marks a start, `▼` an end, `◆` a wait for you, `✗`
-a turn that failed and `‖` a suspension. A session that was open before TTAM has no line until
-something changes. One that TTAM first sees later, and that already waits, failed or is suspended,
-has at most its start. A narrow line can leave out the provider and, if space is tighter, show just
-the mark and the session name. A short provider label stays when it helps tell similar names apart.
-Models appear when every line fits with them at your chosen spacing.
+The live terminal keeps the latest 200 events in memory. Press `E` to browse them, newest first.
+`▲` marks a start, `▼` an end, `◆` a wait for you, `✗` a turn that failed and `‖` a suspension. A
+session that was open before TTAM has no line until something changes. One that TTAM first sees
+later, and that already waits, failed or is suspended, has at most its start. A narrow line can
+leave out the provider and, if space is tighter, show just the mark and the session name. A short
+provider label stays when it helps tell similar names apart. Models appear when every line fits
+with them at your chosen spacing.
 
 ### Resources
 

@@ -429,7 +429,8 @@ fn draw_card_row(
             free_height -= card_height(view, CardKind::Helpers);
         }
         for &kind in column {
-            let mut ch = match kind {
+            let ch = match kind {
+                CardKind::Events(_) => rect.height,
                 CardKind::Resources(_) => free_height,
                 CardKind::Coverage => notes.len() as u16 + 2,
                 _ => card_height(view, kind),
@@ -439,7 +440,7 @@ fn draw_card_row(
                 CardKind::Events(shown) => {
                     draw_events_card(buf, card, view, state, ctx, at_ms, shown)
                 }
-                CardKind::Resources(_) => ch = resources::draw_card(buf, card, view, state, ctx),
+                CardKind::Resources(_) => resources::draw_card(buf, card, view, state, ctx),
                 CardKind::Helpers => {
                     draw_helpers_card(buf, card, view, ctx, state.layout.spacing.into())
                 }

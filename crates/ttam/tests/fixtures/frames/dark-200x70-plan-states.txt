@@ -64,7 +64,7 @@
  │  50m  ✗  Codex        gpt-6.1·med       Garden planner                  failed │ │   0.0%  ━━━━━━   0%    96M             —          —   4410                  Claude       helper · Claude CLI    │ 
  │  52m  ◆  Claude       opus-5.5·high     ttam-ui                        waiting │ │   0.0%  ━━━━━━   0%    52M             —          —   7740                  Codex        helper · Codex node…   │ 
  │ 1h12  ▲  Claude       opus-5.5·high     ttam-ui                        started │ │   0.0%  ━━━━━━   0%    24M             —          —   7690                  Codex        helper · Codex daemo…  │ 
- │ 1h20  ▲  Codex        gpt-6.1·med       Garden planner                 started │ ╰ R focus ────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- │ 1h30  ▲  Codex        gpt-6.1-sol·high  API documentation              started │                                                                                                                     
- ╰───────────────────────────────────────────────────────────────── E all events ─╯                                                                                                                     
+ │ 1h20  ▲  Codex        gpt-6.1·med       Garden planner                 started │ │                                                                                                                 │ 
+ │ 1h30  ▲  Codex        gpt-6.1-sol·high  API documentation              started │ │                                                                                                                 │ 
+ ╰───────────────────────────────────────────────────────────────── E all events ─╯ ╰ R focus ────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    ↑↓  select    w  waiting    /  filter    p e r h c  panes    E  events    s  settings    ?  help                                                          C 2 coverage gaps · scan 38 ms  

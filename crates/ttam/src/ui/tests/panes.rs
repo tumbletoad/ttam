@@ -575,6 +575,36 @@ fn events_fill_the_left_column_and_keep_names_and_actions_aligned() {
 }
 
 #[test]
+fn laptop_widths_favor_complete_event_names_over_padding() {
+    for w in [120, 128] {
+        let frame = text(&render(&demo(), &mut UiState::new(), w, 30));
+        let (_, events) = frame.split_once("╭ EVENTS").unwrap();
+        assert!(
+            events.contains("Review the cache eviction")
+                && events.contains("Release checklist started"),
+            "{frame}"
+        );
+    }
+}
+
+#[test]
+fn events_and_resources_reach_the_same_bottom_border() {
+    let mut s = demo();
+    for count in [s.events.len(), 1] {
+        s.events.truncate(count);
+        for (w, h) in [(240, 60), (208, 78)] {
+            let buf = render(&s, &mut UiState::new(), w, h);
+            assert_eq!(
+                lines(&buf)[h as usize - 2].matches('╰').count(),
+                2,
+                "{}",
+                text(&buf)
+            );
+        }
+    }
+}
+
+#[test]
 fn the_process_graph_grows_only_after_every_process_fits() {
     let mut s = demo();
     s.resources.truncate(4);
@@ -584,6 +614,7 @@ fn the_process_graph_grows_only_after_every_process_fits() {
     let buf = render_layout(&s, LayoutSettings::default(), &HC, 208, 90);
     let frame = text(&buf);
     let (x, y) = find(&buf, "RECENT CPU").unwrap();
+    assert!(lines(&buf)[y + 4].contains("23.4%"), "{frame}");
     // The highest reading fills all four lines of the first graph.
     assert!(
         (x - 2..x + 10)
