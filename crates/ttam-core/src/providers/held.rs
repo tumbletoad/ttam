@@ -57,11 +57,6 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// The source of the notes on `home`.
-    fn source(&self, home: &Home) -> String {
-        format!("{}:{}", self.provider.id(), home.label)
-    }
-
     /// The note on files whose holder was not found but may have been missed.
     fn missed(&self, found: &FileOwners) -> Option<String> {
         let open = found.answers.iter().filter(|a| a.held().is_none()).count();
@@ -256,7 +251,7 @@ impl<P: HeldProvider> HeldCollector<P> {
             .filter(|p| crate::platform::provider_for_process(p) == Some(P::LAYOUT.provider))
             .collect();
         let sessions = self.homes.entry(home.path.clone()).or_default();
-        P::find(sessions, home, &P::LAYOUT.source(home), &own, ask)
+        P::find(sessions, home, &home.source(P::LAYOUT.provider), &own, ask)
     }
 
     /// The rows of the home's live sessions, each shown through the first
@@ -275,7 +270,7 @@ impl<P: HeldProvider> HeldCollector<P> {
             ..
         } = P::LAYOUT;
         let mut out = ProviderResult::default();
-        let source = P::LAYOUT.source(home);
+        let source = home.source(P::LAYOUT.provider);
         let home_id = home.id(provider);
         let live: HashMap<ProcessKey, &ProcessInfo> =
             processes.iter().map(|p| (p.key, p)).collect();

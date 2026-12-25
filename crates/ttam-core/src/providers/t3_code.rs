@@ -158,7 +158,7 @@ impl T3Code {
             Err(None) => {
                 self.last = None;
                 diagnostics.push(Diagnostic::info(
-                    "t3 code",
+                    "T3 Code",
                     format!(
                         "T3 Code's thread state was not found in its default folder. {NO_WAIT}"
                     ),
@@ -182,7 +182,7 @@ impl T3Code {
                         GRACE.as_secs()
                     )
                 };
-                diagnostics.push(Diagnostic::info("t3 code", note));
+                diagnostics.push(Diagnostic::info("T3 Code", note));
             }
         }
         let Some(last) = &self.last else {
@@ -198,7 +198,7 @@ impl T3Code {
         );
         if unhosted {
             diagnostics.push(Diagnostic::info(
-                "t3 code",
+                "T3 Code",
                 "A delegate could not be tied to a T3 Code process. It does not count towards its thread's wait.",
             ));
         }

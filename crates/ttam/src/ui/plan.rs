@@ -42,7 +42,7 @@ fn home_name(provider: Provider, label: &str) -> String {
 
 /// A diagnostic's source as the views name it: a home's source
 /// (`codex:codex-work`) by the home's name.
-pub(super) fn source_name(source: &str) -> String {
+pub(crate) fn source_name(source: &str) -> String {
     source
         .split_once(':')
         .and_then(|(id, label)| Some(home_name(Provider::from_id(id)?, label)))

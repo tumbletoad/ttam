@@ -9,6 +9,8 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+/// The source of its notes.
+const SOURCE: &str = "Claude Code status line";
 const FILE_BYTES: usize = 64 * 1024;
 const READ_BYTES: usize = 512 * 1024;
 pub(crate) const FILES: usize = 64;
@@ -82,12 +84,12 @@ fn read_export(directory: &Path, at_ms: u64) -> (Vec<StatuslineReading>, Vec<Dia
     match fs::symlink_metadata(directory) {
         Ok(meta) if meta.file_type().is_dir() => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            diagnostics.push(Diagnostic::info("claude-statusline", "Claude statusline cache directory is absent; live limits and session context capacity may be unavailable."));
+            diagnostics.push(Diagnostic::info(SOURCE, "Claude statusline cache directory is absent; live limits and session context capacity may be unavailable."));
             return (Vec::new(), diagnostics);
         }
         _ => {
             diagnostics.push(Diagnostic::warning(
-                "claude-statusline",
+                SOURCE,
                 "Claude statusline cache directory is unreadable or is not an ordinary directory.",
             ));
             return (Vec::new(), diagnostics);
@@ -95,7 +97,7 @@ fn read_export(directory: &Path, at_ms: u64) -> (Vec<StatuslineReading>, Vec<Dia
     }
     let Ok(entries) = fs::read_dir(directory) else {
         diagnostics.push(Diagnostic::warning(
-            "claude-statusline",
+            SOURCE,
             "Claude statusline cache directory is unreadable.",
         ));
         return (Vec::new(), diagnostics);
@@ -198,7 +200,7 @@ fn read_export(directory: &Path, at_ms: u64) -> (Vec<StatuslineReading>, Vec<Dia
 
 fn warn(diagnostics: &mut Vec<Diagnostic>, message: &str) {
     if diagnostics.len() < 16 && !diagnostics.iter().any(|d| d.message == message) {
-        diagnostics.push(Diagnostic::warning("claude-statusline", message));
+        diagnostics.push(Diagnostic::warning(SOURCE, message));
     }
 }
 

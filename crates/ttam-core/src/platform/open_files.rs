@@ -5,7 +5,7 @@
 
 use super::{FileOwners, Holders, codex_candidates, rollout_session, writer_session};
 use crate::model::{
-    Diagnostic, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, SessionOwner,
+    Diagnostic, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, Provider, SessionOwner,
 };
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -228,6 +228,7 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
     open_files: impl FnMut(u32) -> io::Result<I>,
 ) -> OwnershipResult {
     let mut result = OwnershipResult::default();
+    let source = home.source(Provider::Codex);
     let candidates: Vec<_> = codex_candidates(processes).collect();
     let home_path = match std::fs::canonicalize(&home.path) {
         Ok(path) => path,
@@ -235,7 +236,7 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
         Err(_) => {
             result.unchecked_owners.extend(candidates);
             result.diagnostics.push(Diagnostic::warning(
-                "codex ownership",
+                &source,
                 "The sessions of a Codex home can be missing: its folder could not be looked at.",
             ));
             return result;
@@ -280,7 +281,7 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
     }
     if targets.inaccessible > 0 {
         result.diagnostics.push(Diagnostic::warning(
-            "codex ownership",
+            &source,
             format!(
                 "Codex sessions can be missing: TTAM could not read {} open files or processes that can hold them.",
                 targets.inaccessible
@@ -289,7 +290,7 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
     }
     if targets.limited {
         result.diagnostics.push(Diagnostic::warning(
-            "codex ownership",
+            &source,
             "Codex sessions can be missing: TTAM reached its limit for looking at open files.",
         ));
     }
