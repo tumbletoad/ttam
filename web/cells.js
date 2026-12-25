@@ -1,4 +1,4 @@
-// The terminal view's text rules (crates/ttam/src/ui.rs), so that a cell of the page says
+// The terminal view's text rules (crates/ttam/src/ui/text.rs), so that a cell of the page says
 // what the same cell of the terminal says. crates/ttam/tests/fixtures/web/cells.json holds
 // the terminal's own output for the page's tests to compare against.
 import { CLASSES, STARTS } from "./widths.js";
@@ -6,10 +6,12 @@ import { CLASSES, STARTS } from "./widths.js";
 /**
  * A run of text in one role: `[text]` takes no colour, `[text, role, ...flags]`
  * the colour of a role of /theme.css. A provider's role is `provider-<id>`.
- * `soft` marks a reported row's state, which the terminal draws in a paler hue,
- * and `drawn` a run of lines, meters or sparklines that says nothing a
- * screen reader should read.
- * @typedef {"bold" | "italic" | "soft" | "drawn"} Flag
+ * `soft` marks a reported row's state, which the terminal draws in a paler hue.
+ * The others are for a screen reader: it skips a `drawn` run, which says
+ * nothing beside the words around it, such as a line, a meter or a state's
+ * mark, and says what follows `as:` for a sign that stands for words. Where
+ * only a part of the run is such a sign, that part follows `sign:`.
+ * @typedef {"bold" | "italic" | "soft" | "drawn" | `as:${string}` | `sign:${string}`} Flag
  * @typedef {readonly [string] | readonly [string, string, ...Flag[]]} Seg
  */
 
@@ -17,6 +19,8 @@ import { CLASSES, STARTS } from "./widths.js";
 export const seg = (text, role, ...flags) => [text, role, ...flags];
 /** @param {string} text @returns {Seg} */
 export const blank = (text) => [text];
+/** Whether a flag is only for a screen reader. @param {string} flag */
+export const unseen = (flag) => /^(drawn$|as:|sign:)/u.test(flag);
 
 // Rust's char::is_whitespace, which str::trim uses: JavaScript's trim also
 // takes U+FEFF and leaves U+0085.
@@ -28,8 +32,14 @@ export const trimEnd = (text) => text.replace(TRAILING, "");
 /** @param {string} text */
 export const trim = (text) => trimEnd(text.replace(LEADING, ""));
 
-/** Control characters and line separators become spaces. @param {string} text */
-export const clean = (text) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, " ");
+/** Control characters and line separators become spaces, and what only directs the text around it goes. @param {string} text */
+export const clean = (text) => text.replace(/\p{Bidi_Control}/gu, "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, " ");
+
+/** What a line shows of a text, without the space around that. @param {string} text */
+export const lineOf = (text) => trim(clean(text));
+
+/** The line of a text, null where that is empty. Whether there is a text and whether two say the same is decided on this. @param {string | null} text */
+export const said = (text) => (text === null ? "" : lineOf(text)) || null;
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /**
@@ -176,6 +186,10 @@ export function width(text) {
 
 /** The longest start (or end) of `text` in at most `max` cells, and its width. @param {string} text @param {number} max @param {boolean} [fromEnd] */
 export function takeWidth(text, max, fromEnd = false) {
+  if (Number.isInteger(max) && max > 0 && PRINTABLE_ASCII.test(text)) {
+    const used = Math.min(max, text.length);
+    return { text: fromEnd ? text.slice(text.length - used) : text.slice(0, used), used };
+  }
   const parts = graphemes(text);
   if (fromEnd) parts.reverse();
   let used = 0;
@@ -259,12 +273,49 @@ export function tokens(value) {
   return `${fixed(value / 1e6, 0)}M`;
 }
 
+/** Whole-number digits with thousands separators from five digits. @param {string} digits */
+export function groupedDigits(digits) {
+  const long = digits.length > 4;
+  let grouped = "";
+  Array.from(digits).forEach((c, index) => {
+    if (long && index > 0 && (digits.length - index) % 3 === 0) grouped += ",";
+    grouped += c;
+  });
+  return grouped;
+}
+
+/** Keep partial readings distinct from empty and full after rounding.
+ * @param {string} rounded @param {boolean} partial
+ */
+export function wholePercent(rounded, partial) {
+  if (partial && rounded === "0") return "<1%";
+  if (partial && rounded === "100") return ">99%";
+  return `${rounded}%`;
+}
+
+/** Context from two counts and a positive capacity, rounded once, ties to even.
+ * @param {number} used
+ * @param {number} capacity
+ * @param {"cell" | "full"} form
+ */
+export function contextShare(used, capacity, form) {
+  const scaled = BigInt(used) * 100n;
+  const windowSize = BigInt(capacity);
+  const twice = 2n * (scaled % windowSize);
+  let percent = scaled / windowSize;
+  if (twice > windowSize || (twice === windowSize && percent % 2n === 1n)) percent += 1n;
+  if (percent === 100n && used > capacity) return form === "cell" ? ">1×" : ">100%";
+  if (form === "cell" && percent >= 1000n) return ">9×";
+  return wholePercent(String(percent), used > 0 && used < capacity);
+}
+
 /** @param {number} value */
 export const outTokens = (value) => (value >= 1_000_000 ? `+${fixed(value / 1e6, 1)}M` : `+${tokens(value)}`);
 
 /** Memory: `95M 1.1G`. @param {number} value */
 export function bytes(value) {
   const mb = value / (1024 * 1024);
+  if (value > 0 && value < 1024) return "<1K";
   if (mb < 1 && value > 0) return `${Math.floor(value / 1024)}K`;
   if (mb < 1000) return `${fixed(mb, 0)}M`;
   return `${fixed(mb / 1024, 1)}G`;
@@ -276,7 +327,8 @@ export const f32 = (value) => Math.fround(value);
 /** A CPU percentage without its unit. @param {number} value */
 export function percent(value) {
   const v = Math.max(f32(value), 0);
-  return v < 100 ? fixed(v, 1) : fixed(v, 0);
+  if (v > 0 && v < 0.05) return "<0.1";
+  return v < 99.95 ? fixed(v, 1) : fixed(v, 0);
 }
 
 /** @param {number | null} cpu An f32. */
@@ -305,17 +357,16 @@ export function shortModel(model) {
   return `${out.join("-")}${suffix}`;
 }
 
-/** @param {string} effort */
+/** @param {string | null} effort */
 export function shortEffort(effort) {
-  const value = trim(effort);
+  const value = said(effort);
   if (value === "medium") return "med";
   if (value === "minimal") return "min";
-  return clean(value);
+  return value;
 }
 
 /** @type {Readonly<Record<string, string | null>>} */
 const SURFACES = {
-  "": null,
   cli: null,
   tui: null,
   terminal: null,
@@ -341,12 +392,12 @@ const SURFACES = {
 
 /** A surface as the SURFACE column shows it: its tag, `CLI` for a terminal, null while unknown. @param {string | null} surface */
 export function surfaceText(surface) {
-  const raw = surface === null ? "" : trim(surface);
-  if (raw === "") return null;
+  const raw = said(surface);
+  if (raw === null) return null;
   const lower = raw.toLowerCase();
   if (Object.hasOwn(SURFACES, lower)) return SURFACES[lower] ?? "CLI";
   if (lower.startsWith("sdk")) return "SDK";
-  return truncate(clean(raw), 12);
+  return truncate(raw, 12);
 }
 
 /** @type {Readonly<Record<string, string>>} */
@@ -362,12 +413,12 @@ const TOOLS = {
 
 /** `mcp__server__tool` → `server·tool`; Codex item types → short verbs. @param {string} tool */
 export function toolLabel(tool) {
-  const name = trim(tool);
+  const name = lineOf(tool);
   if (name.startsWith("mcp__")) {
     const parts = name.slice(5).split("__").filter((part) => part !== "");
-    if (parts.length >= 2) return clean(`${parts[0]}·${parts[parts.length - 1]}`);
+    if (parts.length >= 2) return `${parts[0]}·${parts[parts.length - 1]}`;
   }
-  return Object.hasOwn(TOOLS, name) ? /** @type {string} */ (TOOLS[name]) : clean(name);
+  return Object.hasOwn(TOOLS, name) ? /** @type {string} */ (TOOLS[name]) : name;
 }
 
 /** ASCII letters folded, as Rust's eq_ignore_ascii_case compares. @param {string} text */

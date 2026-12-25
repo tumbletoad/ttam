@@ -1,15 +1,16 @@
 use anyhow::Result;
 use clap::{
-    Args, CommandFactory, Parser, Subcommand,
+    Args, CommandFactory, FromArgMatches, Parser, Subcommand,
     builder::{OsStringValueParser, TypedValueParser},
     error::ErrorKind,
+    parser::ValueSource,
 };
 use std::{
     io::{self, IsTerminal, Write},
     panic::{self, AssertUnwindSafe},
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
@@ -21,7 +22,7 @@ use ttam::{
     ui::{self, UiOptions},
 };
 use ttam_core::{
-    collector::{Collector, start_worker},
+    collector::{Collector, LatestSnapshot, start_worker},
     demo,
     live_usage::Admission,
     model::Snapshot,
@@ -33,7 +34,8 @@ use ttam_core::{
     name = "ttam",
     version,
     about = "Your coding agents at a glance",
-    long_about = long_about()
+    long_about = long_about(),
+    max_term_width = 100
 )]
 struct Cli {
     #[command(subcommand)]
@@ -41,74 +43,99 @@ struct Cli {
     #[command(flatten)]
     options: Options,
 }
-/// The options every command takes, before or after the subcommand. Each
-/// command declares them, and [`parse`] merges both sides: clap's global
-/// options keep only the occurrences after the subcommand.
+/// The headings of the options in the help.
+const OUTPUT: &str = "Output";
+const HOMES: &str = "Homes and configuration";
+const USAGE: &str = "Account usage";
+/// The options, before or after the subcommand. Each command declares them
+/// all, and [`parse`] merges both sides, as clap's global options keep only
+/// the occurrences after the subcommand, and refuses what [`uses`] does not
+/// list.
 #[derive(Args, Default)]
 struct Options {
-    /// Print one plain snapshot, then exit.
-    #[arg(long)]
-    once: bool,
-    /// Print one versioned JSON snapshot, then exit.
-    #[arg(long)]
-    json: bool,
-    /// Plain snapshot stream instead of the interactive view.
-    #[arg(long)]
-    plain: bool,
-    /// Show synthetic data without reading processes or agent homes.
+    /// Time between collections (default 1, on Windows 3).
+    ///
+    /// Between 0.25 and 60 seconds.
+    #[arg(short = 'i', long, value_name = "SECONDS", value_parser = interval_seconds)]
+    interval: Option<f64>,
+    /// Colours of the live view: auto, dark, light or ansi.
+    ///
+    /// Auto follows the terminal's background where it can be told.
+    #[arg(long, value_parser = ["auto", "dark", "light", "ansi"], hide_possible_values = true)]
+    theme: Option<String>,
+    /// Show invented data and read no process or agent home.
     #[arg(long)]
     demo: bool,
-    /// Collection interval in seconds (0.25–60; default 1, on Windows 3).
-    #[arg(short = 'i', long, value_parser = interval_seconds)]
-    interval: Option<f64>,
-    /// Explicit TOML configuration file (default ~/.ttam/config.toml).
-    #[arg(long)]
+    /// Print one snapshot as text, then exit.
+    ///
+    /// What TTAM does by itself where its output is not a terminal.
+    #[arg(long, help_heading = OUTPUT)]
+    once: bool,
+    /// Print each snapshot as text in place of the live view.
+    #[arg(long, help_heading = OUTPUT)]
+    plain: bool,
+    /// Print one JSON document, then exit.
+    ///
+    /// The snapshot, or the report of `explain` or `usage`.
+    #[arg(long, help_heading = OUTPUT)]
+    json: bool,
+    /// Configuration file (default ~/.ttam/config.toml).
+    #[arg(long, value_name = "FILE", help_heading = HOMES)]
     config: Option<PathBuf>,
     #[arg(
         long,
         value_name = "ID:LABEL=PATH",
-        help = home_help(),
+        help_heading = HOMES,
+        help = "Add a home, such as claude:work=/srv/claude",
+        long_help = home_help(),
         value_parser = OsStringValueParser::new().try_map(|v| HomeArg::parse(&v))
     )]
     home: Vec<HomeArg>,
-    /// Query account usage, also in one-shot modes (no model calls),
-    /// whatever `[usage] live` says. On by default in the live view. A
-    /// provider with `usage = false` in its table stays off.
-    #[arg(long)]
+    /// Ask the providers how much of each plan is used.
+    ///
+    /// The live view, `ttam web` and `ttam usage` do so by default, and `ttam
+    /// query` for a request with `"usage":"live"`. With this option `ttam
+    /// stream` and the reports that print once do so too. It overrides
+    /// `[usage] live = false`. No model call is made. A provider with
+    /// `usage = false` in its table stays off.
+    #[arg(long, help_heading = USAGE)]
     live_usage: bool,
-    /// Disable account usage queries, also when configured.
-    #[arg(long)]
+    /// Ask no provider, whatever `[usage] live` says.
+    #[arg(long, help_heading = USAGE)]
     no_live_usage: bool,
-    /// Make no usage request of TTAM's own with a saved sign-in, whatever
-    /// `[usage] requests` says: Claude is then asked by Claude Code alone,
-    /// and Antigravity, Cursor and Grok not at all.
-    #[arg(long)]
+    /// Make no request of TTAM's own with a saved sign-in.
+    ///
+    /// Whatever `[usage] requests` says. Claude is then asked by Claude Code
+    /// alone, and Antigravity, Cursor and Grok not at all.
+    #[arg(long, help_heading = USAGE)]
     no_usage_requests: bool,
-    /// Start no provider program, to ask usage or to renew a sign-in,
-    /// whatever `[usage] programs` says: Claude is then asked by request
-    /// alone, and Codex not at all.
-    #[arg(long)]
+    /// Start no program of a provider.
+    ///
+    /// Neither to ask usage nor to renew a sign-in, whatever `[usage] programs`
+    /// says. Claude is then asked by request alone, and Codex not at all.
+    #[arg(long, help_heading = USAGE)]
     no_usage_programs: bool,
-    /// On macOS, read the sign-ins that Claude Code, Antigravity and the
-    /// Cursor CLI keep in the login keychain for account usage, through
-    /// Apple's security tool, also when `[usage] keychain = false`. On by
-    /// default.
-    #[arg(long)]
+    /// Read sign-ins from the macOS keychain (the default).
+    ///
+    /// Those that Claude Code, Antigravity and the Cursor CLI keep in the login
+    /// keychain, through Apple's security tool, also when
+    /// `[usage] keychain = false`.
+    #[arg(long, help_heading = USAGE)]
     keychain: bool,
-    /// Read no sign-in from the macOS keychain, whatever `[usage] keychain`
-    /// says.
-    #[arg(long)]
+    /// Read no sign-in from the macOS keychain.
+    ///
+    /// Whatever `[usage] keychain` says.
+    #[arg(long, help_heading = USAGE)]
     no_keychain: bool,
     #[arg(
         long,
         value_name = "ID=PATH",
+        help_heading = USAGE,
         help = binary_help(),
+        long_help = binary_help() + ", in place of the one found. Once per provider.",
         value_parser = OsStringValueParser::new().try_map(|v| BinaryArg::parse(&v))
     )]
     binary: Vec<BinaryArg>,
-    /// Terminal palette. Auto follows terminal background where detectable.
-    #[arg(long, value_parser = ["auto", "dark", "light", "ansi"])]
-    theme: Option<String>,
     /// `home` and `binary` as the whole command line gives them, once
     /// [`parse`] has checked them.
     #[arg(skip)]
@@ -138,8 +165,8 @@ impl Options {
             json: flag("--json", self.json, after.json)?,
             plain: flag("--plain", self.plain, after.plain)?,
             demo: flag("--demo", self.demo, after.demo)?,
-            interval: once("--interval <INTERVAL>", self.interval, after.interval)?,
-            config: once("--config <CONFIG>", self.config, after.config)?,
+            interval: once("--interval <SECONDS>", self.interval, after.interval)?,
+            config: once("--config <FILE>", self.config, after.config)?,
             home,
             live_usage: flag("--live-usage", self.live_usage, after.live_usage)?,
             no_live_usage: flag("--no-live-usage", self.no_live_usage, after.no_live_usage)?,
@@ -167,6 +194,13 @@ impl Options {
                 merged.live_usage && merged.no_live_usage,
             ),
             ("--live-usage", "--demo", merged.live_usage && merged.demo),
+            ("--config", "--demo", merged.config.is_some() && merged.demo),
+            ("--home", "--demo", !merged.home.is_empty() && merged.demo),
+            (
+                "--binary",
+                "--demo",
+                !merged.binary.is_empty() && merged.demo,
+            ),
             (
                 "--keychain",
                 "--no-keychain",
@@ -182,13 +216,37 @@ impl Options {
         Ok(merged)
     }
 }
+/// Whether `command` does anything with `option`, by their names in clap.
+/// The live view and the plain snapshots, which have no command, use all.
+fn uses(command: &str, option: &str) -> bool {
+    match option {
+        "once" | "plain" | "theme" => false,
+        "json" => matches!(command, "doctor" | "explain" | "usage"),
+        "demo" => matches!(command, "doctor" | "usage" | "web"),
+        "interval" => matches!(command, "stream" | "web"),
+        "live_usage" | "no_live_usage" | "no_usage_requests" | "no_usage_programs" | "keychain"
+        | "no_keychain" | "binary" => command != "kill",
+        _ => true,
+    }
+}
+/// The command line, in which the help of a command lists what it uses.
+fn command_line() -> clap::Command {
+    Cli::command().mut_subcommands(|command| {
+        let name = command.get_name().to_owned();
+        command.mut_args(|arg| {
+            let used = uses(&name, arg.get_id().as_str());
+            arg.hide(!used)
+        })
+    })
+}
 /// The subcommand and the options of the whole command line.
 fn parse<I, T>(args: I) -> Result<(Option<Command>, Options), clap::Error>
 where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
 {
-    let mut cli = Cli::try_parse_from(args)?;
+    let matches = command_line().try_get_matches_from(args)?;
+    let mut cli = Cli::from_arg_matches(&matches)?;
     let after = cli
         .command
         .as_mut()
@@ -198,15 +256,18 @@ where
     let mut options = cli.options.merge(after).map_err(conflict)?;
     options.given = Given::new(options.home.clone(), options.binary.clone())
         .map_err(|error| conflict(error.to_string()))?;
-    if let Some(name) = cli
-        .command
-        .as_ref()
-        .and_then(|command| command.refused_option(&options))
-    {
-        return Err(Cli::command().error(
-            ErrorKind::ArgumentConflict,
-            format!("the argument '{name}' cannot be used with this command"),
-        ));
+    if let Some((command, after)) = matches.subcommand() {
+        for side in [&matches, after] {
+            for option in side.ids().map(clap::Id::as_str) {
+                let given = || side.value_source(option) == Some(ValueSource::CommandLine);
+                if !uses(command, option) && given() {
+                    let option = option.replace('_', "-");
+                    return Err(conflict(format!(
+                        "the argument '--{option}' cannot be used with 'ttam {command}'"
+                    )));
+                }
+            }
+        }
     }
     Ok((cli.command, options))
 }
@@ -226,29 +287,27 @@ fn long_about() -> String {
         ttam_core::providers::joined(|spec| spec.label, "and"),
     )
 }
-fn provider_ids() -> String {
-    ttam_core::providers::joined(|spec| spec.id, "or")
-}
 fn home_help() -> String {
+    let ids = ttam_core::providers::joined_where(|p| p.spec().takes_homes(), |spec| spec.id, "or");
     format!(
-        "Add a home to the ones found, ID:LABEL=PATH with ID {}; repeat for more.",
-        provider_ids()
+        "Add a home, such as claude:work=/srv/claude.
+
+First the agent app, which is {ids}, then the label to show and the folder. Repeat for more."
     )
 }
 fn binary_help() -> String {
-    format!(
-        "Explicit native executable for a provider's live usage queries, ID=PATH with ID {}; once per provider.",
-        ttam_core::providers::joined_where(|p| p.spec().executable.is_some(), |spec| spec.id, "or")
-    )
+    let ids =
+        ttam_core::providers::joined_where(|p| p.spec().executable.is_some(), |spec| spec.id, "or");
+    format!("Native program of {ids} to ask with")
 }
 fn usage_about() -> String {
     let named = |keep: fn(ttam_core::model::Provider) -> bool| {
         ttam_core::providers::joined_where(keep, |spec| spec.label, "and")
     };
     format!(
-        "Print the remaining plan usage of each account.
+        "Print how much of each account's plan is used.
 
-One line per account: plan, each usage window (five hours, week, month, and any limit on part of the account, named by its scope) with the share used and left and when it resets, credits, a Claude account's usage resets and how old the reading is. Claude accounts are queried live by Claude's usage service with the saved sign-in, and by Claude Code only where that sign-in may not be used, the service cannot be reached or the sign-in has to be renewed. {} accounts are queried by the provider's own executable. Such a process is private and short-lived, sends no message and creates no model turn, and the report can take up to about 25 seconds. {} accounts are queried by one request to the provider's usage service with the saved sign-in, which is never refreshed, and so are a Claude account's usage resets. --no-usage-requests or `[usage] requests = false` makes no such request: Claude is then asked by Claude Code alone, without its resets, and {} not at all. --no-usage-programs or `[usage] programs = false` starts no provider process: Claude is then asked by request alone, and {} not at all. `requests = false` or `programs = false` in `[claude]` does either for Claude alone. --cached, --no-live-usage or `[usage] live = false` read only what the providers cached, start no process and make no request, and `usage = false` in a provider's table does so for that provider. {} keep no cache, so their accounts are then not listed. With --json, prints a versioned JSON report with coverage diagnostics; as text, coverage warnings go to stderr. Collects no session rows, though Codex's cached rate limits are read from its session files. Exits with 3 when a listed home has neither a reading nor an answer that its account has no plan usage, or no home is listed, and with 4 when it gave up on a read that did not answer for 30 seconds.",
+One block per account, with the lines that U shows in the live view: plan, status, each usage window (five hours, week, month, and any limit on part of the account, named by its scope) with the share used and when it resets, credits, a Claude account's usage resets and how old the reading is. Homes signed in to one account share a block. Claude accounts are queried live by Claude's usage service with the saved sign-in, and by Claude Code only where that sign-in may not be used, the service cannot be reached or the sign-in has to be renewed. {} accounts are queried by the provider's own executable. Such a process is private and short-lived, sends no message and creates no model turn, and the report can take up to about 25 seconds. {} accounts are queried by one request to the provider's usage service with the saved sign-in, which is never refreshed, and so are a Claude account's usage resets. --no-usage-requests or `[usage] requests = false` makes no such request: Claude is then asked by Claude Code alone, without its resets, and {} not at all. --no-usage-programs or `[usage] programs = false` starts no provider process: Claude is then asked by request alone, and {} not at all. `requests = false` or `programs = false` in `[claude]` does either for Claude alone. --cached, --no-live-usage or `[usage] live = false` read only what the providers cached, start no process and make no request, and `usage = false` in a provider's table does so for that provider. {} keep no cache, so their accounts are then not listed. With --json, prints a versioned JSON report with coverage diagnostics; as text, coverage warnings go to stderr. Collects no session rows, though Codex's cached rate limits are read from its session files. Exits with 3 when a listed home has neither a reading nor an answer that its account has no plan usage, or no home is listed, and with 4 when it gave up on a read that did not answer for 30 seconds.",
         named(|p| p.spec().executable.is_some() && p != ttam_core::model::Provider::Claude),
         named(|p| p.spec().executable.is_none()),
         named(|p| p.spec().executable.is_none()),
@@ -258,7 +317,7 @@ One line per account: plan, each usage window (five hours, week, month, and any 
 }
 #[derive(Subcommand)]
 enum Command {
-    /// Report passive detection capabilities and coverage gaps.
+    /// List each home, how many sessions of it are shown, and coverage gaps.
     Doctor {
         #[command(flatten)]
         options: Options,
@@ -295,10 +354,12 @@ enum Command {
         #[command(flatten)]
         options: Options,
     },
-    /// Print the remaining plan usage of each account.
+    /// Print how much of each account's plan is used.
     #[command(long_about = usage_about())]
     Usage {
-        /// Read only cached usage: start no provider process and make no request.
+        /// Show saved readings only.
+        ///
+        /// Start no provider process and make no request.
         #[arg(long)]
         cached: bool,
         #[command(flatten)]
@@ -318,13 +379,6 @@ enum Command {
     /// exit code 0 within a quarter second once read, and so does output
     /// that is closed or not read for 10 seconds. Passive: no action ever
     /// runs from it. Lines and rules: docs/json-schema.md.
-    #[command(
-        mut_arg("once", |arg| arg.hide(true)),
-        mut_arg("json", |arg| arg.hide(true)),
-        mut_arg("plain", |arg| arg.hide(true)),
-        mut_arg("demo", |arg| arg.hide(true)),
-        mut_arg("interval", |arg| arg.hide(true))
-    )]
     Query {
         #[command(flatten)]
         options: Options,
@@ -338,12 +392,6 @@ enum Command {
     /// or not read for 10 seconds. Account usage is queried live only with
     /// --live-usage, or with `[usage] live = true` unless --no-live-usage is
     /// given. Passive: no action ever runs from it.
-    #[command(
-        mut_arg("once", |arg| arg.hide(true)),
-        mut_arg("json", |arg| arg.hide(true)),
-        mut_arg("plain", |arg| arg.hide(true)),
-        mut_arg("demo", |arg| arg.hide(true))
-    )]
     Stream {
         #[command(flatten)]
         options: Options,
@@ -360,12 +408,6 @@ enum Command {
     /// --interval, and account usage is queried as in the terminal view.
     /// Ctrl-C stops it. Runs on Linux, macOS and Windows; on Windows it does
     /// not run elevated, except with --demo, whose page ends nothing.
-    #[command(
-        mut_arg("once", |arg| arg.hide(true)),
-        mut_arg("json", |arg| arg.hide(true)),
-        mut_arg("plain", |arg| arg.hide(true)),
-        mut_arg("theme", |arg| arg.hide(true))
-    )]
     Web {
         #[command(flatten)]
         options: Options,
@@ -382,28 +424,6 @@ impl Command {
             | Self::Stream { options }
             | Self::Web { options, .. } => std::mem::take(options),
         }
-    }
-
-    /// An option this command does not take, which makes the command line
-    /// one that is not understood.
-    fn refused_option(&self, options: &Options) -> Option<&'static str> {
-        let refused: &[&str] = match self {
-            Self::Query { .. } => &["--once", "--json", "--plain", "--demo", "--interval"],
-            Self::Stream { .. } => &["--once", "--json", "--plain", "--demo"],
-            Self::Web { .. } => &["--once", "--json", "--plain", "--theme"],
-            _ => return None,
-        };
-        [
-            ("--once", options.once),
-            ("--json", options.json),
-            ("--plain", options.plain),
-            ("--demo", options.demo),
-            ("--interval", options.interval.is_some()),
-            ("--theme", options.theme.is_some()),
-        ]
-        .into_iter()
-        .find(|(name, given)| *given && refused.contains(name))
-        .map(|(name, _)| name)
     }
 }
 fn main() {
@@ -475,9 +495,6 @@ fn run() -> Result<()> {
         // It exits the process itself at the end.
         match ttam::web::run(config, cli.demo)? {}
     }
-    if cli.demo && explain.is_some() {
-        anyhow::bail!("explain needs live observation; --demo has no detection candidates");
-    }
     if cli.demo && (cli.once || cli.json || !io::stdout().is_terminal() || command.is_some()) {
         return ttam::once::print(&demo::snapshot(), &report, &mut io::stdout());
     }
@@ -506,18 +523,19 @@ fn run() -> Result<()> {
         plain: cli.plain,
         layout: config.layout.clone(),
         theme: config.theme.clone(),
-        live_usage: ui::LiveUsage::of(&config),
+        bell: config.bell,
+        live_usage: ui::LiveUsage::of(&config, cli.demo),
         refresh_usage: refresh_usage.clone(),
         usage_drawn: usage_drawn.clone(),
         settings: ui::SettingsSource::of(&config),
         demo: cli.demo,
         watch: Arc::clone(&watch),
     };
-    let shared = Arc::new(Mutex::new(if cli.demo {
+    let shared = LatestSnapshot::new(if cli.demo {
         demo::snapshot()
     } else {
         Snapshot::empty()
-    }));
+    });
     let stop = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
     for signal in [
@@ -527,16 +545,27 @@ fn run() -> Result<()> {
     ] {
         signal_hook::flag::register(signal, stop.clone())?;
     }
+    #[cfg(windows)]
+    stop_at_ctrl_break(&stop);
     let worker = if cli.demo {
         let shared = shared.clone();
         let stop = stop.clone();
         let interval = config.settings.interval;
         std::thread::spawn(move || {
+            let mut start = Instant::now();
             while !stop.load(Ordering::Relaxed) {
-                if let Ok(mut snapshot) = shared.lock() {
-                    *snapshot = ttam_core::demo::next_at(&snapshot, ttam_core::model::now_ms());
+                let left = interval.saturating_sub(start.elapsed());
+                if !left.is_zero() {
+                    std::thread::sleep(left.min(Duration::from_millis(100)));
+                    continue;
                 }
-                std::thread::sleep(interval.min(Duration::from_millis(100)));
+                start = Instant::now();
+                let updated = shared.current().and_then(|snapshot| {
+                    shared.publish(demo::next_at(&snapshot, ttam_core::model::now_ms()))
+                });
+                if updated.is_err() {
+                    return;
+                }
             }
         })
     } else {
@@ -551,6 +580,29 @@ fn run() -> Result<()> {
     };
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| ui::run(shared, stop.clone(), options)));
     finish(outcome, worker, &stop)
+}
+
+/// Let Ctrl+Break set `stop`, as the signals do on Linux and macOS. Windows
+/// takes it for itself in raw mode too, and ends the process there and then.
+/// It still does so for a second one, when the view does not react.
+#[cfg(windows)]
+fn stop_at_ctrl_break(stop: &Arc<AtomicBool>) {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, SetConsoleCtrlHandler};
+
+    static STOP: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+    /// Whether it takes the event from Windows.
+    unsafe extern "system" fn handler(event: u32) -> i32 {
+        let first = || {
+            STOP.get()
+                .is_some_and(|stop| !stop.swap(true, Ordering::AcqRel))
+        };
+        (event == CTRL_BREAK_EVENT && first()).into()
+    }
+    STOP.get_or_init(|| stop.clone());
+    // SAFETY: the handler is a function, and what it uses lives as long as
+    // the process.
+    unsafe { SetConsoleCtrlHandler(Some(handler), 1) };
 }
 
 /// How long the end of the live view waits for the collection pass in
@@ -626,9 +678,6 @@ fn configured(cli: &Options) -> Result<Config> {
 /// `ttam usage`: read the accounts, print them, and exit with
 /// [`ttam_core::usage::EXIT_NO_READING`] when the report is not complete.
 fn usage(cli: &Options, cached: bool) -> Result<()> {
-    if cli.once || cli.plain {
-        anyhow::bail!("usage prints text, or JSON with --json; it takes no --once or --plain");
-    }
     if cached && cli.live_usage {
         anyhow::bail!("--cached starts no account query; it contradicts --live-usage");
     }
@@ -655,14 +704,6 @@ fn usage(cli: &Options, cached: bool) -> Result<()> {
 /// collection, confirm, then act. Exits non-zero unless the process was
 /// stopped.
 fn kill(cli: &Options, id: &str, force: bool, yes: bool) -> Result<()> {
-    if cli.demo {
-        anyhow::bail!(
-            "kill acts on real processes; --demo has only synthetic data. Nothing was killed."
-        );
-    }
-    if cli.once || cli.json || cli.plain {
-        anyhow::bail!("kill takes no output mode (--once, --json, --plain). Nothing was killed.");
-    }
     // The facts and the question go to standard error, which a person must
     // see too; standard output carries only the result.
     let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
@@ -723,6 +764,7 @@ fn kill(cli: &Options, id: &str, force: bool, yes: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     fn options(args: &[&str]) -> Result<Options, String> {
         parse(std::iter::once("ttam").chain(args.iter().copied()))
@@ -754,9 +796,9 @@ mod tests {
                 ttam_core::model::Provider::Codex
             ]
         );
-        let split = options(&["-i", "2", "--theme", "dark", "doctor", "--json"]).unwrap();
-        assert_eq!((split.interval, split.json), (Some(2.0), true));
-        assert_eq!(split.theme.as_deref(), Some("dark"));
+        let split = options(&["-i", "2", "--no-keychain", "web", "--demo"]).unwrap();
+        assert_eq!(split.interval, Some(2.0));
+        assert!(split.no_keychain && split.demo);
         for (args, error) in [
             (
                 &["--once", "doctor", "--once"][..],
@@ -764,11 +806,11 @@ mod tests {
             ),
             (
                 &["-i", "2", "doctor", "-i", "3"],
-                "'--interval <INTERVAL>' cannot be used multiple times",
+                "'--interval <SECONDS>' cannot be used multiple times",
             ),
             (
                 &["--config", "a", "usage", "--config", "b"],
-                "'--config <CONFIG>' cannot be used multiple times",
+                "'--config <FILE>' cannot be used multiple times",
             ),
             (
                 &["--theme", "dark", "usage", "--theme", "ansi"],
@@ -787,12 +829,107 @@ mod tests {
                 "'--live-usage' cannot be used with '--demo'",
             ),
             (
-                &["--no-live-usage", "kill", "x", "--live-usage"],
+                &["--demo", "--config", "a"],
+                "'--config' cannot be used with '--demo'",
+            ),
+            (
+                &["--home", "claude:a=/a", "web", "--demo"],
+                "'--home' cannot be used with '--demo'",
+            ),
+            (
+                &["usage", "--demo", "--binary", "codex=/x"],
+                "'--binary' cannot be used with '--demo'",
+            ),
+            (
+                &["--no-live-usage", "explain", "--live-usage"],
                 "'--live-usage' cannot be used with '--no-live-usage'",
             ),
         ] {
             let message = options(args).err().unwrap_or_default();
             assert!(message.contains(error), "{args:?}: {message}");
+        }
+    }
+
+    /// The help of a command lists the options that it uses, and the command
+    /// refuses the others, on either side of its name.
+    #[test]
+    fn a_command_lists_the_options_it_uses_and_refuses_the_others() {
+        let usage = "--live-usage --no-live-usage --no-usage-requests --no-usage-programs \
+                     --keychain --no-keychain --binary";
+        for (command, used) in [
+            (&["doctor"][..], format!("--json --demo {usage}")),
+            (&["explain"], format!("--json {usage}")),
+            (&["kill", "x"], "--force --yes".into()),
+            (&["kill", "x", "--yes"], "--force --yes".into()),
+            (&["usage"], format!("--cached --json --demo {usage}")),
+            (&["query"], usage.into()),
+            (&["stream"], format!("--interval {usage}")),
+            (&["web"], format!("--demo --interval {usage}")),
+        ] {
+            let name = command[0];
+            let used = format!("--config --home --help {used}");
+            let used: BTreeSet<&str> = used.split_whitespace().collect();
+            let mut line = command_line();
+            let help = line.find_subcommand_mut(name).unwrap().render_help();
+            let help = help.to_string();
+            let listed = help
+                .lines()
+                .filter(|line| line.trim_start().starts_with('-'))
+                .filter_map(|line| line.split_whitespace().find(|word| word.starts_with("--")));
+            assert_eq!(listed.collect::<BTreeSet<_>>(), used, "{help}");
+            for given in [
+                "--once",
+                "--json",
+                "--plain",
+                "--demo",
+                "--interval=2",
+                "--config=a",
+                "--home=claude:a=/a",
+                "--live-usage",
+                "--no-live-usage",
+                "--no-usage-requests",
+                "--no-usage-programs",
+                "--keychain",
+                "--no-keychain",
+                "--binary=codex=/x",
+                "--theme=dark",
+            ] {
+                let option = given.split('=').next().unwrap();
+                let refusal = format!("'{option}' cannot be used with 'ttam {name}'");
+                for args in [[&[given], command].concat(), [command, &[given]].concat()] {
+                    let error = options(&args).err().unwrap_or_default();
+                    let as_listed = if used.contains(option) {
+                        error.is_empty()
+                    } else {
+                        error.contains(&refusal)
+                    };
+                    assert!(as_listed, "{args:?}: {error}");
+                }
+            }
+        }
+    }
+
+    /// At 80 columns the short help says each option in one line, under a
+    /// heading of what it is for.
+    #[test]
+    fn the_short_help_has_a_line_for_each_option() {
+        let line = command_line();
+        let help = line.clone().term_width(80).render_help().to_string();
+        for (heading, option) in [
+            (OUTPUT, "--once"),
+            (HOMES, "--home <ID:LABEL=PATH>"),
+            (USAGE, "--live-usage"),
+        ] {
+            let (_, part) = help.split_once(&format!("\n{heading}:\n")).unwrap();
+            let part = part.split("\n\n").next().unwrap();
+            assert!(part.contains(option), "{heading}: {help}");
+        }
+        for command in std::iter::once(&line).chain(line.get_subcommands()) {
+            let help = command.clone().term_width(80).render_help().to_string();
+            let (_, options) = help.split_once("\nOptions:\n").unwrap();
+            for line in options.lines().filter(|line| line.starts_with(' ')) {
+                assert!(line.trim_start().starts_with('-'), "{help}");
+            }
         }
     }
 
@@ -811,6 +948,17 @@ mod tests {
             let mut wide: Vec<u16> = prefix.encode_utf16().collect();
             wide.push(0xd800);
             std::ffi::OsString::from_wide(&wide)
+        }
+    }
+
+    /// The Cursor CLI has one home, so none is added for it.
+    #[test]
+    fn the_help_names_the_apps_that_take_a_home() {
+        let help = home_help();
+        for provider in ttam_core::model::Provider::ALL {
+            let id = provider.id();
+            let taken = options(&["--home", &format!("{id}:work=/w")]).is_ok();
+            assert_eq!(help.contains(&format!(" {id}")), taken, "{id}: {help}");
         }
     }
 

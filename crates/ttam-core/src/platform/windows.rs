@@ -1,6 +1,7 @@
+use super::ending::os_error_text;
 use super::{
-    CpuReading, FileOwners, Holders, Rotation, Stop, TerminateReport, Termination, creation_token,
-    provider_for_process, writer_session,
+    CpuReading, FileOwners, Holders, Inventory, Listed, Rotation, Stop, TerminateReport,
+    Termination, codex_candidates, creation_token, writer_session,
 };
 use crate::model::{
     Diagnostic, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, Provider, SessionOwner,
@@ -10,18 +11,21 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE,
+    STATUS_INFO_LENGTH_MISMATCH, UNICODE_STRING, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
+use windows_sys::Win32::System::WindowsProgramming::{
+    SYSTEM_PROCESS_INFORMATION, SYSTEM_THREAD_INFORMATION,
+};
 
 const MAX_DIRECTORY_ENTRIES: usize = 4_096;
-const MAX_WRITER_RESOURCES: usize = 256;
 const MAX_FILE_HOLDERS: usize = 128;
 
 /// The largest environment block read, in bytes, as on Linux.
@@ -79,9 +83,7 @@ pub(super) fn working_directory(_pid: u32) -> io::Result<(u64, PathBuf)> {
 
 /// A 64-bit process's working directory, with the creation time of the
 /// process it was read from, both through one handle, which keeps that
-/// process and so its PID from going. sysinfo 0.40.1 keeps an earlier
-/// process's working directory for a PID once it has dropped its handle
-/// (read in its source).
+/// process and so its PID from going.
 #[cfg(target_pointer_width = "64")]
 pub(super) fn working_directory(pid: u32) -> io::Result<(u64, PathBuf)> {
     use std::os::windows::ffi::OsStringExt;
@@ -191,40 +193,47 @@ impl Memory for ProcessMemory<'_> {
     }
 }
 
-/// The environment block, copied while the process may change it. A copy
-/// counts only when two copies agree and the parameter and environment
-/// pointers are the same before and after them, so a block that was replaced
-/// or edited in place during the copy is never taken. After
+/// What `copy` reads of a process that may change it meanwhile. A copy counts
+/// only when two copies agree and `place` finds it in the same place before and
+/// after them. Edits in place that both copies read alike go unseen. After
 /// [`STABLE_ATTEMPTS`] changing copies it is an error: unknown for now, and
 /// read again at the next scan.
-fn stable_block(memory: &impl Memory, peb: usize) -> io::Result<Vec<u16>> {
+fn stable<P: PartialEq>(
+    what: &str,
+    place: impl Fn() -> io::Result<P>,
+    copy: impl Fn(&P) -> io::Result<Vec<u16>>,
+) -> io::Result<Vec<u16>> {
     for _ in 0..STABLE_ATTEMPTS {
-        let pointers = |memory: &dyn Memory| -> io::Result<(usize, usize)> {
-            let parameters = read_pointer(memory, peb, PROCESS_PARAMETERS)?;
-            Ok((parameters, read_pointer(memory, parameters, ENVIRONMENT)?))
-        };
-        let before = pointers(memory)?;
-        let first = copy_block(memory, before.1);
-        let second = copy_block(memory, before.1);
-        if pointers(memory)? != before {
+        let before = place()?;
+        let copies = (copy(&before), copy(&before));
+        if place()? != before {
             continue;
         }
-        match (first, second) {
+        match copies {
             (Ok(first), Ok(second)) if first == second => return Ok(first),
-            (Ok(_), Ok(_)) => continue,
-            // The same block, unreadable or too large both times.
+            // The same place, unreadable or too large both times.
             (Err(error), Err(_)) => return Err(error),
-            _ => continue,
+            _ => {}
         }
     }
-    Err(io::Error::other(
-        "environment block kept changing while it was read",
-    ))
+    let error = format!("{what} kept changing while it was read");
+    Err(io::Error::other(error))
+}
+
+/// The environment block, found by the parameter and environment pointers.
+fn stable_block(memory: &impl Memory, peb: usize) -> io::Result<Vec<u16>> {
+    let place = || {
+        let parameters = read_pointer(memory, peb, PROCESS_PARAMETERS)?;
+        Ok((parameters, read_pointer(memory, parameters, ENVIRONMENT)?))
+    };
+    stable("environment block", place, |&(_, start)| {
+        copy_block(memory, start)
+    })
 }
 
 /// The block at `start` up to its terminator, at most [`ENVIRONMENT_MAX`]
 /// bytes, one page at a time.
-fn copy_block(memory: &(impl Memory + ?Sized), start: usize) -> io::Result<Vec<u16>> {
+fn copy_block(memory: &impl Memory, start: usize) -> io::Result<Vec<u16>> {
     if !start.is_multiple_of(2) {
         return Err(io::Error::other("environment block is misaligned"));
     }
@@ -254,7 +263,7 @@ fn copy_block(memory: &(impl Memory + ?Sized), start: usize) -> io::Result<Vec<u
 }
 
 /// A pointer-sized value at `base + offset` in the process's memory.
-fn read_pointer(memory: &(impl Memory + ?Sized), base: usize, offset: usize) -> io::Result<usize> {
+fn read_pointer(memory: &impl Memory, base: usize, offset: usize) -> io::Result<usize> {
     if base == 0 {
         return Err(io::Error::other("null process structure"));
     }
@@ -266,12 +275,10 @@ fn read_pointer(memory: &(impl Memory + ?Sized), base: usize, offset: usize) -> 
     Ok(usize::from_ne_bytes(bytes))
 }
 
-/// The working directory, copied while the process may change it, as
-/// [`stable_block`] copies the environment: a copy counts only when two
-/// copies agree and the parameter pointer and the path's length and buffer
-/// are the same before and after them.
+/// The working directory, found by the parameter pointer and the path's length
+/// and buffer.
 fn stable_directory(memory: &impl Memory, peb: usize) -> io::Result<Vec<u16>> {
-    let header = |memory: &dyn Memory| -> io::Result<(usize, u16, usize)> {
+    let place = || {
         let parameters = read_pointer(memory, peb, PROCESS_PARAMETERS)?;
         let mut length = [0u8; 2];
         let at = parameters
@@ -281,28 +288,14 @@ fn stable_directory(memory: &impl Memory, peb: usize) -> io::Result<Vec<u16>> {
         let buffer = read_pointer(memory, parameters, DIRECTORY_BUFFER)?;
         Ok((parameters, u16::from_ne_bytes(length), buffer))
     };
-    for _ in 0..STABLE_ATTEMPTS {
-        let before = header(memory)?;
-        let first = copy_path(memory, before.1, before.2);
-        let second = copy_path(memory, before.1, before.2);
-        if header(memory)? != before {
-            continue;
-        }
-        match (first, second) {
-            (Ok(first), Ok(second)) if first == second => return Ok(first),
-            (Ok(_), Ok(_)) => continue,
-            (Err(error), Err(_)) => return Err(error),
-            _ => continue,
-        }
-    }
-    Err(io::Error::other(
-        "working directory kept changing while it was read",
-    ))
+    stable("working directory", place, |&(_, length, at)| {
+        copy_path(memory, length, at)
+    })
 }
 
 /// The `length` bytes of a counted path at `at`. A path that is empty, of
 /// an odd number of bytes or with a NUL inside is not a whole path.
-fn copy_path(memory: &(impl Memory + ?Sized), length: u16, at: usize) -> io::Result<Vec<u16>> {
+fn copy_path(memory: &impl Memory, length: u16, at: usize) -> io::Result<Vec<u16>> {
     if length == 0 || !length.is_multiple_of(2) || at == 0 || !at.is_multiple_of(2) {
         return Err(io::Error::other("working directory is not whole"));
     }
@@ -320,6 +313,142 @@ fn copy_path(memory: &(impl Memory + ?Sized), length: u16, at: usize) -> io::Res
     Ok(units)
 }
 
+/// The most the process list may take. It holds every thread too: about
+/// 1.3 MiB with 470 processes.
+const PROCESS_LIST_MAX: usize = 64 * 1024 * 1024;
+
+/// The room to ask for after a list that takes `length` bytes, so that the
+/// next one seldom asks twice.
+fn room_for(length: usize) -> usize {
+    length.saturating_add(length / 4).min(PROCESS_LIST_MAX)
+}
+
+/// Every process, from one list. Toolhelp's snapshot asks the kernel for the
+/// same list and copies it again for each process.
+pub(super) fn processes() -> io::Result<Inventory> {
+    use windows_sys::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SystemProcessInformation,
+    };
+    static ROOM: AtomicUsize = AtomicUsize::new(2 * 1024 * 1024);
+    loop {
+        // Whole u64s keep every entry aligned.
+        let mut buffer = vec![0u64; ROOM.load(Ordering::Relaxed).div_ceil(8)];
+        let size = std::mem::size_of_val(buffer.as_slice());
+        let mut length = 0;
+        // SAFETY: `buffer` is writable for `size` bytes.
+        let status = unsafe {
+            NtQuerySystemInformation(
+                SystemProcessInformation,
+                buffer.as_mut_ptr().cast(),
+                size as u32,
+                &mut length,
+            )
+        };
+        let length = length as usize;
+        if status == STATUS_INFO_LENGTH_MISMATCH && size < PROCESS_LIST_MAX {
+            ROOM.store(room_for(length.max(size)), Ordering::Relaxed);
+            continue;
+        }
+        if status < 0 {
+            return Err(io::Error::other("the process list is not readable"));
+        }
+        let inventory = list_entries(&buffer, length)?;
+        ROOM.store(room_for(length), Ordering::Relaxed);
+        return Ok(inventory);
+    }
+}
+
+/// The entries of the process list, `length` bytes that the kernel wrote into
+/// `buffer`. A list that leaves those bytes or contradicts itself is not read
+/// at all, since a part of it would pass for every process.
+fn list_entries(buffer: &[u64], length: usize) -> io::Result<Inventory> {
+    // SAFETY: a u64 is eight bytes, and any address does for a byte.
+    let bytes = unsafe {
+        std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), std::mem::size_of_val(buffer))
+    };
+    let read = || {
+        let mut inventory = Inventory::new();
+        let mut rest = bytes.get(..length)?;
+        loop {
+            // An entry begins with the offset of the next one, and the last
+            // with none.
+            let next = u32::from_ne_bytes(*rest.first_chunk()?) as usize;
+            let end = if next == 0 { rest.len() } else { next };
+            let (entry, after) = rest.split_at_checked(end)?;
+            let (pid, listed) = list_entry(entry)?;
+            if inventory.insert(pid, listed).is_some() {
+                return None;
+            }
+            if next == 0 {
+                return Some(inventory);
+            }
+            rest = after;
+        }
+    };
+    read().ok_or_else(|| io::Error::other("the process list contradicts itself"))
+}
+
+/// The process of one entry: a header, a record of each thread, and after them
+/// the name that the header points to. None when the entry does not hold them.
+/// The Windows headers call two of the fields read here reserved: the creation
+/// FILETIME, 24 bytes into `Reserved1`, and the parent PID, `Reserved2`.
+fn list_entry(entry: &[u8]) -> Option<(u32, Listed)> {
+    const HEADER: usize = std::mem::size_of::<SYSTEM_PROCESS_INFORMATION>();
+    const THREAD: usize = std::mem::size_of::<SYSTEM_THREAD_INFORMATION>();
+    let (header, rest) = entry.split_at_checked(HEADER)?;
+    // SAFETY: `header` has the bytes of one, and any bytes make one.
+    let header =
+        unsafe { ptr::read_unaligned(header.as_ptr().cast::<SYSTEM_PROCESS_INFORMATION>()) };
+    let rest = rest.get((header.NumberOfThreads as usize).checked_mul(THREAD)?..)?;
+    let UNICODE_STRING {
+        Length: length,
+        MaximumLength: room,
+        Buffer: start,
+    } = header.ImageName;
+    // The idle process has no name.
+    let name = if length == 0 {
+        &[]
+    } else {
+        let at = start.addr().wrapping_sub(rest.as_ptr().addr());
+        rest.get(at..)?.get(..usize::from(length))?
+    };
+    let (units, half) = name.as_chunks::<2>();
+    if length > room || !half.is_empty() || !start.addr().is_multiple_of(2) {
+        return None;
+    }
+    let units = units.iter().map(|unit| u16::from_ne_bytes(*unit));
+    let created = header.Reserved1.last_chunk::<24>()?.first_chunk()?;
+    let listed = Listed {
+        name: char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+        parent: Some(header.Reserved2 as u32).filter(|pid| *pid != 0),
+        created: u64::from_ne_bytes(*created),
+        rss_bytes: header.WorkingSetSize as u64,
+    };
+    Some((header.UniqueProcessId as u32, listed))
+}
+
+/// The name of this machine, as its DNS name begins.
+pub(super) fn host_name() -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::{
+        ComputerNamePhysicalDnsHostname, GetComputerNameExW,
+    };
+    // A DNS label has at most 63 characters.
+    let mut name = [0u16; 256];
+    let mut length = name.len() as u32;
+    // SAFETY: `name` is writable for `length` units.
+    let ok = unsafe {
+        GetComputerNameExW(
+            ComputerNamePhysicalDnsHostname,
+            name.as_mut_ptr(),
+            &mut length,
+        )
+    };
+    let name = name.get(..length as usize)?;
+    (ok != 0).then(|| String::from_utf16_lossy(name))
+}
+
 /// The longest command line Windows gives a process, in UTF-16 units.
 const COMMAND_LINE_MAX: usize = 32_767;
 
@@ -330,6 +459,13 @@ pub(super) fn arguments(pid: u32) -> io::Result<(u64, Vec<std::ffi::OsString>)> 
     let handle = open_limited(pid)?;
     let created = process_times(&handle)?.created;
     Ok((created, command_line(&handle)?))
+}
+
+/// A process's executable, with its creation time as in [`arguments`].
+pub(super) fn executable(pid: u32) -> io::Result<(u64, PathBuf)> {
+    let handle = open_limited(pid)?;
+    let created = process_times(&handle)?.created;
+    Ok((created, image(&handle)?))
 }
 
 /// A running process's creation time, executable and arguments, all
@@ -386,7 +522,6 @@ fn command_line(handle: &ProcessHandle) -> io::Result<Vec<std::ffi::OsString>> {
     use windows_sys::Wdk::System::Threading::{
         NtQueryInformationProcess, ProcessCommandLineInformation,
     };
-    use windows_sys::Win32::Foundation::UNICODE_STRING;
     let header = std::mem::size_of::<UNICODE_STRING>();
     // Whole u64s keep the UNICODE_STRING at the start aligned.
     let mut buffer = vec![0u64; (header + 2 * COMMAND_LINE_MAX).div_ceil(8) + 1];
@@ -620,14 +755,6 @@ impl Armed {
     }
 }
 
-/// An OS error without paths or arguments.
-fn os_error_text(error: &io::Error) -> String {
-    error
-        .raw_os_error()
-        .map(|code| format!("OS error {code}"))
-        .unwrap_or_else(|| format!("{:?}", error.kind()))
-}
-
 /// A running process's creation time and its CPU time, from one call.
 pub(super) fn identity(pid: u32) -> io::Result<Option<(u64, Option<CpuReading>)>> {
     // Query rights only. Only `arm` opens a handle that can act.
@@ -755,17 +882,16 @@ fn holding_pids(path: &Path) -> io::Result<Vec<u32>> {
     Ok(pids)
 }
 
-const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
-
 /// What one file query found among the candidate processes.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Verified {
     /// Candidates that hold the file open, each with its creation time read
     /// again after the query.
     pub owners: Vec<ProcessKey>,
-    /// Candidates the kernel named whose identity could not be read, and
-    /// processes it named that the scan missed, which may be candidates.
-    pub unverified: usize,
+    /// Candidates the kernel named whose identity could not be read again.
+    pub unchecked: Vec<ProcessKey>,
+    /// Processes the kernel named that the scan missed, which may be candidates.
+    pub missed: usize,
 }
 
 /// The processes among `candidates` that hold each of `files` open, in the
@@ -806,19 +932,24 @@ pub(super) fn file_owners(
     missed: &Missed,
     stop: &AtomicBool,
 ) -> FileOwners {
+    summarize(file_holders(files, candidates, missed, stop))
+}
+
+fn summarize(answers: Vec<io::Result<Verified>>) -> FileOwners {
     let mut found = FileOwners::default();
-    for answer in file_holders(files, candidates, missed, stop) {
+    for answer in answers {
         found.answers.push(match answer {
             Ok(verified) => {
-                found.unverified += verified.unverified;
+                let unverified = verified.missed + verified.unchecked.len();
+                found.unverified += unverified;
                 Holders {
                     owners: verified.owners,
-                    complete: verified.unverified == 0,
+                    complete: unverified == 0,
                 }
             }
             Err(error) => {
                 found.failed += 1;
-                found.failure = Some(os_code(&error));
+                found.failure = Some(os_error_text(&error));
                 Holders::default()
             }
         });
@@ -836,7 +967,7 @@ fn verified_holders(
     for pid in pids {
         let Some(started) = candidates.get(pid) else {
             if missed.may_hide(*pid) {
-                holders.unverified += 1;
+                holders.missed += 1;
             }
             continue;
         };
@@ -845,7 +976,10 @@ fn verified_holders(
                 pid: *pid,
                 started: *started,
             }),
-            Err(_) => holders.unverified += 1,
+            Err(_) => holders.unchecked.push(ProcessKey {
+                pid: *pid,
+                started: *started,
+            }),
             _ => {}
         }
     }
@@ -858,37 +992,31 @@ pub(super) fn codex_owners(
     missed: &Missed,
     rotation: &mut Rotation,
     stop: &AtomicBool,
+    limit: usize,
 ) -> OwnershipResult {
     let mut result = OwnershipResult::default();
-    let candidates: Vec<_> = processes
-        .iter()
-        .filter(|process| provider_for_process(process) == Some(Provider::Codex))
-        .map(|process| process.key)
-        .collect();
+    let candidates: Vec<_> = codex_candidates(processes).collect();
     if candidates.is_empty() {
         return result;
     }
+    let source = home.source(Provider::Codex);
     let directory = match std::path::absolute(home.path.join("thread-writer-locks")) {
         Ok(path) => path,
         Err(error) => {
-            result.diagnostics.push(query_error(
-                "Writer resource directory could not be resolved",
-                &error,
-            ));
+            result.unchecked_owners.extend(candidates);
+            result.diagnostics.push(locks_unread(&source, &error));
             return result;
         }
     };
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            result.diagnostics.push(Diagnostic::info("codex ownership", "No per-thread writer resource directory is present; Windows legacy rollout ownership is not available."));
+            result.diagnostics.push(Diagnostic::info(&source, "TTAM finds no sessions in a Codex home: it has no folder that says which process holds them."));
             return result;
         }
         Err(error) => {
-            result.diagnostics.push(query_error(
-                "Writer resource directory could not be read",
-                &error,
-            ));
+            result.unchecked_owners.extend(candidates);
+            result.diagnostics.push(locks_unread(&source, &error));
             return result;
         }
     };
@@ -919,9 +1047,24 @@ pub(super) fn codex_owners(
     }
     resources.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let (sessions, paths): (Vec<String>, Vec<PathBuf>) = resources.into_iter().unzip();
-    let (chosen, all) = rotation.choose(&sessions, MAX_WRITER_RESOURCES);
+    let (chosen, all) = rotation.choose(&sessions, limit);
     let asked: Vec<PathBuf> = chosen.iter().map(|&n| paths[n].clone()).collect();
-    let found = file_owners(&asked, &candidates, missed, stop);
+    let answers = file_holders(&asked, &candidates, missed, stop);
+    // An unasked or unreadable file could belong to any candidate. A PID
+    // named by the kernel but not reverified affects only that candidate.
+    if limited
+        || !all
+        || directory_errors > 0
+        || answers.len() < asked.len()
+        || answers.iter().any(Result::is_err)
+    {
+        result.unchecked_owners.extend(candidates);
+    } else {
+        for answer in answers.iter().flatten() {
+            result.unchecked_owners.extend(&answer.unchecked);
+        }
+    }
+    let found = summarize(answers);
     rotation.found(
         chosen
             .iter()
@@ -940,39 +1083,40 @@ pub(super) fn codex_owners(
     }
     if let Some(failure) = &found.failure {
         result.diagnostics.push(Diagnostic::warning(
-            "codex ownership",
+            &source,
             format!(
-                "{} native writer resource queries failed; ownership coverage is incomplete ({failure}).",
+                "Codex sessions can be missing: {} checks of which process holds a writer lock failed ({failure}).",
                 found.failed
             ),
         ));
     }
-    if directory_errors > 0 || found.unverified > 0 {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("{directory_errors} resource entries and {} process identity reads were inaccessible; ownership coverage is incomplete.", found.unverified)));
+    let unread = directory_errors + found.unverified;
+    if unread > 0 {
+        result.diagnostics.push(Diagnostic::warning(&source, format!("Codex sessions can be missing: TTAM could not read {unread} files or processes that can tell of them.")));
     }
     if limited {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("Writer resource discovery reached its limit of {MAX_DIRECTORY_ENTRIES} directory entries; coverage is incomplete.")));
+        result.diagnostics.push(Diagnostic::warning(&source, format!("Codex sessions can be missing: the folder that says which process holds them has more than {MAX_DIRECTORY_ENTRIES} entries.")));
     }
     if !all {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("{} writer resources are more than the {MAX_WRITER_RESOURCES} one pass asks about; the others are asked in later passes, so coverage is incomplete.", sessions.len())));
+        result.diagnostics.push(Diagnostic::warning(
+            &source,
+            format!(
+                "Codex sessions can be missing for a while: TTAM found {} writer locks in a home, and checks {limit} in each scan. It cannot end a Codex process until one scan checks them all.",
+                sessions.len()
+            ),
+        ));
     }
     result
 }
 
-fn query_error(message: &str, error: &io::Error) -> Diagnostic {
+fn locks_unread(source: &str, error: &io::Error) -> Diagnostic {
+    let why = os_error_text(error);
     Diagnostic::warning(
-        "codex ownership",
-        format!("{message} ({}).", os_code(error)),
+        source,
+        format!(
+            "Codex sessions can be missing: the folder that says which process holds them could not be read ({why})."
+        ),
     )
-}
-
-/// An OS error's code or kind. Paths and command lines stay out of
-/// diagnostics.
-fn os_code(error: &io::Error) -> String {
-    error
-        .raw_os_error()
-        .map(|code| format!("OS code {code}"))
-        .unwrap_or_else(|| format!("{:?}", error.kind()))
 }
 
 #[cfg(test)]
@@ -980,6 +1124,118 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
     use std::sync::atomic::AtomicUsize;
+
+    const ENTRY: usize = 512;
+    const THREADS_AT: usize = std::mem::size_of::<SYSTEM_PROCESS_INFORMATION>();
+    const THREADS_END: usize = THREADS_AT + std::mem::size_of::<SYSTEM_THREAD_INFORMATION>();
+    const NAME_AT: usize = 384;
+    const NAME: &str = "claude.exe";
+
+    /// What `list_entries` reads from the first `length` bytes of a list of
+    /// the PIDs 0 and 8 with a thread each, once `change` changed its entries.
+    /// Room for a third follows the list, zeroed as the scan's is.
+    fn listed(
+        length: usize,
+        change: impl Fn(&mut [SYSTEM_PROCESS_INFORMATION; 2]),
+    ) -> io::Result<Inventory> {
+        let mut buffer = vec![0u64; 3 * ENTRY / 8];
+        let start = buffer.as_mut_ptr();
+        let name: Vec<u16> = NAME.encode_utf16().collect();
+        let mut entries = [0, 1].map(|n| {
+            // SAFETY: zeroes make an entry.
+            let mut entry: SYSTEM_PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+            entry.NextEntryOffset = if n == 0 { ENTRY as u32 } else { 0 };
+            entry.NumberOfThreads = 1;
+            entry.UniqueProcessId = ptr::without_provenance_mut(8 * n);
+            entry.ImageName = UNICODE_STRING {
+                Length: 2 * name.len() as u16,
+                MaximumLength: 2 * name.len() as u16,
+                Buffer: start.wrapping_byte_add(n * ENTRY + NAME_AT).cast(),
+            };
+            entry
+        });
+        change(&mut entries);
+        for (n, entry) in entries.into_iter().enumerate() {
+            // SAFETY: both lie within `buffer`, which has room for three.
+            unsafe {
+                let at = start.byte_add(n * ENTRY);
+                at.cast::<SYSTEM_PROCESS_INFORMATION>()
+                    .write_unaligned(entry);
+                let at = at.byte_add(NAME_AT).cast::<u16>();
+                ptr::copy_nonoverlapping(name.as_ptr(), at, name.len());
+            }
+        }
+        list_entries(&buffer, length)
+    }
+
+    #[test]
+    fn a_process_list_is_read_whole_or_not_at_all() {
+        // Its last byte is the end of the last name.
+        const WHOLE: usize = ENTRY + NAME_AT + 2 * NAME.len();
+        let inventory = listed(WHOLE, |_| {}).unwrap();
+        let mut names: Vec<_> = inventory.iter().map(|(pid, l)| (*pid, &*l.name)).collect();
+        names.sort_unstable();
+        assert_eq!(names, [(0, NAME), (8, NAME)]);
+
+        type Change = fn(&mut [SYSTEM_PROCESS_INFORMATION; 2]);
+        let broken: [(&str, usize, Change); 18] = [
+            ("nothing", 0, |_| {}),
+            ("more than the buffer holds", 3 * ENTRY + 1, |_| {}),
+            ("a cut name", WHOLE - 1, |_| {}),
+            ("a cut entry", ENTRY + 8, |_| {}),
+            ("no second entry", ENTRY, |_| {}),
+            ("a next entry after the end", 2 * ENTRY, |e| {
+                e[1].NextEntryOffset = ENTRY as u32;
+            }),
+            ("a next entry far away", 2 * ENTRY, |e| {
+                e[1].NextEntryOffset = 0u32.wrapping_sub(ENTRY as u32);
+            }),
+            ("a next entry within this header", WHOLE, |e| {
+                e[0].NextEntryOffset = 8;
+            }),
+            ("a next entry within the threads", WHOLE, |e| {
+                e[0].NextEntryOffset = THREADS_END as u32 - 8;
+            }),
+            ("a next entry before the name", WHOLE, |e| {
+                e[0].NextEntryOffset = THREADS_END as u32;
+            }),
+            ("more threads than fit", WHOLE, |e| {
+                e[0].NumberOfThreads = u32::MAX;
+            }),
+            ("a name within the threads", WHOLE, |e| {
+                let name = &mut e[0].ImageName.Buffer;
+                *name = name.wrapping_byte_sub(NAME_AT - THREADS_AT);
+            }),
+            ("a PID twice", WHOLE, |e| {
+                e[1].UniqueProcessId = e[0].UniqueProcessId;
+            }),
+            ("half a character", WHOLE, |e| e[0].ImageName.Length -= 1),
+            ("a name between two characters", WHOLE, |e| {
+                let name = &mut e[0].ImageName.Buffer;
+                *name = name.wrapping_byte_add(1);
+            }),
+            ("a name longer than its room", WHOLE, |e| {
+                e[0].ImageName.MaximumLength -= 2;
+            }),
+            ("a name nowhere", WHOLE, |e| {
+                e[0].ImageName.Buffer = ptr::null_mut();
+            }),
+            ("a name after the end", 2 * ENTRY, |e| {
+                let name = &mut e[0].ImageName.Buffer;
+                *name = name.wrapping_byte_add(2 * ENTRY - NAME_AT);
+            }),
+        ];
+        for (what, length, change) in broken {
+            assert!(listed(length, change).is_err(), "{what}");
+        }
+    }
+
+    #[test]
+    fn the_room_for_a_process_list_grows_up_to_its_limit() {
+        assert_eq!(room_for(1 << 20), 5 << 18);
+        assert_eq!(room_for(PROCESS_LIST_MAX - 1), PROCESS_LIST_MAX);
+        assert_eq!(room_for(usize::MAX), PROCESS_LIST_MAX);
+    }
 
     /// A process's memory as a test arranges it: a PEB at 0x1000, process
     /// parameters at 0x2000, and environment blocks. `on_read` runs before
@@ -1123,8 +1379,9 @@ mod tests {
         ] {
             let memory = FakeMemory::new(|_, _| {});
             directory(&memory, 0x8000, &path, length);
-            let error = stable_directory(&memory, PEB).unwrap_err();
-            assert!(error.to_string().contains("working directory"), "{error}");
+            let error = stable_directory(&memory, PEB).unwrap_err().to_string();
+            assert!(error.contains("working directory"), "{error}");
+            assert!(!error.contains("kept changing"), "{error}");
         }
     }
 
@@ -1142,7 +1399,7 @@ mod tests {
     #[test]
     fn diagnostics_do_not_format_path_bearing_os_errors() {
         let error = io::Error::new(io::ErrorKind::PermissionDenied, "secret/path and argument");
-        let diagnostic = query_error("Resource query failed", &error);
+        let diagnostic = locks_unread("codex:spare", &error);
         assert!(!diagnostic.message.contains("secret"));
         assert!(diagnostic.message.contains("PermissionDenied"));
     }
@@ -1165,7 +1422,11 @@ mod tests {
                     pid: 42,
                     started: 99
                 }],
-                unverified: 1,
+                unchecked: vec![ProcessKey {
+                    pid: 46,
+                    started: 5
+                }],
+                missed: 0,
             }
         );
         let reused = verified_holders(&[42], &candidates, &none, |_| Ok(Some(100)));
@@ -1183,7 +1444,8 @@ mod tests {
             holders,
             Verified {
                 owners: vec![],
-                unverified: 1,
+                unchecked: vec![],
+                missed: 1,
             }
         );
     }

@@ -1,20 +1,20 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
- ╭ SETTINGS · demo, not saved ────────────────────────────╮ 
+ ╭ SETTINGS ──────────────────────────────────────────────╮ 
+ │ demo, not saved                         20–26 of 128 ↕ │ 
  │ File  none                                             │ 
  │       Demo: changes apply to this session and are      │ 
  │       never saved.                                     │ 
  │                                                        │ 
- │     panes.events    true                               │ 
+ │     panes.events     true                              │ 
  │       EVENTS, session starts and exits.                │ 
- │     panes.helpers   false                              │ 
- │       HELPERS, the helper processes.                   │ 
- │ › ● panes.coverage  true                               │ 
+ │     panes.resources  true                              │ 
+ │       RESOURCES, the processes using the most CPU.     │ 
+ │ › ● panes.helpers    true                              │ 
  │       default: false                                   │ 
- │       COVERAGE notes.                                  │ 
- │                                                        │ 
+ │       HELPERS, the helper processes.                   │ 
  │ ────────────────────────────────────────────────────── │ 
- │ panes.coverage changed for this session. The demo      │ 
- │ saves nothing.                                         │ 
+ │ panes.helpers changed for this session. The demo saves │ 
+ │ nothing.                                               │ 
  │ Enter toggle  r reset to default  ↑↓ select            │ 
- ╰─────────────────────────────────────── 15–22 of 139 ↕ ─╯ 
+ ╰────────────────────────────────────────────────────────╯ 
    q  quit   s Esc  close   ?  help               ◐ 2 gaps  

@@ -1,0 +1,40 @@
+  ◆    agents 12    working 7    waiting 2    shell 1    failed 1    idle 3    suspended 1    subagents 5    │    cpu 38.6%    mem 2.5G             ● 08:30:00  
+ ╭ PLAN ─────────────────────────────────────────────┬───────────────────────────────────────────────────┬────────────────────────────────────────────────────╮ 
+ │ ▍Claude Code  Max 20x                        ● 0m │ ▍codex-work  Business               ○ cached 3h00 │ ▍Antigravity                                 ● 0m  │ 
+ │   5h                        ━━━━━∣━━━━   6% 2h26  │   5h                        ━━━━━━━━━━    – reset │   5h · Gemini   out in 2h04 ━━━∣━━━━━━  40% 3h10   │ 
+ │   week                      ━━━━━━∣━━━  36% 2d18h │   week          out in 1d1h ━━━━∣━━━━━  71% 4d    │   5h · Claude               ━━━━━━━━━━   0%        │ 
+ │   week · Fable              ━━━━━━∣━━━  58% 2d18h │ ▍codex-personal  Plus                        ● 1m │   week · Gemini out in 2d7h ━∣━━━━━━━━  30% 6d     │ 
+ │   resets 2 · 4d6h   extra 12%                     │   5h                        ╌╌╌╌╌╌╌╌╌╌    —       │   week · Claude             ━━━━━━━━━━   0%        │ 
+ │                                                   │ ✗ week                      ━━━━━━━━━━ 100% 5d15h │   week · Argon              ━━━━━━━━━━   0%        │ 
+ │                                                   │   credits 1,200                                   │                                      U all details │ 
+ ╰───────────────────────────────────────────────────┴───────────────────────────────────────────────────┴────────────────────────────────────────────────────╯ 
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k                              ▁▁▁███▄▁▄▄▄▁██▄▁▁▄▄▁▁▄▄▄██ ▁▄▄▄▁▄▄▄▄▄▁                           │ 
+ │ 1+ working 1h · 2+ at once 1h · peak 5                                                    ██████████████████████████▆███████████                           │ 
+ │ STATE           AGENT                             MODEL               CONTEXT      LAST   60m                30m             now   WORKED   WAITED   WROTE │ 
+ │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                       1h10      50m     19k │ 
+ │ ○ idle          dev-72                            opus-5.5·high        646k  65%    12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
+ │ ‖ suspended     notes                             haiku-5.5·low         12k   6%   2h00   ║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║        0        0       0 │ 
+ │ ⠦ working 26m   ttam-ui                           opus-5.5·high        182k  18%     3s   ▆▆▆▆▆◆◆◆▆▆▁▁▆▆▆▆▆▆◆◆◆◆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆      46m      10m     16k │ 
+ │ … quiet         ├─ general-purpose · Check res…   opus-5.5·high         41k   4%    18m                         ▆▆▆▆▆……………………………       7m        0       — │ 
+ │ ⠼ working 10m   └─ Explore · Audit renderer pa…   opus-5.5·high         64k   6%     1s                                  ▆▆▆▆▆▆▆      10m        0    4.0k │ 
+ │ ⠏ working  4m      └─ scout · scan fixtures       haiku-5.5·low         18k   9%     1s                                      ▆▆▆       4m        0     900 │ 
+ │ ◆ approve 12m   sdk-docs-6f                       sonnet-5.5·med       185k  18%    12m            ▆▆▆▆▁▆▆▆▆▆▁▁▁▁▆▆▁▁▆▆▆◆◆◆◆◆◆◆◆      22m      12m    2.2k │ 
+ │ ◆ answer  28m   dev-72                            opus-5.5·high       ↳ 3812          —                      ▆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆       2m      28m       — │ 
+ │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                    host 7700 · 3 threads      43m        ?    8.7k │ 
+ │ ? unknown       Old migration plan                gpt-6.1-sol·high        —          1d   ??????????????????????????????????????        ?        ?       — │ 
+ │ ○ idle          Debug Bluetooth pairing           gpt-6.1-sol·xhigh     50k  12%   3h57   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
+ │ ⠹ working  9m   API documentation                 gpt-6.1-sol·high     121k  30%     2s   ▁▆▆▆▆▆▆▆▆▁▁▆▆▆▁▁▁▁▆▆▆▆▆▁▁▆▆▆▁▁▁▁▆▆▆▆▆▆      39m        0    8.7k │ 
+ │ ⠦ working  5m   └─ explorer · Map endpoints       gpt-6.1-sol·med       33k   8%     4s                                     ▆▆▆▆       5m        0       — │ 
+ │ ❯ shell    3m   Release checklist                 gpt-6.1-sol·med      372k  93%     1s                                    ▆▆▆❯❯       4m        0       — │ 
+ │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                        10m        0       — │ 
+ │ ✗ failed        Garden planner                    gpt-6.1·med           80k    ?    50m   ▆▆▆▆▆▆✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗      10m        0       — │ 
+ │ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history       t hide timeline   W pauses  1–17 of 21 ↓ │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS ───────────────────────────────────────────────────────╮ ╭ RESOURCES ───────────────────────────────────────────────────────────────────────────────╮ 
+ │   3m  ▲  Antigravity  Review the cache eviction started       │ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G                      R open  1–2 of 15 ↓ │ 
+ │   4m  ▲  Claude       scan fixtures             started       │ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                │ 
+ │   5m  ▲  Codex        Map endpoints             started       │ │  23.4% ━━━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code      │ 
+ │   7m  ▲  Codex        Release checklist         started       │ │   6.8% ━━━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation      │ 
+ ╰───────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────╯ 
+   q  quit    ↑↓  select    w  waiting    /  filter    p e r h c  panes    E  events    s  settings    ?  help                  C 2 coverage gaps · scan 38 ms  

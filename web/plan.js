@@ -2,8 +2,9 @@
 // account with its head, a line per limit, the account's own reached limit,
 // its extras and a reason. The lines are as the terminal writes them before
 // it fits them to a block; app.css lays the blocks out in columns.
-import { age, blank, clean, fixed, seg, trim } from "./cells.js";
+import { age, blank, clean, fixed, groupedDigits, lineOf, said, seg, tokens, trim, truncate, wholePercent } from "./cells.js";
 import { byCodePoint, homeName, meter, providerOf, severity } from "./agents.js";
+import { addTokens, countedIn, together } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").AccountUsage} AccountUsage */
@@ -55,7 +56,7 @@ function periodName(period) {
   if (period.kind === "session") return "5h";
   if (period.kind === "weekly") return "week";
   if (period.kind === "monthly") return "month";
-  const label = period.label === null ? "" : clean(trim(period.label));
+  const label = period.label === null ? "" : lineOf(period.label);
   if (label !== "") return label;
   return period.minutes !== null && period.minutes > 0 ? windowLabel(period.minutes) : "other";
 }
@@ -81,7 +82,7 @@ const asciiLower = (text) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
 /** Scopes compare trimmed and without ASCII case. @param {string | null} a @param {string | null} b */
 const sameScope = (a, b) => (a === null || b === null ? a === null && b === null : asciiLower(trim(a)) === asciiLower(trim(b)));
 /** @param {UsageWindow} window */
-const scopeOf = (window) => (window.scope === null ? null : clean(trim(window.scope)));
+const scopeOf = (window) => (window.scope === null ? null : lineOf(window.scope));
 
 /** @param {AccountUsage} account @param {string | null} scope */
 const windowsOf = (account, scope) => account.windows.filter((window) => sameScope(scopeOf(window), scope));
@@ -105,16 +106,23 @@ function periodText(account, window) {
 }
 
 /**
- * A scope's first word, or its last where an earlier scope of the account
- * begins with the same word (crates/ttam/src/ui/plan.rs, scope_word).
+ * A scope's first word, or else its last, or else all of it: the first that no
+ * other scope of the account is called and none before it has
+ * (crates/ttam/src/ui/plan.rs, scope_word).
  * @param {AccountUsage} account @param {string} scope
  */
 function scopeWord(account, scope) {
-  const words = (/** @type {string} */ s) => s.split(/\s+/).filter((w) => w !== "");
-  const first = (/** @type {string} */ s) => words(s)[0] ?? "";
   const all = scopes(account);
-  const earlier = all.slice(0, all.findIndex((s) => sameScope(s, scope)));
-  return earlier.some((s) => first(s) === first(scope)) ? (words(scope).at(-1) ?? "") : first(scope);
+  /** @type {string[]} */
+  const had = [];
+  for (const own of all) {
+    const words = own.split(/\s+/).filter((w) => w !== "");
+    const others = [...all.filter((other) => other !== own), ...had];
+    const word = [...words.slice(0, 1), ...words.slice(-1)].find((w) => !others.some((other) => sameScope(other, w))) ?? own;
+    if (sameScope(own, scope)) return word;
+    had.push(word);
+  }
+  return scope;
 }
 
 /** A limit's label: its period, and for a scoped limit a word of the scope after it. @param {AccountUsage} account @param {UsageWindow} window */
@@ -127,7 +135,7 @@ function limitLabel(account, window) {
 /**
  * The providers whose accounts have a five-hour and a weekly limit, which
  * show as unknown while one is missing. The "every provider" case of
- * cells.json fails when a provider's rule here and in crates/ttam/src/ui.rs differ.
+ * cells.json fails when a provider's rule here and in crates/ttam/src/ui/plan.rs differ.
  */
 const ACCOUNT_WIDE = new Set(["claude", "codex"]);
 
@@ -159,7 +167,18 @@ function windowState(window, atMs) {
   return { kind: "used", percent: used, resetIn: window.resets_at_ms === null ? null : window.resets_at_ms - atMs };
 }
 
-/** The period a reached limit's reason names (crates/ttam-core/src/model.rs, Period::named_by). @param {string} reason @returns {Period | null} */
+/** A window's share, keeping a partial reading distinct from empty and full.
+ * @param {number} percent @param {0 | 1} digits
+ */
+function usageShare(percent, digits) {
+  const text = fixed(percent, digits);
+  if (digits === 0) return wholePercent(text, percent > 0 && percent < 100);
+  if (percent > 0 && text === "0.0") return "<0.1%";
+  if (percent < 100 && text === "100.0") return ">99.9%";
+  return `${text}%`;
+}
+
+/** The period a reached limit's reason names (crates/ttam-core/src/model/window.rs, Period::named_by). @param {string} reason @returns {Period | null} */
 function periodNamed(reason) {
   const words = asciiLower(trim(reason));
   const named = words.endsWith("_limit") ? words.slice(0, -"_limit".length) : words;
@@ -170,7 +189,7 @@ function periodNamed(reason) {
 
 /** @param {string} reason */
 function limitText(reason) {
-  const text = clean(trim(reason));
+  const text = lineOf(reason);
   const period = periodNamed(text);
   if (period !== null) return period === WEEK ? "weekly limit" : "5h limit";
   if (text === "") return "limit reached";
@@ -178,7 +197,7 @@ function limitText(reason) {
 }
 
 /**
- * A credit balance as the terminal shows it (crates/ttam/src/ui.rs, credit_balance): a
+ * A credit balance as the terminal shows it (crates/ttam/src/ui/plan.rs, credit_balance): a
  * number rounded half away from zero on its written digits, with thousands
  * separators from five digits; anything else as the provider wrote it.
  * @param {string} text
@@ -230,12 +249,7 @@ export function creditBalance(text) {
   }
   const first = whole.findIndex((d) => d !== "0");
   const kept = whole.slice(first === -1 ? whole.length - 1 : first).join("");
-  const long = kept.length > 4;
-  let grouped = "";
-  Array.from(kept).forEach((c, index) => {
-    if (long && index > 0 && (kept.length - index) % 3 === 0) grouped += ",";
-    grouped += c;
-  });
+  const grouped = groupedDigits(kept);
   return !negative || kept === "0" ? grouped : `-${grouped}`;
 }
 
@@ -279,7 +293,7 @@ function resetsSegs(cell) {
 /** @param {AccountUsage} account */
 function extraCell(account) {
   if (account.status.extra_usage === null) return null;
-  const extra = clean(trim(account.status.extra_usage));
+  const extra = lineOf(account.status.extra_usage);
   const short = extra.startsWith("extra usage ") ? extra.slice("extra usage ".length) : extra;
   const text = short === "enabled" ? "on" : short === "disabled" ? "off" : short;
   return text === "" ? null : text;
@@ -309,25 +323,27 @@ function tierLabel(plan) {
   return clean(text);
 }
 
+/** The mark of a reached limit. */
+export const REACHED = seg("✗ ", "red", "bold", "as:reached");
+
 /**
  * Each state of a home's reading (crates/ttam/src/ui/plan.rs, State): its mark and role,
- * and its word in full and compact. A sign-in this page does not know is
- * still one TTAM did not use.
+ * and its word. A sign-in this page does not know is still one TTAM did not use.
  */
 const STATES = {
-  live: { mark: "●", role: "green", full: "live", short: "live" },
-  unseen: { mark: "!", role: "yellow", full: "unseen", short: "unseen" },
-  refused: { mark: "!", role: "yellow", full: "refused", short: "refused" },
-  failed: { mark: "!", role: "yellow", full: "failed", short: "failed" },
-  expired: { mark: "⊘", role: "dim", full: "expired", short: "expired" },
-  no_account: { mark: "⊘", role: "dim", full: "no account", short: "no account" },
-  sign_in_not_read: { mark: "⊘", role: "dim", full: "sign-in not read", short: "not read" },
-  not_shown: { mark: "⊘", role: "dim", full: "account not shown", short: "not shown" },
-  not_used: { mark: "⊘", role: "dim", full: "not used", short: "not used" },
-  cached: { mark: "○", role: "dim", full: "cached", short: "" },
-  no_plan: { mark: "⊘", role: "dim", full: "no plan usage", short: "no plan" },
-  asking: { mark: "◌", role: "dim", full: "asking", short: "asking" },
-  not_read: { mark: "—", role: "shade", full: "not read", short: "not read" },
+  live: { mark: "●", role: "green", word: "live" },
+  unseen: { mark: "!", role: "yellow", word: "unseen" },
+  refused: { mark: "!", role: "yellow", word: "refused" },
+  failed: { mark: "!", role: "yellow", word: "failed" },
+  expired: { mark: "⊘", role: "dim", word: "expired" },
+  no_account: { mark: "⊘", role: "dim", word: "no account" },
+  sign_in_not_read: { mark: "⊘", role: "dim", word: "sign-in not read" },
+  not_shown: { mark: "⊘", role: "dim", word: "account not shown" },
+  not_used: { mark: "⊘", role: "dim", word: "not used" },
+  cached: { mark: "○", role: "dim", word: "cached" },
+  no_plan: { mark: "⊘", role: "dim", word: "no plan usage" },
+  asking: { mark: "◌", role: "dim", word: "asking" },
+  not_read: { mark: "—", role: "shade", word: "not read" },
 };
 /** @typedef {keyof typeof STATES} State */
 
@@ -348,15 +364,12 @@ function stateOf(entry, homes) {
   return status.refreshing ? "asking" : "not_read";
 }
 
-/** The state in full or compact words, with the reading's age where it has one. @param {State} state @param {number | null} readMs @param {boolean} full @returns {Seg[]} */
-function stateSegs(state, readMs, full) {
-  const { mark, role, full: long, short } = STATES[state];
-  const word = full ? long : short;
-  /** @type {Seg[]} */
-  const segs = [seg(mark, role)];
-  if (word !== "" && !(state === "live" && readMs !== null)) segs.push(seg(` ${word}`, role));
-  if (readMs !== null) segs.push(seg(`${full && state !== "live" && state !== "cached" ? " · cached " : " "}${readAge(readMs)}`, "dim"));
-  return segs;
+/** The state in words, with the reading's age where it has one. The mark and the age say a live one. @param {State} state @param {number | null} readMs @returns {Seg[]} */
+function stateSegs(state, readMs) {
+  const { mark, role, word } = STATES[state];
+  const read = readMs === null ? [] : [seg(`${state === "live" || state === "cached" ? " " : " · cached "}${readAge(readMs)}`, "dim")];
+  if (state === "live" && readMs !== null) return [seg(mark, role, `as:${word}`), ...read];
+  return [seg(mark, role, "drawn"), seg(` ${word}`, role), ...read];
 }
 
 /** A reading's age beside its state, in whole minutes. @param {number} ms */
@@ -399,27 +412,70 @@ function windowLag(entry, window) {
 }
 
 /**
- * A limit line's mark: reached while the window runs, with the reason, else
- * older, with the window's own read time.
- * @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs
- * @returns {{ kind: "reached", reason: string } | { kind: "older", at: number } | null}
+ * Only the collector can associate a reason with its window before it merges records.
+ * @param {UsageWindow} window @param {number} atMs
+ * @returns {string | null}
  */
-function markOf(entry, window, atMs) {
-  const limited = entry.status.limited;
-  const named = limited === null || window.scope !== null ? null : periodNamed(limited);
-  const reason = window.limited ?? (named !== null && samePeriod(named, periodOf(window)) ? limited : null);
-  if (reason !== null && current(window, atMs)) return { kind: "reached", reason };
-  const at = windowLag(entry, window);
-  return at === null ? null : { kind: "older", at };
+function reachedReason(window, atMs) {
+  return current(window, atMs) ? window.limited : null;
 }
 
-/** The entry's reached limit that is no window's: it repeats the reason of an account-wide window that runs. @param {AccountUsage} entry */
-function ownLimit(entry) {
-  const reason = entry.status.limited;
-  if (reason === null) return null;
-  const named = periodNamed(reason);
-  return windowsOf(entry, null).some((w) => w.limited === reason || (named !== null && samePeriod(periodOf(w), named))) ? null : reason;
+/** How much of its length a window had behind it when it was read (crates/ttam/src/ui/plan.rs, passed). @param {UsageWindow} window */
+function passedOf(window) {
+  if (window.window_minutes === null || window.resets_at_ms === null) return null;
+  const length = window.window_minutes * 60_000;
+  const left = window.resets_at_ms - window.observed_at_ms;
+  return length > 0 && left >= 0 && left <= length ? (length - left) / length : null;
 }
+
+/** A share of the time in whole percent, never none or all of it (crates/ttam/src/ui/plan/details.rs, whole_share). @param {number} share */
+function wholeShare(share) {
+  const percent = fixed(share * 100, 0);
+  return percent === "0" ? "under 1%" : percent === "100" ? "over 99%" : `${percent}%`;
+}
+
+/** What floating point can add to the difference of two shares (crates/ttam-core/src/model/window.rs, SHARE_ERROR). */
+const SHARE_ERROR = 1e-6;
+
+/**
+ * When a window runs out at its rate, where that is well before its reset
+ * and no limit stops its use until later, and the time the rate was taken
+ * over, null for its average so far (crates/ttam/src/ui/plan.rs, runs_out).
+ * @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs
+ * @returns {{ at: number, over: number | null } | null}
+ */
+function runsOut(entry, window, atMs) {
+  const { window_minutes: minutes, resets_at_ms: reset, used_percent: used } = window;
+  if (minutes === null || reset === null || used >= 100 || ownLimit(entry) !== null) return null;
+  const tenth = minutes * 6_000;
+  const start = reset - 10 * tenth;
+  const usedFor = window.observed_at_ms - start;
+  const earlier = kindOf(window.kind) === "session" ? window.earlier : null;
+  const over = earlier === null ? null : window.observed_at_ms - earlier.observed_at_ms;
+  const gained = used - (earlier?.used_percent ?? 0);
+  const at = window.observed_at_ms + Math.round(((over ?? usedFor) * (100 - used)) / gained);
+  // Half of two points more in the last hour can be rounding.
+  if (usedFor < tenth || gained <= (earlier === null ? 0 : 2 + SHARE_ERROR) || at <= atMs || at >= reset - tenth) return null;
+  const scope = scopeOf(window);
+  const stops = (/** @type {UsageWindow} */ w) =>
+    (scopeOf(w) === null || sameScope(scopeOf(w), scope)) && spent(w, atMs) && (w.resets_at_ms === null || w.resets_at_ms > at);
+  return entry.windows.some(stops) ? null : { at, over };
+}
+
+/** `, +18.0% in 48m`: how much was used since the reading of the last hour, never rounded to nothing or all (crates/ttam/src/ui/plan/details.rs, recent_use). @param {UsageWindow} window */
+function recentUse(window) {
+  if (window.earlier === null) return "";
+  const gained = Math.max(window.used_percent - window.earlier.used_percent, 0);
+  const percent = fixed(gained, 1);
+  const said = percent === "0.0" && gained > SHARE_ERROR ? "under 0.1%" : percent === "100.0" && gained < 100 - SHARE_ERROR ? "over 99.9%" : `+${percent}%`;
+  return `, ${said} in ${age(window.observed_at_ms - window.earlier.observed_at_ms)}`;
+}
+
+/** Whether nothing is left of a running window. @param {UsageWindow} window @param {number} atMs */
+const spent = (window, atMs) => (window.limited !== null || window.used_percent >= 100) && current(window, atMs);
+
+/** A window's copy expires with the window. @param {AccountUsage} entry */
+const ownLimit = (entry) => entry.status.limit_from_window ? null : entry.status.limited;
 
 const METER = 10;
 
@@ -432,7 +488,7 @@ function unusableText(entry) {
   // The reason is in the note beside a reading, else in place of one.
   const reason = entry.status.unavailable ?? entry.note;
   if (why === "names_no_account") return "sign-in names no account, so it is not asked";
-  if (why === "not_read_here" || why === "overridden_by_settings") return clean(trim(reason ?? "The sign-in may be kept where TTAM does not read it."));
+  if (why === "not_read_here" || why === "overridden_by_settings") return lineOf(reason ?? "The sign-in may be kept where TTAM does not read it.");
   if (why !== "expired") return null;
   // An expired sign-in's reason says what renews it in its first sentence
   // (crates/ttam-core/src/token_usage.rs, expired_clause).
@@ -447,41 +503,55 @@ function unusableText(entry) {
  * @param {AccountUsage} entry @param {State} state @param {number} atMs
  */
 function reasonOf(entry, state, atMs) {
-  const text = (/** @type {string | null} */ t) => (t === null || clean(trim(t)) === "" ? null : clean(trim(t)));
-  const error = text(entry.status.error);
-  if (state === "unseen") return error ?? text(entry.note);
+  const error = said(entry.status.error);
+  if (state === "unseen") return error ?? said(entry.note);
   if (state === "expired" || state === "no_account" || state === "sign_in_not_read" || state === "not_shown" || state === "not_used") return unusableText(entry);
   if (entry.observed_at_ms !== null) return null;
   if (state === "refused") {
-    const at = entry.status.retry_at_ms;
-    const parts = [...(at !== null && at >= atMs + 1000 ? [`May ask again in ${age(at - atMs)}`] : []), ...(error === null ? [] : [error])];
+    const at = waitsUntil(entry, atMs);
+    const parts = [...(at === null ? [] : [`May ask again in ${age(at - atMs)}`]), ...(error === null ? [] : [error])];
     return parts.length === 0 ? null : parts.join(" · ");
   }
   if (state === "failed") return error;
-  if (state === "no_plan") return text(entry.status.unavailable);
-  return text(entry.note);
+  if (state === "no_plan") return said(entry.status.unavailable);
+  return said(entry.note);
 }
 
-/** `title` names a scoped limit whole. @typedef {{ mark: Seg, label: string, title: string | null, figure: Seg[] }} Limit */
+/** The meter with `∣` in the cell its window had reached when it was read. @param {Seg[]} meter @param {number | null} passed @returns {Seg[]} */
+function tick(meter, passed) {
+  if (passed === null) return meter;
+  const at = Math.min(Math.floor(passed * METER), METER - 1);
+  let x = 0;
+  return meter.flatMap(([text, ...style]) => {
+    const start = x;
+    x += text.length;
+    if (at < start || at >= x) return [/** @type {Seg} */ ([text, ...style])];
+    return [/** @type {Seg} */ ([text.slice(0, at - start), ...style]), seg("∣", "text", "drawn"), /** @type {Seg} */ ([text.slice(at - start + 1), ...style])];
+  });
+}
+
+/** `title` names a scoped limit whole, and `out` is the time until it runs out at its rate so far. @typedef {{ mark: Seg, label: string, title: string | null, out: string | null, figure: Seg[] }} Limit */
 
 /** A limit line before its label is fitted. @param {AccountUsage} entry @param {string} label @param {string | null} title @param {UsageWindow | null} window @param {number} atMs @returns {Limit} */
 function limitOf(entry, label, title, window, atMs) {
-  const mark = window === null ? null : markOf(entry, window, atMs);
+  const reached = window !== null && reachedReason(window, atMs) !== null;
   const state = windowState(window, atMs);
   const dashed = seg("╌".repeat(METER), "track", "drawn");
   /** @type {[Seg[], Seg, Seg]} */
   let parts;
   if (state.kind === "used") {
-    const share = `${fixed(state.percent, 0)}%`.padStart(4);
-    parts = [meter(state.percent / 100, METER), mark?.kind === "reached" ? seg(share, "text", "bold") : seg(share, "text"), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
+    const share = usageShare(state.percent, 0).padStart(4);
+    parts = [tick(meter(state.percent / 100, METER), window === null || reached ? null : passedOf(window)), reached ? seg(share, "text", "bold") : seg(share, "text"), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
   } else if (state.kind === "reset") parts = [[seg("━".repeat(METER), "track", "drawn")], seg("   –", "shade"), seg("reset", "shade")];
   else parts = [[dashed], state.kind === "missing" ? seg("   —", "shade") : seg("   ?", "dim"), blank("     ")];
   const marked = state.kind === "used" || state.kind === "invalid";
-  const shown = marked ? mark : null;
+  const older = window !== null && windowLag(entry, window) !== null;
+  const out = window === null ? null : runsOut(entry, window, atMs);
   return {
-    mark: shown?.kind === "reached" ? seg("✗ ", "red", "bold") : shown?.kind === "older" ? seg("○ ", "dim") : blank("  "),
+    mark: marked && reached ? REACHED : marked && older ? seg("○ ", "dim", "as:read earlier") : blank("  "),
     label,
     title,
+    out: out === null ? null : age(out.at - atMs),
     figure: [blank(" "), ...parts[0], blank(" "), parts[1], blank(" "), parts[2]],
   };
 }
@@ -489,9 +559,9 @@ function limitOf(entry, label, title, window, atMs) {
 /**
  * One account's block (crates/ttam/src/ui/blocks.rs, Block): its head's parts, a line
  * per limit, the account's own reached limit, its extras and its reason.
- * @param {Account} account @param {readonly ProviderInfo[]} providers @param {number} atMs
+ * @param {Account} account @param {Snapshot} snapshot @param {readonly ProviderInfo[]} providers @param {number} atMs
  */
-function blockOf(account, providers, atMs) {
+function blockOf(account, snapshot, providers, atMs) {
   const { entry, state } = shownOf(account);
   const read = entry.observed_at_ms;
   /** @type {{ period: Period, limit: Limit }[]} */
@@ -519,22 +589,23 @@ function blockOf(account, providers, atMs) {
   if (credits !== null) extras.push([seg("credits ", "dim"), seg(credits, canSpend(entry) ? "green" : "subtle")]);
   const own = ownLimit(entry);
   const names = account.homes.map((home) => homeName(providerOf(providers, home.entry.provider), home.entry.profile));
+  const homes = account.homes.map((home) => home.entry.home_id);
   return {
-    /** The block's own name across snapshots: its homes' ids. */
-    key: JSON.stringify(account.homes.map((home) => home.entry.home_id)),
+    key: JSON.stringify(homes),
+    homes,
     provider: entry.provider,
     names,
     plan: entry.plan === null || trim(entry.plan) === "" ? null : tierLabel(entry.plan),
     asking: state !== "asking" && account.homes.some((home) => home.entry.status.refreshing),
-    state: stateSegs(state, read === null ? null : Math.max(atMs - read, 0), true),
+    state: stateSegs(state, read === null ? null : Math.max(atMs - read, 0)),
     /** The state in words, for a screen reader. */
-    spoken: `${STATES[state].full}${read === null ? "" : `, read ${readAge(Math.max(atMs - read, 0))} ago`}`,
+    spoken: `${STATES[state].word}${read === null ? "" : `, read ${readAge(Math.max(atMs - read, 0))} ago`}`,
     lines: limits.map((l) => l.limit),
-    own: own === null ? null : limitText(own),
+    own: own === null ? null : `account · ${limitText(own)}`,
     extras,
     reason: reasonOf(entry, state, atMs),
     /** What the terminal's `U` panel says of the account, which the block shows when it is open. */
-    details: detailsOf(account, providers, atMs),
+    details: detailsOf(account, snapshot, providers, atMs),
   };
 }
 
@@ -542,12 +613,49 @@ function blockOf(account, providers, atMs) {
 
 /** PLAN: each account's block. @param {Snapshot} snapshot @param {readonly ProviderInfo[]} providers @param {number} atMs */
 export function planPane(snapshot, providers, atMs) {
-  return { blocks: accountsOf(snapshot.account_usage, snapshot.homes).map((account) => blockOf(account, providers, atMs)) };
+  return { blocks: accountsOf(snapshot.account_usage, snapshot.homes).map((account) => blockOf(account, snapshot, providers, atMs)) };
 }
 
 /**
- * The main limit of an account (crates/ttam/src/ui/plan.rs, main_window): the week, then
- * the month, then any other period, then five hours, the account-wide window
+ * Who wrote on an account in the last hour (crates/ttam/src/ui/plan/details.rs, writers): all its
+ * tokens, and the share of each session that wrote most of them or whose agents did.
+ * @param {Account} account @param {Snapshot} snapshot
+ */
+function writersText(account, { agents, captured_at_ms: end, ended_sessions: ended }) {
+  const all = together();
+  /** @type {Map<string, number>} */
+  const rows = new Map();
+  for (const { entry } of account.homes) {
+    if (entry.output === null) continue;
+    addTokens(all, entry.output, end);
+    for (const { row_id: id, output_last_hour: tokens } of entry.output.sessions) rows.set(id, (rows.get(id) ?? 0) + tokens);
+  }
+  const total = all.wrote;
+  if (total === null) return null;
+  /** @type {{ name: string, wrote: number }[]} */
+  const wrote = [];
+  /** @param {{row_id: string, name: string}} session @param {string} suffix */
+  function writer(session, suffix) {
+    const n = rows.get(session.row_id);
+    if (n !== undefined && n > 0) wrote.push({ name: truncate(lineOf(session.name), 24) + suffix, wrote: n });
+  }
+  for (const agent of agents) writer(agent, "");
+  for (const one of ended) writer(one, " (ended)");
+  const share = (/** @type {number} */ part) => wholePercent(String(Math.round((part / total) * 100)), part < total);
+  wrote.sort((a, b) => b.wrote - a.wrote || byCodePoint(a.name, b.name));
+  // One more takes no more room than to say that there is one.
+  const named = wrote.length > 4 ? 3 : 4;
+  const others = wrote.slice(named);
+  return [
+    `${tokens(total)} tokens in ${countedIn(all) ?? "1h"}`,
+    ...wrote.slice(0, named).map((one) => `${one.name} ${share(one.wrote)}`),
+    ...(others.length > 0 ? [`${others.length} others ${share(others.reduce((sum, one) => sum + one.wrote, 0))}`] : []),
+  ].join(" · ");
+}
+
+/**
+ * The main limit of an account (crates/ttam/src/ui/plan/group.rs, main_window): the week,
+ * then the month, then any other period, then five hours, the account-wide window
  * before a scoped one, and among scoped ones the provider's first.
  * @param {AccountUsage} entry
  */
@@ -559,7 +667,7 @@ function mainWindow(entry) {
 }
 
 /**
- * What a group line of AGENTS says of its home's account (crates/ttam/src/ui/plan.rs,
+ * What a group line of AGENTS says of its home's account (crates/ttam/src/ui/plan/group.rs,
  * GroupUsage): the main limit's label, its share and reset, the state, the
  * other reached limits, and the account's other homes.
  * @param {Account} account @param {string} homeId @param {readonly ProviderInfo[]} providers @param {number} atMs
@@ -567,13 +675,13 @@ function mainWindow(entry) {
 function groupUsageOf(account, homeId, providers, atMs) {
   const { entry, state: own } = shownOf(account);
   const main = mainWindow(entry);
-  const reached = main !== null && markOf(entry, main, atMs)?.kind === "reached";
+  const reached = main !== null && reachedReason(main, atMs) !== null;
   const state = windowState(main, atMs);
   /** @type {[Seg, Seg]} */
   let figure;
   if (state.kind === "used") {
     const role = severity(state.percent / 100);
-    const share = `${fixed(state.percent, 0)}%`.padStart(4);
+    const share = usageShare(state.percent, 0).padStart(4);
     figure = [reached ? seg(share, role, "bold") : seg(share, role), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
   } else if (state.kind === "reset") figure = [seg("   –", "shade"), seg("reset", "shade")];
   else figure = [state.kind === "invalid" ? seg("   ?", "dim") : blank("    "), blank("     ")];
@@ -584,17 +692,17 @@ function groupUsageOf(account, homeId, providers, atMs) {
   const asking = own !== "asking" && account.homes.some((home) => home.entry.status.refreshing);
   /** @type {string[]} */
   const limits = [];
-  const others = entry.windows.filter((w) => w !== main && markOf(entry, w, atMs)?.kind === "reached").map((w) => scopeOf(w) ?? periodText(entry, w));
-  const ownReason = ownLimit(entry);
-  for (const name of [...others, ...(ownReason === null ? [] : [limitText(ownReason)])]) if (!limits.includes(name)) limits.push(name);
+  const others = entry.windows.filter((w) => w !== main && reachedReason(w, atMs) !== null).map((w) => scopeOf(w) ?? periodText(entry, w));
+  for (const name of others) if (!limits.some((prior) => sameScope(prior, name))) limits.push(name);
+  if (ownLimit(entry) !== null) limits.unshift("account");
   const homes = account.homes.filter((home) => home.entry.home_id !== homeId).map((home) => homeName(providerOf(providers, home.entry.provider), home.entry.profile));
   const [first] = homes;
   return {
     label: main === null ? null : { reached, text: limitLabel(entry, main) },
     share: figure[0],
     reset: figure[1],
-    state: [...(asking ? [seg("◌ ", "dim")] : []), ...stateSegs(shown, readMs, true)],
-    note: limits.length === 0 ? [] : [seg(`✗ ${limits[0]}`, "red", "bold"), ...(limits.length > 1 ? [seg(` +${limits.length - 1}`, "dim")] : [])],
+    state: [...(asking ? [seg("◌ ", "dim", "as:asking")] : []), ...stateSegs(shown, readMs)],
+    note: limits.length === 0 ? [] : [seg(`✗ ${limits[0]}`, "red", "bold", "sign:✗", "as:limited:"), ...(limits.length > 1 ? [seg(` +${limits.length - 1}`, "dim")] : [])],
     cue: first === undefined ? null : homes.length === 1 ? `also ${first}` : `also ${first} +${homes.length - 1}`,
   };
 }
@@ -625,55 +733,89 @@ function absoluteUtc(ms) {
 }
 
 /**
- * What is known of a Claude account's usage resets, in words (crates/ttam/src/ui/plan.rs,
+ * What is known of a Claude account's usage resets, in words (crates/ttam/src/ui/plan/details.rs,
  * resets_text, as the `U` panel asks it).
  * @param {AccountUsage} account @param {number} atMs
  */
 function resetsText(account, atMs) {
   const resets = account.reset_credits;
   if (resets === null) return null;
-  const words = (/** @type {string} */ t) => clean(trim(t));
   const { reading, error, unavailable } = resets;
-  if (reading === null) return error !== null ? `unknown: ${words(error)}` : unavailable !== null ? words(unavailable) : null;
+  if (reading === null) return error !== null ? `unknown: ${lineOf(error)}` : unavailable !== null ? lineOf(unavailable) : null;
   const end = reading.next_expires_at_ms;
-  let text;
-  if (end !== null && end <= atMs) text = `${reading.available} available when read, one has expired since`;
-  else if (reading.available === 0) text = "none available";
-  else text = `${reading.available} available${end === null ? "" : `, the next expires in ${age(end - atMs)} at ${absoluteUtc(end)}`}`;
-  text += `, read ${age(atMs - reading.observed_at_ms)} ago`;
-  if (error !== null) text += `; refresh failed: ${words(error)}`;
-  else if (unavailable !== null) text += `; now: ${words(unavailable)}`;
-  return text;
+  /** @type {string[]} */
+  const facts = [];
+  if (end !== null && end <= atMs) facts.push(`${reading.available} available when read`, "one has expired since");
+  else if (reading.available === 0) facts.push("none available");
+  else facts.push(`${reading.available} available`, ...(end === null ? [] : [`next expires in ${age(end - atMs)} (${absoluteUtc(end)})`]));
+  facts.push(`read ${age(atMs - reading.observed_at_ms)} ago`);
+  if (error !== null) facts.push(`refresh failed: ${lineOf(error)}`);
+  else if (unavailable !== null) facts.push(`now: ${lineOf(unavailable)}`);
+  return facts.join(" · ");
 }
 
 /**
- * The reached limits after a state: ` · ✗ weekly limit` for each of the
- * windows' and the account's own, each once.
+ * The windows' reached limits after a state, each once.
  * @param {AccountUsage} entry @param {number} atMs @returns {Seg[]}
  */
 function reachedSegs(entry, atMs) {
   /** @type {string[]} */
   const texts = [];
   const reasons = entry.windows.flatMap((w) => {
-    const mark = markOf(entry, w, atMs);
-    return mark?.kind === "reached" ? [mark.reason] : [];
+    const reason = reachedReason(w, atMs);
+    return reason === null ? [] : [reason];
   });
-  const own = ownLimit(entry);
-  for (const reason of [...reasons, ...(own === null ? [] : [own])]) {
+  for (const reason of reasons) {
     const text = limitText(reason);
     if (!texts.includes(text)) texts.push(text);
   }
-  return texts.flatMap((text) => [seg(" · ", "dim"), seg(`✗ ${text}`, "red", "bold")]);
+  return texts.flatMap((text) => [seg(" · ", "dim"), seg(`✗ ${text}`, "red", "bold", "sign:✗", "as:limited:")]);
 }
 
 /**
- * What the terminal's `U` panel says of one account (crates/ttam/src/ui/plan.rs,
+ * Until when TTAM asks a home's provider nothing, while that is a second ahead or more.
+ * @param {AccountUsage} entry @param {number} atMs
+ */
+function waitsUntil(entry, atMs) {
+  const until = entry.status.retry_at_ms;
+  return until !== null && until >= atMs + 1000 ? until : null;
+}
+
+/**
+ * Why a home's latest read gave nothing, and when TTAM may ask again: the line's label, then its
+ * text (crates/ttam/src/ui/plan/details.rs, trouble).
+ * @param {AccountUsage} entry @param {number} atMs @returns {[string, string] | null}
+ */
+function troubleOf(entry, atMs) {
+  const error = entry.status.error === null ? null : lineOf(entry.status.error);
+  const at = waitsUntil(entry, atMs);
+  const again = at === null ? null : `TTAM may ask again from ${absoluteUtc(at)}, in ${age(at - atMs)}.`;
+  if (error !== null) return ["error", again === null ? error : `${error} ${again}`];
+  return again === null ? null : ["retry", again];
+}
+
+/** Whether two homes have the same answer about their account's usage resets. @param {AccountUsage} a @param {AccountUsage} b */
+function sameResets(a, b) {
+  const [x, y] = [a.reset_credits, b.reset_credits];
+  if (x === null || y === null) return x === y;
+  const count = x.reading?.available === y.reading?.available && x.reading?.next_expires_at_ms === y.reading?.next_expires_at_ms;
+  return count && x.error === y.error && x.unavailable === y.unavailable;
+}
+
+/** What a home's reading has to add, or why there is none. @param {AccountUsage} entry */
+function noteOf(entry) {
+  const note = entry.note ?? entry.status.unavailable;
+  return note === null ? null : clean(note);
+}
+
+/**
+ * What the terminal's `U` panel says of one account (crates/ttam/src/ui/plan/details.rs,
  * account_details): each line's label, `null` for a line of its own, and
  * its segments.
- * @param {Account} account @param {readonly ProviderInfo[]} providers @param {number} atMs
+ * @param {Account} account @param {Snapshot} snapshot @param {readonly ProviderInfo[]} providers @param {number} atMs
  * @returns {[string | null, Seg[]][]}
  */
-function detailsOf(account, providers, atMs) {
+function detailsOf(account, snapshot, providers, atMs) {
   const { entry, state } = shownOf(account);
   const stamp = (/** @type {number} */ at) => `${age(atMs - at)} ago (${absoluteUtc(at)})`;
   const nameOf = (/** @type {AccountUsage} */ e) => homeName(providerOf(providers, e.provider), e.profile);
@@ -683,13 +825,12 @@ function detailsOf(account, providers, atMs) {
   // The read line gives a live reading's age.
   const read = entry.observed_at_ms;
   const readMs = read === null || state === "live" ? null : Math.max(atMs - read, 0);
-  lines.push(["status", [...(asking ? [seg("◌ ", "dim")] : []), ...stateSegs(state, readMs, true), ...reachedSegs(entry, atMs)]]);
-  const field = (/** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ role) => lines.push([label, [seg(text, role)]]);
-  const error = entry.status.error === null ? null : clean(trim(entry.status.error));
-  const retry = entry.status.retry_at_ms;
-  const again = retry === null ? null : `TTAM may ask again from ${absoluteUtc(retry)}, in ${age(retry - atMs)}.`;
-  if (error !== null) field("error", again === null ? error : `${error} ${again}`, "yellow");
-  else if (again !== null) field("retry", again, "yellow");
+  lines.push(["status", [...(asking ? [seg("◌ ", "dim", "as:asking")] : []), ...stateSegs(state, readMs), ...reachedSegs(entry, atMs)]]);
+  const field = (/** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ role, /** @type {import("./cells.js").Flag[]} */ ...flags) => lines.push([label, [seg(text, role, ...flags)]]);
+  const own = ownLimit(entry);
+  if (own !== null) field("account", `✗ ${limitText(own)}`, "red", "sign:✗", "as:limited:");
+  const trouble = troubleOf(entry, atMs);
+  if (trouble !== null) field(trouble[0], trouble[1], "yellow");
   const windowLine = (/** @type {string} */ label, /** @type {UsageWindow | null} */ window) => {
     const shown = windowState(window, atMs);
     const resetAt = window?.resets_at_ms ?? null;
@@ -697,11 +838,23 @@ function detailsOf(account, providers, atMs) {
     let text;
     if (shown.kind === "missing") text = "no reading";
     else if (shown.kind === "invalid") text = "unreadable percentage";
-    else if (shown.kind === "reset") text = `window restarted at ${at}; the cached figure no longer applies`;
-    else text = shown.resetIn === null ? `${fixed(shown.percent, 1)}% used · reset time unknown` : `${fixed(shown.percent, 1)}% used · resets in ${age(shown.resetIn)} (${at})`;
-    const mark = window === null ? null : markOf(entry, window, atMs);
-    if (mark?.kind === "reached") text += ` · limited: ${limitText(mark.reason)}`;
-    if (mark?.kind === "older") text += ` · read ${stamp(mark.at)}, before the account's reading`;
+    else if (shown.kind === "reset") text = resetAt === null ? "reset since the reading · reset time unknown" : `window restarted at ${at} · the cached figure no longer applies`;
+    else if (window === null || shown.resetIn === null) text = `${usageShare(shown.percent, 1)} used · reset time unknown`;
+    else {
+      const passed = passedOf(window);
+      const out = runsOut(entry, window, atMs);
+      text = `${usageShare(shown.percent, 1)} used${recentUse(window)}${passed === null ? "" : `, ${wholeShare(passed)} of the time passed`} · resets in ${age(shown.resetIn)} (${at})`;
+      if (out !== null) {
+        const rate = out.over === null ? "its average rate" : `its rate over ${age(out.over)}`;
+        text += ` · at ${rate} runs out in ${age(out.at - atMs)} (${absoluteUtc(out.at)})`;
+      }
+    }
+    if (window !== null) {
+      const reason = reachedReason(window, atMs);
+      if (reason !== null) text += ` · limited: ${limitText(reason)}`;
+      const earlier = windowLag(entry, window);
+      if (earlier !== null) text += ` · read ${stamp(earlier)}, before the account's reading`;
+    }
     field(label, text, "text");
   };
   for (const period of ownPeriods(entry)) {
@@ -712,16 +865,30 @@ function detailsOf(account, providers, atMs) {
     lines.push([null, [seg(scope, "subtle")]]);
     for (const window of windowsOf(entry, scope)) windowLine(`  ${periodText(entry, window)}`, window);
   }
+  const wrote = writersText(account, snapshot);
+  if (wrote !== null) field("wrote", wrote, "text");
   if (read !== null) field("read", stamp(read), "subtle");
   field("source", clean(entry.source), "subtle");
-  // Each home of a shared account, with its own state, time and source.
+  // Each home of a shared account, with its own state, time and source, and what the lines of the
+  // home shown leave out.
   if (account.homes.length > 1) {
     account.homes.forEach((home, index) => {
-      const said = stateSegs(home.state, null, true)
+      const said = stateSegs(home.state, null)
         .map((s) => s[0])
         .join("");
       const at = home.entry.observed_at_ms;
-      field(index === 0 ? "homes" : "", `${nameOf(home.entry)} · ${said}${at === null ? "" : ` · read ${stamp(at)}`} · ${clean(home.entry.source)}`, "subtle");
+      const parts = [nameOf(home.entry), said, ...(at === null ? [] : [`read ${stamp(at)}`]), clean(home.entry.source)];
+      if (index !== account.shown) {
+        const why = troubleOf(home.entry, atMs);
+        if (why !== null) parts.push(why[1]);
+        const note = noteOf(home.entry);
+        // A note beside a reading only describes it.
+        if (note !== null && home.state !== "live" && home.state !== "cached") parts.push(note);
+        // The same answer from two homes is said once.
+        const resets = resetsText(home.entry, atMs);
+        if (resets !== null && !sameResets(home.entry, entry)) parts.push(`resets: ${resets}`);
+      }
+      field(index === 0 ? "homes" : "", parts.join(" · "), "subtle", `sign:${STATES[home.state].mark}`);
     });
   }
   const credits = creditsCell(entry);
@@ -729,11 +896,11 @@ function detailsOf(account, providers, atMs) {
   const resets = resetsText(entry, atMs);
   if (resets !== null) field("resets", resets, "subtle");
   if (entry.status.extra_usage !== null) {
-    const extra = clean(trim(entry.status.extra_usage));
+    const extra = lineOf(entry.status.extra_usage);
     field("extra", extra.startsWith("extra usage ") ? extra.slice("extra usage ".length) : extra, "subtle");
   }
   // Why an account without a reading has none, which the status line only names.
-  const note = entry.note ?? entry.status.unavailable;
-  if (note !== null) field("note", clean(note), "dim");
+  const note = noteOf(entry);
+  if (note !== null) field("note", note, "dim");
   return lines;
 }

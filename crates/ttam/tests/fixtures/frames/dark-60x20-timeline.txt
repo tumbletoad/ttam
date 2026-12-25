@@ -1,0 +1,20 @@
+  ◆    agents 12    working 7    waiting 2      ● 08:30:00  
+ ╭ AGENTS ────────────────────────────────────────────────╮ 
+ │ work 3h18 · wait 50m    ▁█▄▄█▄▄█▁▄▄▄                   │ 
+ │ 2+ working 1h · peak 5  ████████████                   │ 
+ │     AGENT               60m      now   WORKED   WAITED │ 
+ │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 
+ │ ○   dev-72              ▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
+ │ ‖   notes               ║║║║║║║║║║║║        0        0 │ 
+ │ ⠦   ttam-ui             ▆▆◆▁▆▆◆▆▆▆▆▆      46m      10m │ 
+ │ …   ├─ Check resize…           ▆…………       7m        0 │ 
+ │ ⠼   └─ Audit rendere…             ▆▆      10m        0 │ 
+ │ ⠏      └─ scan fixtu…              ▆       4m        0 │ 
+ │      t hide timeline   W pauses   U usage  1–7 of 21 ↓ │ 
+ ╰────────────────────────────────────────────────────────╯ 
+ ╭ RESOURCES ─────────────────────────────────────────────╮ 
+ │ 10 hosts, 5 helpers · CPU 38.6% · MEM 3.1G   1 of 15 ↓ │ 
+ │   CPU↓ SHARE   MEM   RECENT CPU   PID PROCESS          │ 
+ │  23.4%   61%  412M ▂▂▃▆▅▄▆█▆▅▄▅ 41230 ttam-ui          │ 
+ ╰────────────────────────────────────────────────────────╯ 
+  q quit  ↑↓ select  / filter  E events  ? help   C 2 gaps  

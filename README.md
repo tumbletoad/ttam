@@ -4,10 +4,10 @@
 [TumbleToad](https://tumbletoad.com).
 
 TTAM shows the coding agent sessions running on your machine: Claude Code, Codex, Antigravity, the
-Cursor CLI and the Grok CLI, with their subagents and workflow members, what each is doing, its model and
-context, and the CPU and memory of its process. It also shows how much of each account's plan is
-left, for Claude, Codex, Antigravity, Cursor and Grok. It runs beside the agents, also beside
-hosts such as T3 Code, and needs nothing installed into them.
+Cursor CLI and the Grok CLI, with their subagents and workflow members, what each is doing, its
+model and context, and the CPU and memory of its process. It also shows how much of each account's
+plan is left, for Claude, Codex, Antigravity, Cursor and Grok. It runs beside the agents, also
+beside hosts such as T3 Code, and needs nothing installed into them.
 
 An app of your own can use the same: TTAM Core, the program `ttam-core`, finds the sessions and
 plan usage and answers in JSON Lines. See [TTAM Core in your app](docs/embedding.md).
@@ -15,29 +15,27 @@ plan usage and answers in JSON Lines. See [TTAM Core in your app](docs/embedding
 TTAM is an early alpha (0.x): see [Versioning](#versioning).
 
 ```text
-  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00
- ╭────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ STATE         AGENT                                CONTEXT                  LAST ACTIVITY      │
- │ ────────────────────────────────────────────────────────────────────────────────────────────── │
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮
+ │ STATE           AGENT                       MODEL               CONTEXT      LAST ACTIVITY     │
+ │                                     t timeline   W pauses   P projects   U usage  1–15 of 21 ↓ │
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │
- │ ○ idle        dev-72                               ━━━━━  646k  65%          12h  Bash         │
- │ ‖ suspended   notes                                ━━━━━   12k   6%         2h00  Write        │
- │ ⠦ working     ttam-ui                              ━━━━━  182k  18% +12k      3s  Edit         │
- │ … quiet       ├─ general-purpose · Check resize…   ━━━━━   41k   4%          18m  Bash         │
- │ ⠼ working     └─ Explore · Audit renderer parity   ━━━━━   64k   6% +3.1k     1s  Read         │
- │ ◆ waiting     sdk-docs-6f                          ━━━━━  185k  18% +2.2k     8s  playwright·… │
- │ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ 3h00   host 7700 · 3 threads │
- │ ○ idle        Debug Bluetooth pairing              ━━━━━   50k  12% +5.1k   3h57  shell        │
- │ ⠹ working     API documentation                    ━━━━━  121k  30% +8.7k     2s  edit         │
- │ ❯ shell       Release checklist                    ━━━━━  372k  93%           1s  shell        │
- │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │
- │ ◆ waiting     Garden planner                       ╌╌╌╌╌   80k    ?          40s  apply_patch  │
+ │ ○ idle          dev-72                      opus-5.5·high        646k  65%    12h  Bash        │
+ │ ‖ suspended     notes                       haiku-5.5·low         12k   6%   2h00  Write       │
+ │ ⠦ working 26m   ttam-ui                     opus-5.5·high        182k  18%     3s  Edit        │
+ │ … quiet         ├─ Check resize behaviour   opus-5.5·high         41k   4%    18m  Bash        │
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯
-  q quit  ↑↓ select  / filter  p e h c panes  E events  u usage  s settings  ? help       ◐ 2 gaps
+ ╭ RESOURCES ─────────────────────────────────────────────────────────────────────────────────────╮
+ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G                            R open  1–2 of 15 ↓ │
+ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                      │
+ │  23.4% ━━━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code            │
+ │   6.8% ━━━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation · T3 Code  │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+  q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help   C 2 gaps
 ```
 
-A wider terminal adds the PLAN pane with each account's limits, and the SURFACE, PROJECT, MODEL,
-UP, CPU, MEM and PID columns. `ttam --demo` shows this view with synthetic sessions.
+The timeline appears from 180 columns. Press `t` to show or hide it and `R` to explore
+processes in RESOURCES. Try `ttam --demo` with synthetic sessions.
 
 ## Install
 
@@ -88,7 +86,7 @@ cargo install --path crates/ttam --locked
 ttam                 # the live view
 ttam --demo          # the live view with synthetic sessions, reading no agent data
 ttam --once          # one plain snapshot
-ttam usage           # how much of each account's plan is left
+ttam usage           # how much of each account's plan is used
 ttam explain [ID]    # why each session is shown, left out or unknown
 ttam doctor          # what TTAM can detect here, and its coverage gaps
 ttam kill ID         # end one session's process, after you confirm
@@ -101,10 +99,17 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 | Key | Action |
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
+| `w` | select the next session shown waiting, or failed where none waits |
+| `W` | pauses in the last hour and how long sessions waited together |
 | `Enter` | full details of the selected session |
 | `/` | filter |
-| `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE |
-| `E` / `U` | all events / every usage window with its source |
+| `p` `e` `r` `h` `c` | show or hide PLAN, EVENTS, RESOURCES, HELPERS, COVERAGE |
+| `E` | all events, and from one to its session. Tab switches between events and pauses |
+| `U` | every usage window with its source |
+| `R` | open RESOURCES full screen, Tab to switch between CPU and memory |
+| `P` | what each project did in the last hour, and by which sessions |
+| `C` | all coverage notes, gaps first |
+| `t` | show or hide what each session did in the last hour |
 | `u` | refresh account usage now |
 | `s` | settings page |
 | `x` / `X` | end the selected session's process / force it |
@@ -116,6 +121,8 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 - **Your agents' files, read only.** TTAM reads session registrations, transcripts and databases,
   and T3 Code's thread state. It writes nothing to them, takes no lock on them, installs no hooks
   and edits no agent configuration.
+- **The Git branch.** Of each session's project folder TTAM reads which branch its repository has
+  checked out, from Git's own files and without running `git`.
 - **Running processes.** It reads each agent process's identity, arguments, CPU, memory and
   environment, and of T3 Code's processes all but the environment. Of an environment it keeps only
   the variables that name its provider home and TTAM's own mark for its usage queries; nothing

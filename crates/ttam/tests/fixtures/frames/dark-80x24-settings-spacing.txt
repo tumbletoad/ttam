@@ -1,0 +1,24 @@
+  ◆     agents 12     working 7     waiting 2     failed 1          ● 08:30:00  
+ ╭ SETTINGS ──────────────────────────────────────────────────────────────────╮ 
+ │ demo, not saved                                             19–31 of 106 ↕ │ 
+ │ File  none                                                                 │ 
+ │       Demo: changes apply to this session and are never saved.             │ 
+ │                                                                            │ 
+ │     panes.resources  true                                                  │ 
+ │       RESOURCES, the processes using the most CPU.                         │ 
+ │     panes.helpers    false                                                 │ 
+ │       HELPERS, the helper processes.                                       │ 
+ │     panes.coverage   false                                                 │ 
+ │       COVERAGE notes.                                                      │ 
+ │                                                                            │ 
+ │ LAYOUT                                                                     │ 
+ │ › ● layout.spacing  +2                                                     │ 
+ │       default: +1                                                          │ 
+ │       Extra spaces between columns in AGENTS, EVENTS, HELPERS, DETAILS and │ 
+ │       the top bar.                                                         │ 
+ │                                                                            │ 
+ │ ────────────────────────────────────────────────────────────────────────── │ 
+ │ layout.spacing changed for this session. The demo saves nothing.           │ 
+ │ Enter next: +0  r reset to default  ↑↓ select                              │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+   q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  

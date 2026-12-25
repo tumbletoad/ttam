@@ -1,24 +1,24 @@
-  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
- ╭────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │ STATE         AGENT                                CONTEXT                  LAST ACTIVITY      │ 
- │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ STATE           AGENT                       MODEL               CONTEXT      LAST ACTIVITY     │ 
+ │                                                                                    4–8 of 21 ↕ │ 
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │ 
- │ ○ idle        dev-72                               ━━━━━  646k  65%          12h  Bash         │ 
- │ ‖ suspended   notes                                ━━━━━   12k   6%         2h00  Write        │ 
- │ ⠦ working     ttam-ui                              ━━━━━  182k  18% +12k      3s  Edit         │ 
- │ … quiet       ├─ general-purpose · Check resize…   ━━━━━   41k   4%          18m  Bash         │ 
- │ ⠼ working     └─ Explore · Audit renderer parity   ━━━━━   64k   6% +3.1k     1s  Read         │ 
- │ ⠏ working        └─ scout · scan fixtures          ━━━━━   18k   9% +900      1s  Grep         │ 
- ╰────────────────────────────────────────────────────────────────────────────────── 1–7 of 21 ↓ ─╯ 
- ╭ EVENTS · 10 newest first · E closes ───────────────────────────────────────────────────────────╮ 
- │   1s  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 
+ │ ⠦ working 26m   ttam-ui                     opus-5.5·high        182k  18%     3s  Edit        │ 
+ │ … quiet         ├─ Check resize behaviour   opus-5.5·high         41k   4%    18m  Bash        │ 
+ │ ⠼ working 10m   └─ Explore · Audit rende…   opus-5.5·high         64k   6%     1s  Read        │ 
+ │ ⠏ working  4m      └─ scout · scan fixtu…   haiku-5.5·low         18k   9%     1s  Grep        │ 
+ │›◆ approve 12m   sdk-docs-6f                 sonnet-5.5·med       185k  18%    12m  playwright… │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ 23 newest first · E closes   Tab pauses                                            1–9 of 23 ↓ │ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
- │   4m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                │ 
+ │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 
+ │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                       │ 
  │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                   │ 
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                       │ 
- │  12m  ◆  Claude · sonnet-5.5·med · sdk-docs-6f waiting                                         │ 
+ │  10m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                │ 
+ │› 12m  ◆  Claude · sonnet-5.5·med · sdk-docs-6f waiting                                         │ 
  │  15m  ▼  Claude · sonnet-5.5·med · Lint the workspace ended                                    │ 
- │  30m  ▲  Claude · opus-5.5·high · dev-72 started                                               │ 
- │  50m  ◆  Codex · gpt-6.1·med · Garden planner waiting                                          │ 
- ╰────────────────────────────────────────────────────────────────────────────────── 1–9 of 10 ↓ ─╯ 
-   q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  
+ │  25m  ▲  Claude · opus-5.5·high · Check resize behaviour started                               │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+   q  quit   ↑↓  pick   Enter  agent   PgUp PgDn  page   Esc  back   ?  help              ◐ 2 gaps  

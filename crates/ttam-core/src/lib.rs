@@ -1,6 +1,10 @@
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+compile_error!("TTAM runs on Linux, macOS and Windows");
+
 pub mod account_usage;
 pub mod antigravity_sign_in;
 pub mod antigravity_usage;
+mod branch;
 pub mod claude_models;
 mod claude_settings;
 pub mod claude_sign_in;
@@ -10,7 +14,9 @@ pub mod collector;
 pub mod cursor_sign_in;
 pub mod cursor_usage;
 pub mod demo;
+mod diagnostics;
 pub mod explain;
+mod files;
 pub mod grok_sign_in;
 pub mod grok_usage;
 pub mod homes;
@@ -20,6 +26,8 @@ pub mod kill;
 pub mod live_usage;
 pub mod machine;
 pub mod model;
+mod output;
+mod pace;
 pub mod platform;
 pub mod providers;
 mod secret;

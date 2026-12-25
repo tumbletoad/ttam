@@ -1,0 +1,12 @@
+ ◆    12    work 7    wait 2    ● 08:30 
+ ╭ COVERAGE ──────────────────────────╮ 
+ │ 2 gaps · C closes      1–7 of 24 ↓ │ 
+ │ ◐ gap · Claude Code                │ 
+ │   1 workflow member has an         │ 
+ │   unverified transcript identity;  │ 
+ │   it is omitted.                   │ 
+ │ ◐ gap · codex-work                 │ 
+ │   TTAM cannot tell if a session is │ 
+ │   working: the turn database has   │ 
+ ╰────────────────────────────────────╯ 
+ q quit  Esc back  ? help      ◐ 2 gaps 

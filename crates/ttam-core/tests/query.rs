@@ -294,8 +294,8 @@ fn the_recorded_conversations_are_runs_that_could_have_happened() {
             }
             let events = snapshot["events"].as_array().unwrap();
             let event = |kind: &str, id: &str, row: &Value| {
-                let (name, provider) = (row["name"].to_string(), row["provider"].to_string());
-                (kind.to_owned(), id.to_owned(), name, provider)
+                let identity = ["name", "provider", "home_id"].map(|field| row[field].to_string());
+                (kind.to_owned(), id.to_owned(), identity)
             };
             let mut expected = Vec::new();
             let mut kept: &[Value] = &[];
@@ -312,10 +312,10 @@ fn the_recorded_conversations_are_runs_that_could_have_happened() {
                             if old["activity"] != row["activity"]
                                 && matches!(
                                     row["activity"].as_str(),
-                                    Some("waiting" | "suspended")
+                                    Some("waiting" | "failed" | "suspended")
                                 ) =>
                         {
-                            expected.push(event("state", id, row))
+                            expected.push(event(row["activity"].as_str().unwrap(), id, row))
                         }
                         Some(_) => {}
                     }
@@ -339,9 +339,11 @@ fn the_recorded_conversations_are_runs_that_could_have_happened() {
                 .iter()
                 .map(|e| {
                     assert_eq!(e["at_ms"], captured, "{at}: an event of another pass");
-                    let kind = e["kind"].as_str().unwrap().to_owned();
-                    let id = e["row_id"].as_str().unwrap().to_owned();
-                    (kind, id, e["label"].to_string(), e["provider"].to_string())
+                    event(
+                        e["kind"].as_str().unwrap(),
+                        e["row_id"].as_str().unwrap(),
+                        e,
+                    )
                 })
                 .collect();
             made.sort();

@@ -28,6 +28,19 @@ fn demo_json_is_a_versioned_snapshot_without_live_data() {
     assert!(unsafe_found.is_empty(), "{unsafe_found:?}");
     let agents = value["agents"].as_array().unwrap();
     assert_eq!(agents.len(), 17);
+    let actions = |id: &str| &agents.iter().find(|row| row["row_id"] == id).unwrap()["actions"];
+    for id in ["claude-ttam-ui", "codex-personal-garden", "agy-uploader"] {
+        assert_eq!(actions(id), &serde_json::json!(["end"]), "{id}");
+    }
+    for id in [
+        "claude-ttam-ui-explore",
+        "codex-work-api",
+        "codex-work-api-explorer",
+        "agy-atlas",
+        "agy-atlas-reviewer",
+    ] {
+        assert_eq!(actions(id), &serde_json::json!([]), "{id}");
+    }
     assert_eq!(value["homes"].as_array().unwrap().len(), 4);
     assert!(agents.iter().all(|a| a["owner"]["started"].is_string()));
     assert!(
@@ -103,13 +116,16 @@ fn missing_explicit_config_fails() {
 }
 #[test]
 fn kill_is_the_one_documented_control() {
-    let output = run(&["--help"]);
-    let text = String::from_utf8(output.stdout).unwrap();
+    let flat = |output: &std::process::Output| {
+        let text = String::from_utf8_lossy(&output.stdout);
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let text = flat(&run(&["--help"]));
     assert!(text.contains("The one agent control is ending a session's process"));
     assert!(!text.contains("No agent controls"));
     let help = run(&["kill", "--help"]);
     assert!(help.status.success());
-    let text = String::from_utf8(help.stdout).unwrap();
+    let text = flat(&help);
     for needle in [
         "--force",
         "--yes",
@@ -154,25 +170,25 @@ fn kill_refuses_without_a_terminal_or_with_demo_data_before_collecting() {
         "{error}"
     );
     assert!(error.contains("Nothing was killed"));
+    let refused = |output: std::process::Output, option: &str| {
+        assert_eq!(output.status.code(), Some(2), "{option}");
+        assert!(output.stdout.is_empty(), "{option}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        let said = format!("'{option}' cannot be used with 'ttam kill'");
+        assert!(error.contains(&said), "{error}");
+    };
+    // No homes here: `--demo` refuses those before it comes to the command.
     for args in [
         &["--demo", "kill", "claude-ttam-ui"][..],
         &["--demo", "kill", "claude-ttam-ui", "--yes"][..],
     ] {
-        let output = run(args);
-        assert!(!output.status.success());
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            error.contains("--demo") && error.contains("Nothing was killed"),
-            "{error}"
-        );
+        refused(run(args), "--demo");
     }
     // Synthetic homes and an ID that is neither a PID nor a hex prefix, so
     // even a regressed guard could not resolve a real session.
     let mut args = empty_homes(tmp.path());
     args.extend(["--json", "kill", "no-such-agent", "--yes"].map(String::from));
-    let output = ttam(tmp.path()).args(&args).output().unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("no output mode"));
+    refused(ttam(tmp.path()).args(&args).output().unwrap(), "--json");
 }
 
 #[test]
@@ -217,15 +233,12 @@ fn sleeper_child() {
     }
 }
 #[test]
-fn explain_is_documented_passive_and_refuses_demo_data() {
+fn explain_is_documented_passive() {
     let help = run(&["explain", "--help"]);
     assert!(help.status.success());
     let text = String::from_utf8(help.stdout).unwrap();
     assert!(text.contains("shown, rejected or unknown"));
     assert!(text.contains("Passive"));
-    let demo = run(&["--demo", "explain"]);
-    assert!(!demo.status.success());
-    assert!(String::from_utf8_lossy(&demo.stderr).contains("explain needs live observation"));
 }
 
 /// `ttam` with `args` and a synthetic configuration, isolated in `tmp`.
@@ -243,14 +256,14 @@ fn isolated(tmp: &std::path::Path, args: &[&str]) -> std::process::Output {
 }
 
 #[test]
-fn usage_prints_one_line_per_account_and_a_versioned_report() {
+fn usage_prints_a_block_per_account_and_a_versioned_report() {
     let output = run(&["--demo", "usage"]);
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
-    let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 4, "{text}");
-    assert!(lines[0].starts_with("Claude Code · Max 20x · 5h 6% used, 94% left, resets in "));
-    assert!(lines[2].contains("limit reached: weekly limit"), "{text}");
+    let blocks: Vec<&str> = text.split("\n\n").collect();
+    assert_eq!(blocks.len(), 4, "{text}");
+    assert!(blocks[0].starts_with("Claude Code  Max 20x\nstatus    ● live\n5h        6.0% used, "));
+    assert!(blocks[2].contains("✗ weekly limit"), "{text}");
     assert!(!text.contains('\u{1b}'));
     // Flags work before and after the subcommand.
     for args in [
@@ -261,7 +274,10 @@ fn usage_prints_one_line_per_account_and_a_versioned_report() {
         assert!(output.status.success());
         let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         schema_check::Schemas::load().assert_valid(schema_check::USAGE, None, &value);
-        assert_eq!(value["account_usage"].as_array().unwrap().len(), 4);
+        let accounts = value["account_usage"].as_array().unwrap();
+        assert_eq!(accounts.len(), 4);
+        // The report has no sessions that a session's part could name.
+        assert!(accounts.iter().all(|account| account["output"].is_null()));
         assert_eq!(value["homes"].as_array().unwrap().len(), 4);
     }
 }
@@ -327,16 +343,14 @@ fn usage_queries_live_by_default_and_cached_starts_no_query() {
     let text = isolated(tmp.path(), &["--home", home.as_str(), "usage", "--cached"]);
     assert_eq!(text.status.code(), Some(3));
     let text = String::from_utf8(text.stdout).unwrap();
-    assert!(text.contains("synthetic · no reading"), "{text}");
+    assert!(
+        text.contains("synthetic  —\nstatus    — not read\n"),
+        "{text}"
+    );
 
-    for (args, error) in [
-        (&["usage", "--cached", "--live-usage"][..], "--cached"),
-        (&["usage", "--once"], "--once"),
-    ] {
-        let output = isolated(tmp.path(), args);
-        assert_eq!(output.status.code(), Some(1), "{args:?}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains(error));
-    }
+    let output = isolated(tmp.path(), &["usage", "--cached", "--live-usage"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--cached"));
     let help = run(&["usage", "--help"]);
     let help = String::from_utf8(help.stdout).unwrap();
     assert!(
@@ -402,7 +416,7 @@ fn options_before_and_after_the_subcommand_count_as_one_command_line() {
         ),
         (
             &["-i", "2", "usage", "--cached", "-i", "3"],
-            "'--interval <INTERVAL>' cannot be used multiple times",
+            "'--interval <SECONDS>' cannot be used multiple times",
         ),
         (
             &["--live-usage", "usage", "--no-live-usage"],
@@ -473,4 +487,97 @@ fn provider_options_name_the_provider_and_an_unknown_key_is_refused() {
             .any(|h| h["provider"] == "claude" && h["label"] == "probe" && h["present"] == false),
         "{homes:?}"
     );
+}
+
+/// Raw mode leaves Ctrl+Break to Windows, which ends a program that does not
+/// handle it. The view runs in a console without a window, which a child of
+/// this test has to itself, and it alone gets the key.
+#[cfg(windows)]
+#[test]
+fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
+    use std::fs::File;
+    use std::os::windows::{io::AsRawHandle, process::CommandExt};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::System::Console::{
+        CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, GetConsoleMode, GetConsoleProcessList,
+        GetConsoleScreenBufferInfo, GetConsoleTitleW,
+    };
+    use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+
+    const OWN_CONSOLE: &str = "TTAM_TEST_OWN_CONSOLE";
+    // SAFETY: the list has room for the one entry it is said to have.
+    let sharing = unsafe { GetConsoleProcessList(&mut 0, 1) };
+    if sharing != 1 {
+        assert!(
+            std::env::var_os(OWN_CONSOLE).is_none(),
+            "{sharing} processes in what should be the test's own console"
+        );
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "ctrl_break_ends_the_view_and_gives_the_terminal_back",
+            ])
+            .env(OWN_CONSOLE, "1")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+        return;
+    }
+
+    let console = |name: &str| File::options().read(true).write(true).open(name).unwrap();
+    // The input mode, which raw mode changes, the height of the screen
+    // buffer, which the alternate screen changes, and the title.
+    let state = || {
+        let (keys, screen) = (console("CONIN$"), console("CONOUT$"));
+        let (mut mode, mut buffer) = Default::default();
+        let mut title = [0; 1024];
+        // SAFETY: the handles are open, and all three are writable.
+        let read = unsafe {
+            GetConsoleMode(keys.as_raw_handle(), &mut mode) != 0
+                && GetConsoleScreenBufferInfo(screen.as_raw_handle(), &mut buffer) != 0
+                && GetConsoleTitleW(title.as_mut_ptr(), title.len() as u32) != 0
+        };
+        assert!(read, "{}", std::io::Error::last_os_error());
+        let end = title.iter().position(|&unit| unit == 0).unwrap();
+        let title = String::from_utf16_lossy(&title[..end]);
+        (mode, buffer.dwSize.Y, title)
+    };
+    let before = state();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut view = ttam(tmp.path())
+        .arg("--demo")
+        .stdin(console("CONIN$"))
+        .stdout(console("CONOUT$"))
+        .creation_flags(CREATE_NEW_PROCESS_GROUP)
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    // The title comes after raw mode and the alternate screen. The height says
+    // nothing here: a console's buffer can be as high as its window.
+    let drawn = |(mode, _, title): &(u32, i16, String)| *mode != before.0 && *title != before.2;
+    while !drawn(&state()) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let during = state();
+    // SAFETY: the event reaches the view's own process group only.
+    let pressed = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, view.id()) };
+    let ended = loop {
+        match view.try_wait().unwrap() {
+            None if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+            None => {
+                view.kill().unwrap();
+                break None;
+            }
+            ended => break ended,
+        }
+    };
+    assert!(drawn(&during), "before {before:?}, during {during:?}");
+    assert_ne!(pressed, 0, "the key was not sent");
+    assert!(ended.is_some_and(|status| status.success()), "{ended:?}");
+    assert_eq!(state(), before);
 }

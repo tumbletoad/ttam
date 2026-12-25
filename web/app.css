@@ -28,6 +28,22 @@ body {
 /* A reported row's state keeps its hue here: the terminal's paler blend
    falls under 4.5:1 on the light page, and the italic word still marks it. */
 
+/* A sign that the page's font lacks comes from another one, in its width. A
+   drawn run keeps its cells all the same, so that nothing after it moves: a
+   longer line or bar is cut, and a mark laps the space after it. In a strip
+   the next run follows at once. */
+.drawn {
+  display: inline-block;
+  vertical-align: top;
+  /* Its line's own indent moves the line already. */
+  text-indent: 0;
+}
+
+.drawn.bar,
+.strip .drawn {
+  overflow-x: clip;
+}
+
 /* The top bar's items in order, on as many lines as they need, the host and
    the clock together at the right end of the last. A narrow bar leaves out
    the title's words, the machine's figures and the host, and cuts an item
@@ -183,6 +199,13 @@ main {
   cursor: auto;
 }
 
+/* What PLAN says without an account. */
+.b-none {
+  margin: 0;
+  padding: 0.25lh 1.5ch;
+  border: 0;
+}
+
 .b-line,
 .b-field {
   grid-column: 1 / -1;
@@ -215,11 +238,21 @@ main {
 }
 
 /* Mark, label and figures in the terminal's slots: the figures keep their
-   22 cells and the label takes the rest. */
+   22 cells and the label takes the rest. A forecast stands before the
+   figures where the label leaves it room, and else under the label. */
 .b-limit {
   display: grid;
   grid-template-columns: 2ch minmax(0, 1fr) 22ch;
   white-space: pre;
+}
+
+.b-slot {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.b-out {
+  margin-inline-start: auto;
 }
 
 .b-own {
@@ -246,7 +279,50 @@ main {
    narrows give way down to the narrowest width their cells allow, and the
    browser cuts their text. A column with no cell shown takes no room. */
 #agents-pane {
+  scroll-margin-block-start: 1lh;
+  padding-block-start: 0.25lh;
   container: agents / inline-size;
+}
+
+/* The filter, in the pane's border as a card's title is. Its room grows
+   once it is in use. */
+#filter-bar {
+  display: flex;
+  gap: 1ch;
+  color: var(--fg-dim);
+}
+
+#filter {
+  width: 6ch;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-bright);
+  font: inherit;
+  outline: none;
+}
+
+#filter:is(:focus, :not(:placeholder-shown)) {
+  width: 24ch;
+}
+
+#filter::placeholder {
+  color: var(--fg-dim);
+  opacity: 1;
+}
+
+#filter-bar:has(:focus-visible) {
+  outline: 2px dashed var(--fg-accent);
+}
+
+#filter-clear {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-text);
+  font: inherit;
+  cursor: pointer;
 }
 
 #agents {
@@ -268,23 +344,28 @@ main {
   overflow-x: auto;
 }
 
+/* With no sessions to size the columns, leave the message the full width. */
+#agents:has(> .empty) {
+  grid-template-columns: [state] max-content [agent] 1fr [end];
+}
+
 #agents > [role="row"] {
   display: grid;
   grid-column: state / end;
   grid-template-columns: subgrid;
+  outline-offset: -2px;
 }
 
 /* A chosen row has a 2 px outline, the focused one a dashed one. */
 #agents > [data-row-id] {
   cursor: pointer;
-  outline-offset: -2px;
 }
 
 #agents > [data-chosen] {
   outline: 2px solid var(--fg-dim);
 }
 
-#agents > [data-row-id]:focus-visible {
+#agents > [role="row"]:focus-visible {
   outline: 2px dashed var(--fg-accent);
 }
 
@@ -310,13 +391,19 @@ main {
   border-bottom: 1px solid var(--line-rule);
 }
 
-.c-state { grid-column: state; padding-inline-start: 0; }
+/* Room for a state and its time, also while no row has one: a lone
+   session's turns move no column. */
+.c-state { grid-column: state; min-width: 13ch; padding-inline-start: 0; }
 /* The terminal's narrowest width for a column it narrows, and the gap. A
-   long path keeps its end, where the project's name is. */
+   long path keeps its end, where the project's name is. It and its branch
+   share the cell: what one does not need the other has. */
 .c-surface { grid-column: surface; min-width: 6ch; }
-.c-agent { grid-column: agent; min-width: 18ch; }
-.c-project { grid-column: project; min-width: 9ch; direction: rtl; text-align: left; }
-.c-project > * { direction: ltr; unicode-bidi: isolate; }
+.c-agent { grid-column: agent; min-width: 16ch; }
+.c-project { grid-column: project; min-width: 9ch; display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); }
+:is(.c-project, .u-folder) > .path { overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+:is(.c-project, .u-folder) > .path > * { direction: ltr; unicode-bidi: isolate; }
+.c-project > .branch,
+.c-project > .own + .path { display: none; }
 .c-model { grid-column: model; min-width: 7ch; }
 .c-context { grid-column: context; }
 .c-last { grid-column: last; min-width: 6ch; }
@@ -324,7 +411,8 @@ main {
 .c-cpu { grid-column: cpu; }
 .c-mem { grid-column: mem; }
 .c-pid { grid-column: pid; }
-.c-all { grid-column: state / end; padding-inline-start: 0; color: var(--fg-dim); }
+/* Even a long filter must fit inside the focus outline. */
+.c-all { grid-column: state / end; contain: inline-size; padding-inline: 1ch; color: var(--fg-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* A group's line and a shared host's: the title from the start, the
    group's usage 3 cells after it, the host's label just before its CPU,
@@ -334,7 +422,8 @@ main {
    wraps onto a second line, which the cell's one line hides. The usage
    takes the room the title and the label leave, as in the terminal, and
    shows whole or not at all: after the empty item before it, what does not
-   fit wraps onto its own hidden line. */
+   fit wraps onto its own hidden line. That hides the word read for a mark
+   too, which is placed out of the flow, only from a box with a position. */
 .c-title {
   contain: inline-size;
   grid-column: state / cpu;
@@ -346,6 +435,7 @@ main {
 }
 
 .c-title .usage {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   display: flex;
@@ -388,10 +478,26 @@ main {
   margin-top: 0;
 }
 
+/* A branch shows only where the names have their room. A worktree goes by its
+   repository there, and else by its own folder. */
+@container agents (width >= 200ch) {
+  .c-project > .branch,
+  .c-project > .own + .path {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .c-project > .own {
+    display: none;
+  }
+}
+
 /* A narrower table leaves columns out in the terminal's order, first PID,
    last LAST ACTIVITY, at widths that leave each kept column its narrowest
-   width. A shared host's PID then joins its label. Below 64 cells CONTEXT and LAST take their short
-   forms, and below 36 STATE keeps its glyph, its word still heard. */
+   width. A shared host's PID then joins its label. Below 64 cells CONTEXT
+   and LAST take their short forms, and below 38 STATE keeps its glyph, its
+   word still heard. */
 @container agents (width < 150ch) {
   .c-pid,
   .c-up,
@@ -428,14 +534,22 @@ main {
   }
 }
 
-@container agents (width < 48ch) {
+@container agents (width < 50ch) {
   .c-context {
     display: none;
   }
 }
 
-@container agents (width < 36ch) {
+@container agents (width < 38ch) {
   .c-last {
+    display: none;
+  }
+
+  .c-state {
+    min-width: 0;
+  }
+
+  .c-state > :nth-child(3) {
     display: none;
   }
 
@@ -446,13 +560,18 @@ main {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+    -webkit-user-select: none;
+    user-select: none;
   }
 }
 
-/* DETAILS: three columns when wide, two at medium widths, else one, at the
-   terminal's widths; a long value wraps where the terminal's card cuts it. */
+/* DETAILS: a column for each of its four sections when wide, then three with
+   the short LAST HOUR under ACTIVITY, then two, else one; a long value wraps
+   where the terminal's card cuts it. */
 #details-pane {
   container: details / inline-size;
+  /* Its title stands on the border, above the pane. */
+  scroll-margin-block-start: 1lh;
 }
 
 #details {
@@ -460,19 +579,33 @@ main {
   gap: 1lh 3ch;
 }
 
-@container details (width >= 112ch) {
-  #details {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@container details (76ch <= width < 112ch) {
+@container details (width >= 76ch) {
   #details {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+@container details (112ch <= width < 160ch) {
+  #details {
+    grid-template: auto 1fr / repeat(3, minmax(0, 1fr));
+  }
+
+  #details > :nth-child(1) {
+    grid-area: 1 / 1 / span 2;
+  }
 
   #details > :nth-child(3) {
-    grid-column: 2;
+    grid-area: 1 / 3 / span 2;
+  }
+
+  #details > :nth-child(4) {
+    grid-area: 2 / 2;
+  }
+}
+
+@container details (width >= 160ch) {
+  #details {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
@@ -486,12 +619,65 @@ main {
   margin: 0;
 }
 
-.d-field {
+/* HELP: a column per section where three fit; where two do, KEYS beside
+   STATES and TERMS below them in two; else one under the other. A label is as
+   wide as the longest key or state. */
+#help-pane {
+  container: help / inline-size;
+  /* Its title stands on the border, above the pane. */
+  scroll-margin-block-start: 1lh;
+}
+
+#help {
+  display: grid;
+  gap: 0.5lh 3ch;
+  padding-block-start: 0.5lh;
+}
+
+@container help (width >= 147ch) {
+  #help {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container help (97ch <= width < 147ch) {
+  #help {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #help > :nth-child(3) {
+    grid-column: 1 / -1;
+  }
+
+  #help > :nth-child(3) .d-fields {
+    columns: 2;
+    column-gap: 3ch;
+  }
+}
+
+summary {
+  width: fit-content;
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+
+summary:focus-visible {
+  outline: 2px dashed var(--fg-accent);
+  outline-offset: 2px;
+}
+
+.d-field,
+.k-field {
   display: grid;
   grid-template-columns: 10ch minmax(0, 1fr);
 }
 
-.d-field dd {
+.k-field {
+  grid-template-columns: 13ch minmax(0, 1fr);
+  break-inside: avoid;
+}
+
+:is(.d-field, .k-field) dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -522,6 +708,513 @@ main {
 .note {
   padding-inline-start: 2ch;
   text-indent: -2ch;
+}
+
+/* A row of AGENTS in the hour: the strip and the totals keep their cells and
+   the name takes the rest, up to 44 cells, which the browser cuts. */
+#timeline-pane {
+  scroll-margin-block-start: 1lh;
+  container: timeline / inline-size;
+}
+
+#timeline {
+  width: min(100%, 170ch);
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+#timeline .cell {
+  padding: 0;
+  font-weight: normal;
+  text-align: start;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#timeline .t-strip {
+  width: 102ch;
+  padding-inline-start: 2ch;
+  text-overflow: clip;
+}
+
+.t-strip .full {
+  display: none;
+}
+
+#timeline .t-time {
+  width: 8ch;
+  text-align: end;
+}
+
+#timeline :is(.t-group, .t-total) .cell {
+  padding-top: 1lh;
+  vertical-align: baseline;
+}
+
+#timeline .t-head + .t-group .cell {
+  padding-top: 0;
+}
+
+#timeline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 3ch;
+  white-space: pre;
+}
+
+@container timeline (width < 160ch) {
+  #timeline {
+    width: min(100%, 130ch);
+  }
+
+  .t-strip .long {
+    display: none;
+  }
+
+  .t-strip .full {
+    display: inline;
+  }
+
+  #timeline .t-strip {
+    width: 62ch;
+  }
+}
+
+@container timeline (width < 104ch) {
+  .t-strip .full {
+    display: none;
+  }
+
+  .t-strip .short {
+    display: inline;
+  }
+
+  #timeline .t-strip {
+    width: 22ch;
+  }
+}
+
+/* As in the terminal, WROTE goes first and the rest of the totals last. */
+@container timeline (width < 62ch) {
+  #timeline .t-wrote {
+    display: none;
+  }
+}
+
+@container timeline (width < 46ch) {
+  #timeline .t-time {
+    display: none;
+  }
+}
+
+/* A pause a line. Its name and its project share what the other columns
+   leave, and the browser cuts them. */
+#pauses-pane {
+  scroll-margin-block-start: 1lh;
+  container: pauses / inline-size;
+}
+
+/* One column per minute, including the newest one even on a phone. */
+.wait-chart {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  gap: 1ch;
+  margin-inline-start: 2ch;
+  white-space: nowrap;
+}
+
+.wait-minutes {
+  width: min(60ch, 100cqi - 13ch);
+}
+
+.work-minutes {
+  vertical-align: middle;
+  width: 100%;
+}
+
+:is(.wait-minutes, .work-minutes) {
+  display: inline-grid;
+  height: 0.9em;
+  grid-template-columns: repeat(60, 1fr);
+  align-items: end;
+}
+
+:is(.wait-minutes, .work-minutes) > span {
+  position: relative;
+  height: 1px;
+  background-color: currentColor;
+}
+
+/* Give even a one-pixel baseline the full height for its tooltip. */
+:is(.wait-minutes, .work-minutes) > span::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 0.9em;
+}
+
+:is(.wait-minutes, .work-minutes) > span:hover::after {
+  outline: 1px solid currentColor;
+}
+
+@container pauses (width < 24ch) {
+  .wait-chart {
+    display: none;
+  }
+}
+
+#pauses {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+#pauses .cell {
+  padding: 0 0 0 2ch;
+  font-weight: normal;
+  text-align: start;
+}
+
+#pauses .a-right {
+  text-align: end;
+}
+
+#pauses .p-time {
+  width: 6ch;
+  padding: 0;
+}
+
+#pauses .p-kind {
+  width: 14ch;
+}
+
+#pauses .p-end {
+  width: 9ch;
+}
+
+#pauses .p-now {
+  width: 11ch;
+}
+
+#pauses .p-app {
+  width: 13ch;
+}
+
+#pauses .p-host {
+  width: 12ch;
+}
+
+/* As in AGENTS, a branch shows only where the names have their room. A folder
+   is cut for it only where a worktree goes by its repository. */
+@container pauses (width >= 150ch) {
+  .c-project.whole { grid-template-columns: auto minmax(0, 1fr); }
+
+  .c-project > .branch,
+  .c-project > .own + .path {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .c-project > .own {
+    display: none;
+  }
+}
+
+/* While AT SCAN is visible, leave at least 16 cells for the name. */
+@container pauses (width < 104ch) {
+  #pauses .p-project {
+    display: none;
+  }
+}
+
+@container pauses (width < 84ch) {
+  #pauses .p-host {
+    display: none;
+  }
+}
+
+@container pauses (width < 72ch) {
+  #pauses .p-app {
+    display: none;
+  }
+}
+
+@container pauses (width < 59ch) {
+  #pauses .p-now {
+    display: none;
+  }
+
+  /* With single spaces, even the longest label leaves 11 cells for the
+     name at 38ch. Keep the gaps until AT SCAN has room again. */
+  #pauses :is(.p-kind, .p-end, .p-agent) {
+    padding-left: 1ch;
+  }
+
+  #pauses .p-kind {
+    width: 12ch;
+  }
+
+  #pauses .p-end {
+    width: 8ch;
+  }
+}
+
+@container pauses (width < 38ch) {
+  #pauses .p-kind {
+    width: 3ch;
+  }
+
+  #pauses :is(td.p-kind > :nth-child(2), th.p-kind > *) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+/* The two lists that their headings sort, a project or a process a line. The
+   last column takes what the others leave, and the browser cuts it. */
+#projects-pane,
+#resources-pane {
+  scroll-margin-block-start: 1lh;
+}
+
+#projects-pane {
+  container: projects / inline-size;
+}
+
+#resources-pane {
+  container: resources / inline-size;
+}
+
+.list {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.list .cell {
+  padding: 0 0 0 2ch;
+  font-weight: normal;
+  text-align: start;
+}
+
+.list .cell:first-child {
+  padding: 0;
+}
+
+.list .a-right {
+  text-align: end;
+}
+
+/* A bold label can be wider than its cells: it runs into the gap. */
+.list [scope="col"] {
+  overflow: visible;
+}
+
+.list button,
+.leads {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.list button:hover,
+:is(tr, .event):hover .leads {
+  text-decoration: underline;
+}
+
+/* The whole row leads to the session that its button names. */
+.leads {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  outline: none;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: inherit;
+}
+
+:is(tr, .event):has(.leads) {
+  outline-offset: -2px;
+  cursor: pointer;
+}
+
+:is(tr, .event):has(.leads:focus-visible) {
+  outline: 2px dashed var(--fg-accent);
+}
+
+.list .u-share {
+  width: 17ch;
+}
+
+.list .u-agents,
+#resources .u-state {
+  width: 16ch;
+}
+
+#resources .u-cpu {
+  width: 6ch;
+}
+
+#resources .u-mem {
+  width: 8ch;
+}
+
+#resources .u-recent {
+  width: 14ch;
+}
+
+#resources .u-peak {
+  width: 10ch;
+}
+
+#resources .u-pid {
+  width: 9ch;
+}
+
+#resources .u-app {
+  width: 13ch;
+}
+
+/* As in the terminal, SHARE loses its bar first and then the columns go in
+   turn, so that the name keeps 17 cells, and 21 beside AGENTS. SHARE goes
+   sooner, so that a phone has more of the name. */
+@container resources (width < 116ch) {
+  #resources .u-share {
+    width: 7ch;
+  }
+
+  #resources :is(.u-of, td.u-share > [aria-hidden]:not(:last-child)) {
+    display: none;
+  }
+}
+
+@container resources (width < 106ch) {
+  #resources .u-agents {
+    display: none;
+  }
+}
+
+@container resources (width < 86ch) {
+  #resources .u-app {
+    display: none;
+  }
+}
+
+@container resources (width < 73ch) {
+  #resources .u-recent {
+    display: none;
+  }
+}
+
+@container resources (width < 59ch) {
+  #resources .u-peak {
+    display: none;
+  }
+}
+
+@container resources (width < 56ch) {
+  #resources .u-share {
+    display: none;
+  }
+}
+
+@container resources (width < 42ch) {
+  #resources .u-pid {
+    display: none;
+  }
+}
+
+#projects .u-worked {
+  width: 7ch;
+}
+
+#projects .u-wrote {
+  width: 8ch;
+}
+
+#projects .u-waited {
+  width: 9ch;
+}
+
+#projects .u-sessions {
+  width: 10ch;
+}
+
+#projects .u-app {
+  width: 13ch;
+}
+
+/* A folder is cut at its start. The caption wraps so the full path can
+   always be read after choosing a project. */
+.u-folder > .path {
+  display: block;
+  width: 100%;
+}
+
+.list-trail {
+  text-align: start;
+  padding: .5lh 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.list-trail button {
+  margin-inline-end: 2ch;
+  white-space: nowrap;
+}
+
+.u-prefix {
+  display: none;
+}
+
+@container projects (width < 78ch) {
+  #projects .u-app {
+    display: none;
+  }
+}
+
+/* As in the terminal, SESSIONS goes first, then SHARE and then AGENTS, so that
+   the folder keeps 16 cells. */
+@container projects (width < 85ch) {
+  #projects .u-share {
+    width: 7ch;
+  }
+
+  #projects :is(.u-of, td.u-share > [aria-hidden]:not(:last-child)) {
+    display: none;
+  }
+}
+
+@container projects (width < 75ch) {
+  #projects .u-sessions {
+    display: none;
+  }
+}
+
+@container projects (width < 65ch) {
+  #projects .u-share {
+    display: none;
+  }
+}
+
+@container projects (width < 58ch) {
+  #projects .u-agents {
+    display: none;
+  }
+
+  #projects .u-prefix {
+    display: inline;
+  }
 }
 
 /* The label takes at most 26 cells and half the card, as in the terminal;
@@ -580,9 +1273,26 @@ main {
 
   /* A touch screen has no pointer to show a cut label's whole text. */
   #helpers .h-label,
-  #helpers .h-detail {
+  #helpers .h-detail,
+  .u-folder > .path,
+  .u-lines {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  /* A session can have its first prompt for a name, so it gets two lines. */
+  .u-lines {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  /* So the numbers stand at the first line of a name that wraps, and two such
+     names do not read as one. */
+  .list .cell {
+    padding-block-end: 4px;
+    vertical-align: top;
   }
 }
 
@@ -593,11 +1303,17 @@ main {
     color: GrayText;
   }
 
+  .wait-minutes > .r-yellow,
+  .work-minutes > .r-green {
+    forced-color-adjust: none;
+    color: CanvasText;
+  }
+
   #agents > [data-chosen] {
     outline-color: Highlight;
   }
 
-  #agents > [data-row-id]:focus-visible {
+  #agents > [role="row"]:focus-visible {
     outline-color: CanvasText;
   }
 

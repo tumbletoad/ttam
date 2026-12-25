@@ -25,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 def run_json(command: list[str], timeout: int):
@@ -80,9 +80,10 @@ def main() -> int:
               f"this script reads {SCHEMA_VERSION}", file=sys.stderr)
         return 2
     explanation, explain_error = run_json([args.ttam, *args.ttam_arg, "--json", "explain"], args.timeout)
-    verdicts = explanation.get("verdicts") if isinstance(explanation, dict) else None
+    matches = isinstance(explanation, dict) and explanation.get("schema_version") == SCHEMA_VERSION
+    verdicts = explanation.get("verdicts") if matches else None
     if explanation is not None and verdicts is None:
-        explain_error = "explain --json is not a schema v8 report"
+        explain_error = f"explain --json is not a schema v{SCHEMA_VERSION} report"
 
     probe_sessions = {(s["provider"], s["session_id"], s["pid"]): s for s in probe.get("sessions", [])}
     roots, children = {}, []

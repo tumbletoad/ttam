@@ -5,11 +5,11 @@
 //! account email, the subject of Cursor's token or Grok's user, team and
 //! principal IDs are read, and only their hash is kept.
 
-use crate::account_usage::{CLAUDE_MAX, Stamp, native_stamp, open_regular, same_path};
 use crate::antigravity_sign_in::{self as antigravity, KeyMark, Keyring};
 use crate::claude_settings::{self, Told};
 use crate::claude_sign_in as claude;
 use crate::cursor_sign_in as cursor;
+use crate::files::{Stamp, native_stamp, open_regular, same_path};
 use crate::grok_sign_in as grok;
 use crate::homes::{Looks, Presence};
 use crate::keychain::{Item, Keychain};
@@ -27,12 +27,24 @@ const CODEX_AUTH_MAX: usize = 64 * 1024;
 /// three, and so is A, unnamed, A.
 /// Unique within one [`SignIns`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Generation(u64);
+pub struct Generation {
+    number: u64,
+    named: bool,
+}
 
-#[cfg(test)]
 impl Generation {
-    pub(crate) fn synthetic(n: u64) -> Self {
-        Self(n)
+    /// Whether all that was read for it is of one account. A sign-in that
+    /// names none can change to another account unseen.
+    pub(crate) fn is_one_account(self) -> bool {
+        self.named
+    }
+
+    #[cfg(test)]
+    pub(crate) fn synthetic(number: u64) -> Self {
+        Self {
+            number,
+            named: true,
+        }
     }
 }
 
@@ -241,6 +253,10 @@ struct Watch {
     /// from before, so the next account read starts a generation at the time
     /// it is read.
     interrupted: bool,
+    /// A check of this pass told the account.
+    told: bool,
+    /// Checks failed, and none has read a sign-in yet.
+    untold: bool,
     /// The Claude home's own settings.
     settings: claude_settings::Settings,
 }
@@ -250,6 +266,9 @@ struct Known {
     account: Account,
     generation: Generation,
     since_ms: u64,
+    /// From when on what the home writes is counted on the account: `since_ms`,
+    /// or when it was read for the first sign-in after checks that failed.
+    writes_ms: u64,
 }
 
 impl SignIns {
@@ -333,7 +352,12 @@ impl SignIns {
     /// either, and answers that no account is signed in.
     pub fn check(&mut self, provider: Provider, home: &Home) -> SignIn {
         let subject = crate::watch::Subject::SignIn(provider, &home.label);
-        crate::watch::reading(subject, || self.read(provider, home))
+        let found = crate::watch::reading(subject, || self.read(provider, home));
+        let watch = self.homes.entry((provider, home_key(&home.path)));
+        let watch = watch.or_default();
+        watch.told = matches!(found, SignIn::Known { .. });
+        watch.untold |= !watch.told && watch.known.is_none();
+        found
     }
 
     fn read(&mut self, provider: Provider, home: &Home) -> SignIn {
@@ -389,7 +413,7 @@ impl SignIns {
                 watch.lost |= watch
                     .file
                     .as_ref()
-                    .is_some_and(|file| !crate::account_usage::same_path(file, &path));
+                    .is_some_and(|file| !crate::files::same_path(file, &path));
                 let check = file_check(watch, &path, format);
                 file = Some(path);
                 check
@@ -435,16 +459,19 @@ impl SignIns {
             Some(known) if known.account == account && !watch.lost => known,
             previous => {
                 *generations += 1;
+                let another = previous.is_some() || watch.lost || watch.interrupted;
+                let since = |read: bool| if read { at_ms } else { 0 };
                 Known {
                     account,
-                    generation: Generation(*generations),
+                    generation: Generation {
+                        number: *generations,
+                        named: matches!(account, Account::Named(_)),
+                    },
                     // A switch is dated when a check finds it: a record that
                     // names no account and was written before may be the
                     // previous account's.
-                    since_ms: match previous {
-                        None if !watch.lost && !watch.interrupted => 0,
-                        _ => at_ms,
-                    },
+                    since_ms: since(another),
+                    writes_ms: since(another || watch.untold),
                 }
             }
         };
@@ -454,6 +481,8 @@ impl SignIns {
             file,
             lost: false,
             interrupted: false,
+            told: false,
+            untold: false,
             settings: std::mem::take(&mut watch.settings),
         };
         SignIn::Known {
@@ -461,6 +490,23 @@ impl SignIns {
             generation: known.generation,
             since_ms: known.since_ms,
         }
+    }
+
+    /// A new pass knows of no sign-in until a check tells it.
+    pub(crate) fn begin_pass(&mut self) {
+        for watch in self.homes.values_mut() {
+            watch.told = false;
+        }
+    }
+
+    /// Since when `home` is signed in to its account, if a check of this pass
+    /// told which one that is: since a check found it in the place of another
+    /// sign-in or after checks that could not tell any, and 0 where neither
+    /// was.
+    pub(crate) fn signed_in_since(&self, provider: Provider, home: &Home) -> Option<u64> {
+        let watch = self.homes.get(&(provider, home_key(&home.path)))?;
+        let known = watch.known.filter(|_| watch.told)?;
+        matches!(known.account, Account::Named(_)).then_some(known.writes_ms)
     }
 
     /// Name in each of `rows` the first of `homes` of its provider that is
@@ -679,7 +725,7 @@ impl Format {
     fn bound(self) -> usize {
         match self {
             Self::Codex => CODEX_AUTH_MAX,
-            Self::Claude => CLAUDE_MAX,
+            Self::Claude => claude::CLAUDE_MAX,
             Self::Antigravity => antigravity::SAVED_MAX,
         }
     }
@@ -906,6 +952,7 @@ pub(crate) mod tests {
                 note: None,
                 status: Default::default(),
                 reset_credits: None,
+                output: None,
                 sign_in: None,
             })
             .collect();
@@ -920,6 +967,56 @@ pub(crate) mod tests {
         assert!(
             rows.iter().all(|row| row.same_account.is_none()),
             "{rows:?}"
+        );
+    }
+
+    /// An account that took the place of another, or that no check before could
+    /// tell, is told apart from one there from the start. A sign-in that names
+    /// none, or cannot be read, is of no account.
+    #[test]
+    fn a_home_is_signed_in_to_its_account_since_nobody_else_can_have_been() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            label: "codex".into(),
+            path: dir.path().into(),
+            origin: crate::model::Origin::Named,
+        };
+        let signed_in = |sign_ins: &mut SignIns, saved: &str| {
+            std::fs::write(dir.path().join("auth.json"), saved).unwrap();
+            sign_ins.check(Provider::Codex, &home);
+            sign_ins.signed_in_since(Provider::Codex, &home)
+        };
+        let one = r#"{"tokens":{"account_id":"synthetic-account"}}"#;
+        let other = r#"{"tokens":{"account_id":"another-synthetic-account"}}"#;
+        let half_written = r#"{"tokens":{"#;
+        let mut first = SignIns::new(None, None);
+        assert_eq!(signed_in(&mut first, one), Some(0));
+        let changed_ms = now_ms();
+        let since_ms = signed_in(&mut first, other);
+        assert!(since_ms >= Some(changed_ms), "{since_ms:?}, {changed_ms}");
+        assert_eq!(signed_in(&mut first, half_written), None);
+        assert_eq!(signed_in(&mut first, other), since_ms);
+        assert_eq!(
+            signed_in(&mut first, r#"{"OPENAI_API_KEY":"synthetic"}"#),
+            None
+        );
+        assert!(signed_in(&mut first, one).is_some());
+        // Whatever kept the next pass from looking, it does not know.
+        first.begin_pass();
+        assert_eq!(first.signed_in_since(Provider::Codex, &home), None);
+
+        let mut untold = SignIns::new(None, None);
+        assert_eq!(signed_in(&mut untold, half_written), None);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let found_ms = now_ms();
+        let since_ms = signed_in(&mut untold, one);
+        assert!(since_ms >= Some(found_ms), "{since_ms:?}, {found_ms}");
+        assert_eq!(signed_in(&mut untold, one), since_ms);
+        // A saved reading from before is still of this account.
+        let found = untold.check(Provider::Codex, &home);
+        assert!(
+            matches!(found, SignIn::Known { since_ms: 0, .. }),
+            "{found:?}"
         );
     }
 
@@ -1444,10 +1541,10 @@ pub(crate) mod tests {
                 SignIn::Unknown(_) | SignIn::Overridden(_) => panic!("unknown"),
             };
             assert_eq!(account(), Account::of(Some("synthetic-a")));
-            let stamp = crate::account_usage::regular_stamp(&file);
+            let stamp = crate::files::regular_stamp(&file);
             replace_keeping_time(&file, &content("synthetic-b"), moved);
             assert!(
-                crate::account_usage::regular_stamp(&file) == stamp,
+                crate::files::regular_stamp(&file) == stamp,
                 "the size or write time changed"
             );
             assert_eq!(account(), Account::of(Some("synthetic-b")), "moved {moved}");

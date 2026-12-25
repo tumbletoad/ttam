@@ -1,12 +1,9 @@
-  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
- ╭ SETTINGS · saved at once ──────────────────────────────────────────────────────────────────────╮ 
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
+ ╭ SETTINGS ──────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ auto-save                                                                        58–77 of 95 ↕ │ 
  │ File  /home/demo/.ttam/config.toml                                                             │ 
- │       Edit it by hand or here. A change is saved at once and keeps comments.                   │ 
+ │       Edit it by hand or here. Saving keeps comments.                                          │ 
  │                                                                                                │ 
- │     claude.programs  true                                                                      │ 
- │       Start Claude Code where the saved sign-in cannot be used or the service cannot be        │ 
- │       reached, and to renew an expired sign-in. false: the usage service alone answers.        │ 
- │       Applies at the next start.                                                               │ 
  │     claude.binary    not set                                                                   │ 
  │       Native Claude Code executable for live usage. Not set: found on PATH. Applies at the     │ 
  │       next start.                                                                              │ 
@@ -24,7 +21,10 @@
  │ ›   codex.homes   shared = /srv/demo/codex-shared                                              │ 
  │       Codex homes to add, label = path. Found without it: ~/.codex, CODEX_HOME, ~/.*codex* and │ 
  │       the homes of running Codex. Applies at the next start.                                   │ 
+ │                                                                                                │ 
+ │ ANTIGRAVITY                                                                                    │ 
+ │     antigravity.usage  true                                                                    │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ edit it by hand in the file  ↑↓ select                                                         │ 
- ╰─────────────────────────────────────────────────────────────────────────────── 62–82 of 103 ↕ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    s Esc  close    ?  help                               ◐ 2 coverage gaps · scan 38 ms  

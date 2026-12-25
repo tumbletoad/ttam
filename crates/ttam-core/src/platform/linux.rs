@@ -1,7 +1,7 @@
+use super::ending::{identity_mismatch, os_error_text};
 use super::open_files::{OpenFile, file_identity};
 use super::{
-    CpuReading, FileOwners, Stop, TerminateReport, Termination, creation_token, identity_mismatch,
-    os_error_text, parse_linux_stat,
+    CpuReading, FileOwners, Stop, TerminateReport, Termination, creation_token, parse_linux_stat,
 };
 use crate::model::{Home, Missed, OwnershipResult, ProcessInfo, ProcessKey};
 use std::fs;
@@ -110,27 +110,38 @@ fn environment_value<'a>(entries: &'a [u8], name: &str) -> Option<&'a [u8]> {
 
 /// The process's start ticks and its CPU time, from one read of its `stat`.
 pub(super) fn identity(pid: u32) -> io::Result<Option<(u64, Option<CpuReading>)>> {
-    let stat = match fs::File::open(format!("/proc/{pid}/stat")) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+    let Some(stat) = stat_of(fs::File::open(format!("/proc/{pid}/stat")))? else {
+        return Ok(None);
     };
-    let mut value = String::new();
-    stat.take(16_385).read_to_string(&mut value)?;
     let at = std::time::Instant::now();
-    if value.len() > 16_384 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "process stat exceeded limit",
-        ));
-    }
-    Ok(parse_linux_stat(&value).map(|(started, ticks)| {
+    Ok(parse_linux_stat(&stat).map(|(started, ticks)| {
         let cpu = ticks.zip(clock_tick()).map(|(ticks, hz)| CpuReading {
             cpu_ms: u64::try_from(u128::from(ticks) * 1_000 / u128::from(hz)).unwrap_or(u64::MAX),
             at,
         });
         (started, cpu)
     }))
+}
+
+/// What a process's `stat`, as it was opened, says. `None` once the process
+/// is gone: then the open finds no file, and a read of a file opened before
+/// finds no process.
+fn stat_of(opened: io::Result<fs::File>) -> io::Result<Option<String>> {
+    let mut stat = String::new();
+    match opened.and_then(|file| file.take(16_385).read_to_string(&mut stat)) {
+        Ok(length) if length > 16_384 => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "process stat exceeded limit",
+        )),
+        Ok(_) => Ok(Some(stat)),
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(libc::ESRCH) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// A pidfd checked to hold the process a key names: see [`super::arm`].
@@ -391,6 +402,23 @@ mod tests {
         assert_eq!(args[args.len() - 4..], ["agy", "--log-file", "", "acp"]);
     }
 
+    /// A process can end between the open of its `stat` and the read.
+    #[test]
+    fn a_process_that_ends_before_its_stat_is_read_is_gone() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let open = || fs::File::open(format!("/proc/{}/stat", child.id()));
+        let (running, ended) = (open(), open());
+        let read = stat_of(running);
+        // Our own child only, through its handle.
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(read.unwrap().is_some());
+        assert_eq!(stat_of(ended).unwrap(), None);
+    }
+
     #[test]
     fn only_the_named_variable_is_taken_from_an_environment() {
         let entries =
@@ -417,23 +445,14 @@ mod tests {
         fs::create_dir_all(home.path.join("thread-writer-locks")).unwrap();
         let proc_root = temporary.path().join("proc");
         fs::create_dir_all(proc_root.join("42/fd")).unwrap();
-        let process = ProcessInfo {
-            key: ProcessKey {
+        let process = ProcessInfo::new(
+            ProcessKey {
                 pid: 42,
                 started: 99,
             },
-            parent_pid: None,
-            launcher: None,
-            executable: PathBuf::from("/tools/codex"),
-            args: vec!["codex".into(), "app-server".into()],
-            cwd: None,
-            started_at_ms: 0,
-            start_uncertainty_ms: 0,
-            cpu_percent: None,
-            rss_bytes: 0,
-            suspended: false,
-            provider_home: None,
-        };
+            "/tools/codex",
+            vec!["codex".into(), "app-server".into()],
+        );
         (temporary, home, vec![process], proc_root)
     }
 
@@ -529,11 +548,13 @@ mod tests {
             Err(io::Error::from(io::ErrorKind::PermissionDenied))
         });
         assert!(result.owners.is_empty());
+        assert_eq!(result.unchecked_owners, [processes[0].key].into());
         assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].source, "codex:synthetic");
         assert!(
             result.diagnostics[0]
                 .message
-                .contains("coverage is incomplete")
+                .contains("sessions can be missing")
         );
     }
 

@@ -1,13 +1,22 @@
-//! PLAN as blocks: one per account, in columns and bands. A block's head
+//! PLAN as blocks: one per account, stacked in columns. A block's head
 //! names the account and says its state; a line per limit has the same
 //! slots in every block, so the meters stand under each other.
 
-use super::plan::{
-    Account, Mark, ResetsCell, State, WindowState, account_name, credits_cell, extra_cell,
-    limit_label, limit_text, mark, own_limit, own_periods, period_name, read_age, scopes,
-    tier_label, unusable_text, window_for, window_state, windows_of,
+use super::{
+    dashboard::{card_block, card_inner, card_title},
+    plan::{
+        self, Account, ResetsCell, State, WindowState, account_name, accounts, credits_cell,
+        extra_cell, fold, limit_label, limit_text, own_limit, own_periods, passed, period_name,
+        reached_reason, read_age, runs_out, scopes, settled, tier_label, unusable_text,
+        waits_until, window_for, window_lag, window_state, windows_of,
+    },
+    table::{empty_track, meter, severity},
+    text::{Align, Seg, age, put, said, seg, truncate, tw, width_of, wrap},
+    theme::{Palette, Role, Theme},
 };
-use super::*;
+use ratatui::{buffer::Buffer, layout::Rect, style::Style, widgets::Widget};
+use std::cmp::Reverse;
+use ttam_core::model::{AccountUsage, HomeInfo, Provider, UsageWindow};
 
 /// The cells of a limit line beside its label: mark 2, then 1, meter 10,
 /// 1, share 4, 1 and reset 5.
@@ -20,6 +29,8 @@ const SLOT_MIN: usize = 8;
 /// The label slot of a block at its narrowest, which gives a head room for
 /// a name, a plan and a state in compact words.
 const SLOT: usize = 20;
+/// The most cells a forecast takes: `out in 2d18h`.
+const OUT: usize = 12;
 /// The cells a state's age is fitted as, so a ticking age moves nothing.
 const AGE: usize = 5;
 /// The narrowest a name is cut to.
@@ -32,8 +43,13 @@ pub(super) struct Limit {
     /// `✗ `, `○ ` or blank, in two cells.
     pub(super) mark: Seg,
     pub(super) label: String,
-    /// The meter, the share and the reset, with a cell before each.
-    pub(super) figure: Vec<Seg>,
+    /// The time until the limit runs out at its rate so far, where that is
+    /// well before its reset.
+    pub(super) out: Option<String>,
+    /// Ten cells, four and five.
+    meter: Vec<Seg>,
+    share: Seg,
+    reset: Seg,
 }
 
 impl Limit {
@@ -44,24 +60,22 @@ impl Limit {
         at_ms: u64,
         t: Theme,
     ) -> Self {
-        let reached = window
-            .and_then(|w| mark(entry, w, at_ms))
-            .map(|mark| match mark {
-                Mark::Reached(_) => true,
-                Mark::Older(_) => false,
-            });
-        let gap = || seg(" ", Style::default());
+        let reached = window.is_some_and(|w| reached_reason(w, at_ms).is_some());
         let dashed = || seg("╌".repeat(METER), t.s(Role::Track));
-        let (meter_segs, share, reset, marked) = match window_state(window, at_ms) {
+        let (meter, share, reset, marked) = match window_state(window, at_ms) {
             WindowState::Used(pct, reset_in) => {
-                let style = if reached == Some(true) {
+                let style = if reached {
                     t.bold(Role::Text)
                 } else {
                     t.s(Role::Text)
                 };
                 (
-                    meter(pct / 100.0, METER, t),
-                    seg(format!("{:>4}", format!("{pct:.0}%")), style),
+                    tick(
+                        meter(pct / 100.0, METER, t),
+                        window.and_then(passed).filter(|_| !reached),
+                        t,
+                    ),
+                    seg(format!("{:>4}", plan::usage_share(pct)), style),
                     seg(
                         format!("{:<5}", reset_in.map(age).unwrap_or_default()),
                         t.s(Role::Dim),
@@ -88,19 +102,30 @@ impl Limit {
                 true,
             ),
         };
-        let mark = match reached.filter(|_| marked) {
-            Some(true) => seg("✗ ", t.bold(Role::Red)),
-            Some(false) => seg("○ ", t.s(Role::Dim)),
-            None => seg("  ", Style::default()),
+        let mark = match window.filter(|_| marked) {
+            Some(_) if reached => seg("✗ ", t.bold(Role::Red)),
+            Some(w) if window_lag(entry, w).is_some() => seg("○ ", t.s(Role::Dim)),
+            _ => seg("  ", Style::default()),
         };
-        let mut figure = vec![gap()];
-        figure.extend(meter_segs);
-        figure.extend([gap(), share, gap(), reset]);
         Self {
             mark,
             label,
-            figure,
+            out: window
+                .and_then(|w| runs_out(entry, w, at_ms))
+                .map(|out| age(out.at - at_ms)),
+            meter,
+            share,
+            reset,
         }
+    }
+
+    /// The meter, the share and the reset, with a cell before each.
+    pub(super) fn figure(&self) -> Vec<Seg> {
+        let gap = || seg(" ", Style::default());
+        let mut figure = vec![gap()];
+        figure.extend_from_slice(&self.meter);
+        figure.extend([gap(), self.share.clone(), gap(), self.reset.clone()]);
+        figure
     }
 }
 
@@ -179,7 +204,7 @@ impl Block {
             state: [true, false].map(|full| state.segs(read_ms, full, t)),
             age_w: read_ms.map(|ms| tw(&read_age(ms))),
             limits,
-            own: own_limit(entry).map(limit_text),
+            own: own_limit(entry).map(|reason| format!("account · {}", limit_text(reason))),
             extras,
             reason: reason(entry, state, at_ms),
         }
@@ -274,9 +299,19 @@ impl Block {
         let mut lines = vec![self.head(width, t)];
         for limit in &self.limits {
             let label = truncate(&limit.label, slot);
-            let pad = " ".repeat(slot.saturating_sub(tw(&label)));
-            let mut line = vec![limit.mark.clone(), seg(label + &pad, t.s(Role::Subtle))];
-            line.extend(limit.figure.iter().cloned());
+            // Beside the meter, in the room the label leaves.
+            let forms = limit.out.iter();
+            let out = forms
+                .flat_map(|out| [format!("out in {out}"), format!("~{out}")])
+                .find(|out| tw(&label) + 1 + tw(out) <= slot)
+                .unwrap_or_default();
+            let pad = " ".repeat(slot.saturating_sub(tw(&label) + tw(&out)));
+            let mut line = vec![
+                limit.mark.clone(),
+                seg(label + &pad, t.s(Role::Subtle)),
+                seg(out, t.s(Role::Yellow)),
+            ];
+            line.extend(limit.figure());
             lines.push(line);
         }
         if let Some(own) = &self.own {
@@ -304,6 +339,65 @@ impl Block {
     }
 }
 
+/// The accounts for `--once`, a line for each where it fits: its homes, plan
+/// and state, and what PLAN says below them, but for its meters and reasons.
+pub(super) fn once_usage(entries: &[AccountUsage], homes: &[HomeInfo], at_ms: u64) -> String {
+    let t = Theme::new(Palette::Mono);
+    let text = |segs: &[Seg]| segs.iter().map(|s| s.text.as_str()).collect::<String>();
+    // One fact, without the padding and the dots that part it in PLAN.
+    let words = |fact: &str| {
+        let words = fact.split_whitespace().filter(|word| *word != "·");
+        words.collect::<Vec<_>>().join(" ")
+    };
+    let mut lines = String::new();
+    for account in accounts(&settled(entries), homes) {
+        let block = Block::of(&account, at_ms, t);
+        let mut names = block.names;
+        for name in names.iter_mut().skip(1) {
+            name.insert_str(0, "+ ");
+        }
+        if let (Some(last), Some(plan)) = (names.last_mut(), block.plan) {
+            *last += &format!("  {plan}");
+        }
+        let mut facts = vec![text(&account.said(at_ms, t))];
+        facts.extend(block.limits.iter().map(|limit| {
+            let [mark, share, reset] = [&limit.mark, &limit.share, &limit.reset];
+            let fact = [&mark.text, &limit.label, &share.text, &reset.text].map(String::as_str);
+            let out = limit.out.as_ref().map(|out| format!(", out in {out}"));
+            words(&fact.join(" ")) + &out.unwrap_or_default()
+        }));
+        facts.extend(block.own.map(|own| words(&format!("✗ {own}"))));
+        facts.extend(block.extras.iter().map(|extra| words(&text(extra))));
+        let names = names.iter().map(|name| (" ", name.as_str()));
+        let facts = facts.iter().flat_map(|fact| fact.split(" · "));
+        lines += &fold(names.chain(facts.map(|fact| (" · ", fact))), 0);
+        lines.push('\n');
+    }
+    lines
+}
+
+/// The meter with `∣` in the cell its window had reached when it was read: a
+/// share filled beyond it is used faster than the time passes.
+fn tick(meter: Vec<Seg>, passed: Option<f64>, t: Theme) -> Vec<Seg> {
+    let Some(passed) = passed else { return meter };
+    let at = ((passed * METER as f64) as usize).min(METER - 1);
+    let mut segs = Vec::new();
+    let mut x = 0;
+    for part in meter {
+        let cells: Vec<char> = part.text.chars().collect();
+        let end = x + cells.len();
+        if (x..end).contains(&at) {
+            let run = |cells: &[char]| seg(cells.iter().collect::<String>(), part.style);
+            let (before, after) = (&cells[..at - x], &cells[at - x + 1..]);
+            segs.extend([run(before), seg("∣", t.s(Role::Text)), run(after)]);
+        } else {
+            segs.push(part);
+        }
+        x = end;
+    }
+    segs
+}
+
 /// The label slot of a block `width` cells wide.
 fn slot(width: usize) -> usize {
     width.saturating_sub(LINE).max(SLOT_MIN)
@@ -313,18 +407,15 @@ fn slot(width: usize) -> usize {
 /// not used, and for an entry without a reading why it has none. A failed
 /// or refused request beside figures says so in its state alone.
 fn reason(entry: &AccountUsage, state: State, at_ms: u64) -> Option<String> {
-    let text = |text: Option<&String>| text.map(|t| clean(t.trim())).filter(|t| !t.is_empty());
+    let text = |text: Option<&String>| said(text.map(String::as_str));
     let error = text(entry.status.error.as_ref());
     match state {
         State::Unseen => error.or_else(|| text(entry.note.as_ref())),
         State::Unusable(why) => Some(unusable_text(entry, why)),
         _ if entry.observed_at_ms.is_some() => None,
         State::Refused => {
-            let wait = entry
-                .status
-                .retry_at_ms
-                .filter(|&at| at >= at_ms.saturating_add(1000))
-                .map(|at| format!("May ask again in {}", age(at - at_ms)));
+            let wait = waits_until(entry, at_ms);
+            let wait = wait.map(|at| format!("May ask again in {}", age(at - at_ms)));
             let parts: Vec<String> = wait.into_iter().chain(error).collect();
             (!parts.is_empty()).then(|| parts.join(" · "))
         }
@@ -360,118 +451,155 @@ pub(super) fn columns(count: usize, inner: usize, natural: usize) -> usize {
     count.clamp(1, ((inner + GAP) / (natural + GAP)).max(1))
 }
 
-/// The width the longest label of `blocks` needs, with a slot of at least
-/// [`SLOT`] cells.
-fn natural(blocks: &[Block]) -> usize {
+/// Widths for the longest label, alone and with room for a forecast.
+fn widths(blocks: &[Block]) -> (usize, usize) {
     let longest = blocks.iter().map(Block::label_w).max().unwrap_or(0);
-    longest.max(SLOT) + LINE
+    let natural = longest.max(SLOT) + LINE;
+    let widest = (longest + 1 + OUT).max(SLOT) + LINE;
+    (natural, widest)
+}
+
+/// Which blocks each column has, from top to bottom: in their order down one
+/// column and on in the next, where that takes no more rows than packing them.
+fn stacks(heights: &[usize], columns: usize) -> Vec<Vec<usize>> {
+    let packed = packed(heights, columns);
+    let most = [false, true].map(|rules| rows(&packed, heights, rules));
+    in_order(heights, columns, most).unwrap_or(packed)
+}
+
+/// The rows of the tallest column, with a rule between two blocks while `rules`.
+fn rows(stacks: &[Vec<usize>], heights: &[usize], rules: bool) -> usize {
+    let column = |blocks: &Vec<usize>| {
+        let rows = blocks.iter().map(|&block| heights[block]);
+        rows.sum::<usize>() + usize::from(rules) * blocks.len().saturating_sub(1)
+    };
+    stacks.iter().map(column).max().unwrap_or(0)
+}
+
+/// The blocks in their order, where that fits in columns of at most `most`
+/// rows, without the rules between blocks and with them. No column stays empty.
+fn in_order(heights: &[usize], columns: usize, most: [usize; 2]) -> Option<Vec<Vec<usize>>> {
+    let mut stacks: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut above = 0;
+    for (block, height) in heights.iter().enumerate() {
+        let later = columns.checked_sub(stacks.len())?;
+        let rules = stacks.last()?.len();
+        let fits = above + height <= most[0] && above + height + rules <= most[1];
+        if !fits || heights.len() - block <= later {
+            stacks.push(Vec::new());
+            above = 0;
+        }
+        stacks.last_mut()?.push(block);
+        above += height;
+    }
+    (stacks.len() == columns).then_some(stacks)
+}
+
+/// The tallest first, each to the column that is the shortest so far, so that
+/// the pane takes few rows. Within a column, and from each column's first to
+/// the next one's, the blocks keep their order.
+fn packed(heights: &[usize], columns: usize) -> Vec<Vec<usize>> {
+    let mut tallest: Vec<usize> = (0..heights.len()).collect();
+    tallest.sort_by_key(|&block| Reverse(heights[block]));
+    let mut stacks = vec![(0, Vec::new()); columns];
+    for block in tallest {
+        if let Some((height, blocks)) = stacks.iter_mut().min_by_key(|(height, _)| *height) {
+            *height += heights[block];
+            blocks.push(block);
+        }
+    }
+    let mut stacks: Vec<_> = stacks.into_iter().map(|(_, blocks)| blocks).collect();
+    for blocks in &mut stacks {
+        blocks.sort_unstable();
+    }
+    stacks.sort_unstable();
+    stacks
 }
 
 /// The blocks of a pane and where they stand.
 pub(super) struct PlanPane {
-    pub(super) blocks: Vec<Block>,
-    pub(super) columns: usize,
+    blocks: Vec<Block>,
+    /// Rows per block at this width, including wrapped reasons.
+    heights: Vec<usize>,
+    /// The blocks of each column, from top to bottom.
+    columns: Vec<Vec<usize>>,
     /// Every block's width.
-    pub(super) width: usize,
+    width: usize,
 }
 
 impl PlanPane {
     /// Each block takes its share of the `inner` cells, up to the width its
-    /// longest label needs; what is left stays open at the right.
+    /// longest line needs; what is left stays open at the right.
     pub(super) fn of(accounts: &[Account<'_>], inner: usize, at_ms: u64, t: Theme) -> Self {
         let blocks: Vec<Block> = accounts.iter().map(|a| Block::of(a, at_ms, t)).collect();
-        let natural = natural(&blocks);
+        let (natural, widest) = widths(&blocks);
         let columns = columns(blocks.len(), inner, natural);
         let share = inner.saturating_sub(GAP * (columns - 1)) / columns;
+        let width = share.min(widest);
+        let heights: Vec<usize> = blocks.iter().map(|b| b.height(width)).collect();
         Self {
+            columns: stacks(&heights, columns),
+            heights,
+            width,
             blocks,
-            columns,
-            width: share.min(natural),
         }
     }
 
-    /// Each band's height: its tallest block.
-    pub(super) fn bands(&self) -> Vec<usize> {
-        self.blocks
-            .chunks(self.columns)
-            .map(|band| band.iter().map(|b| b.height(self.width)).max().unwrap_or(0))
-            .collect()
-    }
-
-    /// The pane's height in rows, with its borders, and the rules between
-    /// bands while `rules`.
+    /// The pane's height in rows, with its borders, and with the rules between
+    /// the blocks of a column while `rules`.
     pub(super) fn height(&self, rules: bool) -> usize {
-        let bands = self.bands();
-        2 + bands.iter().sum::<usize>()
-            + if rules {
-                bands.len().saturating_sub(1)
-            } else {
-                0
-            }
+        2 + rows(&self.columns, &self.heights, rules)
     }
 
-    /// Draw the pane in `rect`, with the rules between bands while `rules`.
-    /// A rule between columns stands only between two blocks.
+    /// Draw the pane in `rect`, with a rule between two columns and, while
+    /// `rules`, between two blocks of one.
     pub(super) fn draw(&self, buf: &mut Buffer, rect: Rect, rules: bool, t: Theme) {
         let inner = card_inner(rect);
         card_block(t, card_title(t, "PLAN", None), Role::Track).render(rect, buf);
         let step = self.width + GAP;
-        let bottom = inner.y + inner.height;
-        // Each band's first row, height and number of blocks.
-        let mut bands = Vec::new();
-        let mut y = inner.y;
-        for (band, height) in self.blocks.chunks(self.columns).zip(self.bands()) {
-            if y > inner.y && rules {
-                y += 1;
-            }
-            for (index, block) in band.iter().enumerate() {
-                let x = inner.x + (index * step) as u16;
-                for (row, line) in block.lines(self.width, t).into_iter().enumerate() {
-                    let at = y + row as u16;
-                    if at < bottom {
-                        put(buf, x, at, self.width, line, Align::Left);
-                    }
-                }
-            }
-            bands.push((y, height as u16, band.len()));
-            y += height as u16;
-        }
+        let [bottom, right] = [
+            inner.y + inner.height,
+            rect.x + rect.width.saturating_sub(1),
+        ];
         let style = t.s(Role::Track);
-        let mut set = |x: u16, y: u16, symbol: &str| {
-            if x < rect.x + rect.width && y < rect.y + rect.height {
-                buf[(x, y)].set_symbol(symbol).set_style(style);
-            }
+        // The rule before column `c`, in the middle of the gap, or the border.
+        let edge = |c: usize| match c {
+            0 => rect.x,
+            c if c < self.columns.len() => inner.x + (c * step - 2) as u16,
+            _ => right,
         };
-        // The rule before column `c`, in the middle of the gap.
-        let rule = |c: usize| inner.x + (c * step - 2) as u16;
-        let right = rect.x + rect.width.saturating_sub(1);
-        for (index, &(top, height, count)) in bands.iter().enumerate() {
-            for c in 1..count {
-                if index == 0 {
-                    set(rule(c), rect.y, "┬");
-                }
-                for y in top..(top + height).min(bottom) {
-                    set(rule(c), y, "│");
-                }
+        for x in (1..self.columns.len()).map(edge) {
+            buf[(x, rect.y)].set_symbol("┬").set_style(style);
+            for y in inner.y..bottom {
+                buf[(x, y)].set_symbol("│").set_style(style);
             }
-            let y = top + height;
-            if let Some(&(_, _, below)) = bands.get(index + 1)
-                && rules
-                && y < bottom
-            {
-                set(rect.x, y, "├");
-                for x in rect.x + 1..right {
-                    set(x, y, "─");
-                }
-                set(right, y, "┤");
-                for c in 1..count {
-                    set(rule(c), y, if c < below { "┼" } else { "┴" });
-                }
-            }
+            buf[(x, bottom)].set_symbol("┴").set_style(style);
         }
-        if let Some(&(_, _, count)) = bands.last() {
-            for c in 1..count {
-                set(rule(c), rect.y + rect.height.saturating_sub(1), "┴");
+        for (c, blocks) in self.columns.iter().enumerate() {
+            let x = inner.x + (c * step) as u16;
+            let mut y = inner.y;
+            for (nth, &block) in blocks.iter().enumerate() {
+                if nth > 0 && rules && y < bottom {
+                    let (from, to) = (edge(c), edge(c + 1));
+                    // The rule of the column before can end here too.
+                    let joint = if buf[(from, y)].symbol() == "┤" {
+                        "┼"
+                    } else {
+                        "├"
+                    };
+                    buf[(from, y)].set_symbol(joint).set_style(style);
+                    for x in from + 1..to {
+                        buf[(x, y)].set_symbol("─").set_style(style);
+                    }
+                    buf[(to, y)].set_symbol("┤").set_style(style);
+                    y += 1;
+                }
+                for line in self.blocks[block].lines(self.width, t) {
+                    if y < bottom {
+                        put(buf, x, y, self.width, line, Align::Left);
+                    }
+                    y += 1;
+                }
             }
         }
     }
@@ -480,7 +608,9 @@ impl PlanPane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ttam_core::demo::{FROZEN_NOW_MS as NOW, snapshot_at, with_providers_at};
+    use ratatui::style::Modifier;
+    use ttam_core::demo::{FROZEN_NOW_MS as NOW, plan_states_at, snapshot_at, with_providers_at};
+    use ttam_core::model::Unusable;
     use ttam_core::model::{AccountStatus, Credits};
 
     const MIN: u64 = 60_000;
@@ -533,6 +663,64 @@ mod tests {
     }
 
     #[test]
+    fn the_blocks_stack_in_few_rows_and_keep_their_order() {
+        // The demo's four accounts in three columns and in two.
+        assert_eq!(stacks(&[5, 3, 4, 6], 3), [vec![0], vec![1, 2], vec![3]]);
+        assert_eq!(stacks(&[5, 3, 4, 6], 2), [[0, 2], [1, 3]]);
+        // The whole order, where it costs no row and leaves no column empty.
+        assert_eq!(stacks(&[4; 5], 3), [vec![0, 1], vec![2, 3], vec![4]]);
+        assert_eq!(stacks(&[2, 2, 2, 9], 3), [vec![0, 1], vec![2], vec![3]]);
+        // In order the second column would have a rule more.
+        assert_eq!(stacks(&[5, 3, 2, 2], 2), [[0, 3], [1, 2]]);
+        // Never more rows than with the blocks side by side in listed order.
+        for count in 1..=6 {
+            for code in 0..5_usize.pow(count) {
+                let heights: Vec<usize> =
+                    (0..count).map(|n| 2 + code / 5_usize.pow(n) % 5).collect();
+                for columns in 1..=heights.len().min(4) {
+                    let stacks = stacks(&heights, columns);
+                    let mut all: Vec<usize> = stacks.concat();
+                    all.sort_unstable();
+                    assert!(
+                        all.into_iter().eq(0..heights.len()),
+                        "{heights:?}: {stacks:?}"
+                    );
+                    assert!(stacks.iter().all(|s| s.is_sorted()) && stacks.is_sorted());
+                    let bands = heights.chunks(columns);
+                    let ruled = bands.len() - 1;
+                    let bands: usize = bands.map(|band| band.iter().max().unwrap()).sum();
+                    assert!(
+                        rows(&stacks, &heights, false) <= bands
+                            && rows(&stacks, &heights, true) <= bands + ruled,
+                        "{heights:?} in {columns}: {stacks:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A long reason has more rows than the limits of another account.
+    #[test]
+    fn any_four_accounts_take_no_more_rows_than_side_by_side() {
+        let entries = plan_states_at(NOW).account_usage;
+        for chosen in (0..1_u32 << entries.len()).filter(|chosen| chosen.count_ones() == 4) {
+            let chosen = entries
+                .iter()
+                .enumerate()
+                .filter(|(n, _)| chosen >> n & 1 == 1);
+            let four: Vec<AccountUsage> = chosen.map(|(_, entry)| entry.clone()).collect();
+            for terminal in [100, 120, 160] {
+                let pane = PlanPane::of(&accounts(&four, &[]), terminal - 6, NOW, t());
+                let height = |block: &Block| block.height(pane.width);
+                let rows = pane.blocks.chunks(pane.columns.len());
+                let rows: usize = rows.map(|r| r.iter().map(height).max().unwrap()).sum();
+                let names: Vec<_> = four.iter().map(|entry| &entry.profile).collect();
+                assert!(pane.height(false) <= 2 + rows, "{terminal}: {names:?}");
+            }
+        }
+    }
+
+    #[test]
     fn blocks_take_their_share_up_to_their_widest_and_no_line_is_wider() {
         for s in [snapshot_at(NOW), with_providers_at(NOW)] {
             let accounts = accounts(&s.account_usage, &s.homes);
@@ -542,24 +730,27 @@ mod tests {
                 let area = Rect::new(0, 0, terminal as u16 - 2, pane.height(true) as u16);
                 let mut buf = Buffer::empty(area);
                 pane.draw(&mut buf, area, true, t());
-                let (columns, width) = (pane.columns, pane.width);
-                let widest = natural(&pane.blocks);
+                let (columns, width) = (pane.columns.len(), pane.width);
+                let (_, widest) = widths(&pane.blocks);
                 let used = columns * width + GAP * (columns - 1);
                 // At their widest, or sharing the width with less than a
                 // cell per column left over.
                 assert!(used <= inner, "{terminal}");
                 assert!(width == widest || inner - used < columns, "{terminal}");
                 assert!(width <= widest, "{terminal}");
-                // A rule between columns stands only between two blocks.
-                let mut y = 1;
-                for (band, height) in pane.blocks.chunks(columns).zip(pane.bands()) {
-                    for row in y..y + height {
-                        let rules = (3..area.width - 1)
-                            .filter(|&x| buf[(x, row as u16)].symbol() == "│")
-                            .count();
-                        assert_eq!(rules, band.len() - 1, "{terminal}: row {row}");
-                    }
-                    y += height + 1;
+                // Each account's head stands once, under its column's others.
+                for (c, blocks) in pane.columns.iter().enumerate() {
+                    let x = (2 + c * (width + GAP)) as u16;
+                    let heads: Vec<String> = (1..area.height - 1)
+                        .filter(|&y| buf[(x, y)].symbol() == "▍")
+                        .map(|y| (x + 1..x + 5).map(|x| buf[(x, y)].symbol()).collect())
+                        .collect();
+                    let names = blocks
+                        .iter()
+                        .map(|&b| words(&pane.blocks[b].head(width, t())));
+                    let names: Vec<String> =
+                        names.map(|n| n.chars().skip(1).take(4).collect()).collect();
+                    assert_eq!(heads, names, "{terminal}: column {c}");
                 }
                 for block in &pane.blocks {
                     for line in block.lines(width, t()) {
@@ -567,7 +758,7 @@ mod tests {
                     }
                     // The label slot is the block's width less the figures.
                     for line in &block.limits {
-                        assert_eq!(width_of(&line.figure), LINE - 2);
+                        assert_eq!(width_of(&line.figure()), LINE - 2);
                     }
                     assert_eq!(slot(width), width.saturating_sub(LINE).max(8));
                 }
@@ -688,8 +879,11 @@ mod tests {
                 let meter = 2 + slot(width) + 1;
                 for line in &all[1..=block.limits.len()] {
                     let cells: Vec<char> = line.chars().collect();
-                    assert!(matches!(cells[meter], '━' | '╌'), "{line}");
-                    assert!(matches!(cells[meter + METER - 1], '━' | '╌'), "{line}");
+                    assert!(matches!(cells[meter], '━' | '╌' | '∣'), "{line}");
+                    assert!(
+                        matches!(cells[meter + METER - 1], '━' | '╌' | '∣'),
+                        "{line}"
+                    );
                     assert_eq!(cells[meter + METER], ' ', "{line}");
                 }
             }
@@ -741,6 +935,9 @@ mod tests {
             "{all:?}"
         );
         assert!(all[3].starts_with("○ week · Fable "), "{all:?}");
+        entry.windows[2].limited = Some("weekly_limit".into());
+        assert!(lines(&block(&entry), 52)[3].starts_with("✗ week · Fable "));
+        entry.windows[2].limited = None;
         // A missing week has no mark and a dashed track; a share out of
         // range reads as unknown.
         entry.windows.remove(1);
@@ -761,12 +958,188 @@ mod tests {
         let block = block(&entry);
         let week = &block.limits[1];
         assert_eq!(words(std::slice::from_ref(&week.mark)), "✗ ");
-        let share = week.figure.iter().find(|s| s.text.contains('%')).unwrap();
+        let share = &week.share;
         assert!(share.style.add_modifier.contains(Modifier::BOLD));
         // The account's own reached limit has a line after the limits.
         entry.status.limited = Some("spend_cap".into());
+        entry.status.limit_from_window = false;
         let all = lines(&super::tests::block(&entry), 52);
-        assert_eq!(all[3], "✗ spend cap");
+        assert_eq!(all[3], "✗ account · spend cap");
+    }
+
+    /// A week read now, with `used` percent of it used and `passed` of its
+    /// hundred parts behind it.
+    fn week(used: f64, passed: u64) -> AccountUsage {
+        let mut entry = snapshot_at(NOW).account_usage[0].clone();
+        let part = 7 * 24 * 60 * MIN / 100;
+        let reset = Some(NOW + (100 - passed) * part);
+        entry.windows = vec![ttam_core::demo::window(None, used, 10_080, reset, NOW)];
+        entry.reset_credits = None;
+        entry.status = AccountStatus::default();
+        entry
+    }
+
+    #[test]
+    fn a_limit_shows_how_much_of_its_time_has_passed() {
+        let meter = |entry: &AccountUsage| -> String {
+            let line = &lines(&block(entry), 44)[2];
+            line.chars().skip(2 + 20 + 1).take(METER).collect()
+        };
+        assert_eq!(meter(&week(20.0, 0)), "∣━━━━━━━━━");
+        assert_eq!(meter(&week(20.0, 59)), "━━━━━∣━━━━");
+        assert_eq!(meter(&week(20.0, 99)), "━━━━━━━━━∣");
+        // A reached limit and one of unknown length or reset show no time.
+        let plain = "━".repeat(METER);
+        let mut entry = week(100.0, 59);
+        entry.windows[0].limited = Some("weekly_limit".into());
+        assert_eq!(meter(&entry), plain);
+        let mut entry = week(20.0, 59);
+        entry.windows[0].window_minutes = None;
+        assert_eq!(meter(&entry), plain);
+        let mut entry = week(20.0, 59);
+        entry.windows[0].resets_at_ms = None;
+        assert_eq!(meter(&entry), plain);
+    }
+
+    #[test]
+    fn a_limit_that_runs_out_well_before_its_reset_says_when() {
+        let out = |entry: &AccountUsage| block(entry).limits.pop().unwrap().out;
+        // 80% in half the week: the rest lasts an eighth of it, 21 hours.
+        let fast = week(80.0, 50);
+        assert_eq!(out(&fast).as_deref(), Some("21h"));
+        let line = |entry: &AccountUsage, width: usize| {
+            let block = block(entry);
+            let line = &lines(&block, width)[block.limits.len()];
+            line.split(['━', '∣']).next().unwrap().to_owned()
+        };
+        assert_eq!(line(&fast, 44), "  week      out in 21h ");
+        // Beside a longer label or in a narrower block, in short.
+        assert_eq!(line(&fast, 34), "  week  ~21h ");
+        let mut scoped = fast.clone();
+        scoped.windows[0].scope = Some("Fable".into());
+        assert_eq!(line(&scoped, 44), "  week · Fable    ~21h ");
+        assert_eq!(line(&scoped, 47), "  week · Fable out in 21h ");
+        // And nothing where it does not fit.
+        assert_eq!(line(&scoped, 36), "  week · Fable ");
+        // On pace, or running out in the week's last tenth.
+        assert_eq!(out(&week(0.0, 50)), None);
+        assert_eq!(out(&week(50.0, 50)), None);
+        assert_eq!(out(&week(54.0, 50)), None);
+        assert!(out(&week(56.0, 50)).is_some());
+        // Half used in 45% of the week runs out when 90% of it has passed,
+        // and 32% of five hours in 86m24s at 270 minutes, to the
+        // millisecond: that is no forecast, and any sooner is one.
+        assert_eq!(out(&week(50.0, 45)), None);
+        let mut entry = week(32.0, 0);
+        entry.windows[0].window_minutes = Some(300);
+        for (used_for, some) in [(5_184_000, false), (5_183_999, true)] {
+            entry.windows[0].resets_at_ms =
+                Some(entry.windows[0].observed_at_ms + 300 * MIN - used_for);
+            assert_eq!(out(&entry).is_some(), some, "{used_for}");
+        }
+        // Too early in the week to go by.
+        assert_eq!(out(&week(50.0, 9)), None);
+        assert!(out(&week(50.0, 11)).is_some());
+        // Used up, or more than that.
+        assert_eq!(out(&week(100.0, 50)), None);
+        assert_eq!(out(&week(120.0, 50)), None);
+        // Reached, by the window or the account.
+        let mut entry = fast.clone();
+        entry.windows[0].limited = Some("weekly_limit".into());
+        assert_eq!(out(&entry), None);
+        let mut entry = fast.clone();
+        entry.status.limited = Some("spend_cap".into());
+        assert_eq!(out(&entry), None);
+        // A reached five-hour limit pauses the week's use until it resets,
+        // also in an entry that still names it after that.
+        let window = ttam_core::demo::window;
+        for reset in [NOW + 150 * MIN, NOW - MIN] {
+            let mut five = window(None, 100.0, 300, Some(reset), NOW - 60 * MIN);
+            five.limited = Some("five_hour_limit".into());
+            let mut entry = fast.clone();
+            entry.status.limited.clone_from(&five.limited);
+            entry.status.limit_from_window = true;
+            entry.windows.insert(0, five);
+            assert_eq!(out(&entry).as_deref(), Some("21h"));
+        }
+        // But the week does not run out within that pause.
+        let mut entry = week(99.0, 50);
+        assert_eq!(out(&entry).as_deref(), Some("50m"));
+        let mut five = window(None, 100.0, 300, Some(NOW + 150 * MIN), NOW);
+        entry.windows.insert(0, five.clone());
+        assert_eq!(out(&entry), None);
+        five.resets_at_ms = Some(NOW + 40 * MIN);
+        entry.windows[0] = five;
+        assert_eq!(out(&entry).as_deref(), Some("50m"));
+        // A reached week stops the five hours' and a model's.
+        let mut entry = scoped.clone();
+        entry
+            .windows
+            .push(window(None, 80.0, 300, Some(NOW + 150 * MIN), NOW));
+        entry.windows.push(week(40.0, 50).windows.remove(0));
+        let outs = |entry: &AccountUsage| -> Vec<bool> {
+            let limits = block(entry).limits;
+            limits.iter().map(|limit| limit.out.is_some()).collect()
+        };
+        assert_eq!(outs(&entry), [true, false, true]);
+        entry.windows[2] = week(100.0, 50).windows.remove(0);
+        entry.windows[2].limited = Some("weekly_limit".into());
+        assert_eq!(outs(&entry), [false, false, false]);
+        // Also where the provider only says that all of it is used, and a
+        // model family's own week those of that family alone.
+        entry.windows[2].limited = None;
+        assert_eq!(outs(&entry), [false, false, false]);
+        for (scope, some) in [("Fable", false), ("Sonnet", true)] {
+            entry.windows[1].scope = Some("Fable".into());
+            entry.windows[2].scope = Some(scope.into());
+            assert_eq!(outs(&entry)[1], some, "{scope}");
+        }
+        // An old reading whose forecast has passed.
+        let mut entry = fast;
+        entry.windows[0].observed_at_ms -= 22 * 60 * MIN;
+        entry.windows[0].resets_at_ms = entry.windows[0].resets_at_ms.map(|at| at - 22 * 60 * MIN);
+        assert_eq!(out(&entry), None);
+    }
+
+    #[test]
+    fn a_limit_of_hours_runs_out_at_the_rate_of_the_last_hour() {
+        let used = |minutes: u64, reset: u64, used: f64, earlier: f64| {
+            let mut entry = week(used, 50);
+            entry.windows = vec![ttam_core::demo::window(
+                None,
+                used,
+                minutes,
+                Some(NOW + reset * MIN),
+                NOW,
+            )];
+            entry.windows[0].earlier = Some(ttam_core::model::EarlierShare {
+                used_percent: earlier,
+                observed_at_ms: NOW - 40 * MIN,
+            });
+            block(&entry).limits.into_iter().find_map(|limit| limit.out)
+        };
+        // Near half of its five hours with 40% used it would last at its
+        // average rate, but not at 20% in 40 minutes.
+        assert_eq!(used(300, 151, 40.0, 20.0).as_deref(), Some("2h00"));
+        assert_eq!(used(300, 150, 40.0, 0.0).as_deref(), Some("1h00"));
+        // And 80% used would not, but does at 1% in 40 minutes, or none.
+        for earlier in [79.0, 80.0, 80.4] {
+            assert_eq!(used(300, 150, 80.0, earlier), None, "{earlier}");
+        }
+        // Two points can be half rounding, however little is left.
+        assert_eq!(used(300, 200, 96.0, 94.0), None);
+        // As the shares left 0.048 and 0.028 come out.
+        let (before, now) = ((1.0 - 0.048) * 100.0, (1.0 - 0.028) * 100.0);
+        assert!(now - before > 2.0);
+        assert_eq!(used(300, 200, now, before), None);
+        assert_eq!(used(300, 200, now, before - 0.1).as_deref(), Some("53m"));
+        assert_eq!(used(300, 200, 97.0, 94.0).as_deref(), Some("40m"));
+        // Still not in its first tenth, or when it runs out in its last one.
+        assert_eq!(used(300, 271, 40.0, 0.0), None);
+        assert_eq!(used(300, 150, 40.0, 20.0), None);
+        // An hour says nothing of a week's rate.
+        assert_eq!(used(10_080, 5_040, 80.0, 40.0).as_deref(), Some("21h"));
+        assert_eq!(used(10_080, 5_040, 40.0, 0.0), None);
     }
 
     #[test]

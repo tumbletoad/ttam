@@ -1,9 +1,9 @@
-// The top bar as the terminal view writes it where nothing is cut (crates/ttam/src/ui.rs,
-// summary): the mark and the title, the counts, the machine's CPU, memory and
+// The top bar as the terminal view writes it where nothing is cut
+// (crates/ttam/src/ui/summary.rs): the mark and the title, the counts, the machine's CPU, memory and
 // load, then the host and the clock, or how stale the snapshot is, or what
 // the collector's pass waits for while it stands still. app.css wraps it and
 // leaves items out on a narrow page.
-import { age, blank, bytes, clean, clock, cpuText, f32, fixed, seg, trim, truncate } from "./cells.js";
+import { age, blank, bytes, clean, clock, cpuText, f32, fixed, lineOf, seg, truncate } from "./cells.js";
 import { countsOf } from "./agents.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -38,7 +38,7 @@ export function topBar(table, setup, atMs, offsetMinutes, waiting = null) {
   const collecting = snapshot.generation === 0;
   const c = countsOf(table);
   /** @type {Item[]} */
-  const left = [{ key: "title", segs: [seg("◆", "accent"), blank(" "), seg("Agent Monitor", "bright", "bold")] }];
+  const left = [{ key: "title", segs: [seg("◆", "accent", "drawn"), blank(" "), seg("Agent Monitor", "bright", "bold")] }];
   /** @param {string} key @param {Seg} value */
   const stat = (key, value) => left.push({ key, segs: [seg(`${key} `, "dim"), value] });
   if (!collecting) {
@@ -46,6 +46,7 @@ export function topBar(table, setup, atMs, offsetMinutes, waiting = null) {
     stat("working", c.working > 0 ? seg(String(c.working), "green", "bold") : seg(String(c.working), "bright"));
     if (c.waiting > 0) stat("waiting", seg(String(c.waiting), "yellow", "bold"));
     if (c.shell > 0) stat("shell", seg(String(c.shell), "accent"));
+    if (c.failed > 0) stat("failed", seg(String(c.failed), "red", "bold"));
     stat("idle", seg(String(c.idle), "bright"));
     if (c.suspended > 0) stat("suspended", seg(String(c.suspended), "purple"));
     if (c.quiet > 0) stat("quiet", seg(String(c.quiet), "orange"));
@@ -64,16 +65,16 @@ export function topBar(table, setup, atMs, offsetMinutes, waiting = null) {
   if (snapshot.load_average !== null) stat("load", seg(snapshot.load_average.map((load) => fixed(load, 2)).join(" "), "text"));
   /** @type {Item[]} */
   const right = [];
-  const host = truncate(clean(trim(snapshot.host)), 30);
+  const host = truncate(lineOf(snapshot.host), 30);
   if (host !== "") right.push({ key: "host", segs: [seg(host, "dim")] });
   right.push({ key: "status", segs: status() });
   return { left, right };
 
   /** @returns {Seg[]} */
   function status() {
-    if (waiting !== null) return [seg(`◌ ${waitingText(waiting, atMs)}`, "yellow", "bold")];
-    if (collecting) return [seg("◌ collecting…", "dim")];
-    if (atMs - snapshot.captured_at_ms > setup.stale_after_ms) return [seg(`● stale ${age(atMs - snapshot.captured_at_ms)}`, "red", "bold")];
-    return [seg("●", "green"), seg(` ${clock(atMs, offsetMinutes)}`, "bright", "bold")];
+    if (waiting !== null) return [seg(`◌ ${waitingText(waiting, atMs)}`, "yellow", "bold", "sign:◌")];
+    if (collecting) return [seg("◌ collecting…", "dim", "sign:◌")];
+    if (atMs - snapshot.captured_at_ms > setup.stale_after_ms) return [seg(`● stale ${age(atMs - snapshot.captured_at_ms)}`, "red", "bold", "sign:●")];
+    return [seg("●", "green", "drawn"), seg(` ${clock(atMs, offsetMinutes)}`, "bright", "bold")];
   }
 }

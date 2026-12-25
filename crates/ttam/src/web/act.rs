@@ -246,13 +246,7 @@ impl Desk {
         let now = self
             .resolve(&fresh, &ticket.target.row_id)
             .map_err(|_| Refusal::Changed)?;
-        // The start time only dates the uptime, which moves anyway; the
-        // process's identity is compared whole.
-        let undated = |target: &Target| Target {
-            started_at_ms: None,
-            ..target.clone()
-        };
-        if undated(&now) != undated(&ticket.target) {
+        if !confirm::same_offer(&ticket.target, &now) {
             return Err(Refusal::Changed);
         }
         self.live(&ticket)?;
@@ -352,8 +346,7 @@ mod tests {
     use std::sync::mpsc;
     use std::thread::JoinHandle;
     use ttam_core::model::{
-        Agent, Conversation, Liveness, OwnerProcess, ProcessKey, Provider, RowKind, Snapshot,
-        UsageMode,
+        Agent, Conversation, OwnerProcess, ProcessKey, Provider, RowKind, Snapshot, UsageMode,
     };
     use ttam_core::platform::Termination;
     use ttam_core::wire::schema_check::{Schemas, WEB_API};
@@ -372,31 +365,17 @@ mod tests {
             id: id.into(),
             parent_id: parent.map(str::to_owned),
             kind,
-            provider: Provider::Claude,
-            home_id: "claude-home".into(),
             profile: "claude".into(),
-            conversation: Conversation::new(Provider::Claude, "claude-home", format!("s-{id}")),
-            child_id: None,
-            liveness: Liveness::Confirmed,
             name: format!("name {id}"),
-            owner,
-            shared_with: None,
             activity: ttam_core::model::Activity::Idle,
             activity_source: "synthetic".into(),
             evidence: "synthetic".into(),
             project: Some("/synthetic/project".into()),
-            surface: None,
-            surface_source: None,
-            model: None,
-            effort: None,
-            version: None,
-            agent_type: None,
-            last_activity_ms: None,
-            last_tool: None,
-            started_at_ms: None,
-            usage: ttam_core::model::Usage::default(),
-            notes: vec![],
             prompt: ttam_core::model::Prompt::Seen,
+            ..Agent::session(
+                Conversation::new(Provider::Claude, "claude-home", format!("s-{id}")),
+                owner,
+            )
         }
     }
 
@@ -969,6 +948,9 @@ mod tests {
     #[test]
     fn a_fresh_pass_on_which_the_row_is_gone_or_refused_refuses() {
         changed(sessions(&["b"]), false);
+        let mut partial = sessions(&["a"]);
+        partial.unchecked_owners.insert(key(100));
+        changed(partial, false);
         let mut unchecked = sessions(&["a"]);
         unchecked.unchecked_parents.insert("a".into());
         changed(unchecked, false);
@@ -1163,7 +1145,6 @@ mod tests {
 
     /// The only test that ends a process: a sleeper it started itself, under
     /// a name that reads as a Claude CLI when kill reads it again.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_confirmed_offer_ends_the_process_it_named_and_its_ticket_with_it() {
         use ttam_core::platform::test_support::Sleeper;
@@ -1201,7 +1182,6 @@ mod tests {
     }
 
     // Re-executed only by the sleeper above. Not a real test.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     #[ignore = "synthetic child process for the termination test"]
     fn sleeper_child() {

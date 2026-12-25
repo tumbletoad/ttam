@@ -26,7 +26,8 @@ pub struct UsageReport {
     /// Every home whose account is read, as in a snapshot's `homes`. A
     /// provider that keeps no usage cache, and is not queried live, has none.
     pub homes: Vec<HomeInfo>,
-    /// One entry per home, as in a snapshot's `account_usage`.
+    /// One entry per home, as in a snapshot's `account_usage`, but with no
+    /// `output`: the report has no sessions.
     pub account_usage: Vec<AccountUsage>,
     /// Coverage diagnostics: the configuration, the process scan that finds
     /// homes, and the account readers.
@@ -36,10 +37,13 @@ pub struct UsageReport {
 impl UsageReport {
     pub fn new(
         homes: Vec<HomeInfo>,
-        account_usage: Vec<AccountUsage>,
+        mut account_usage: Vec<AccountUsage>,
         mut diagnostics: Vec<Diagnostic>,
         captured_at_ms: u64,
     ) -> Self {
+        for account in &mut account_usage {
+            account.output = None;
+        }
         let mut seen = std::collections::HashSet::new();
         diagnostics.retain(|d| seen.insert((d.source.clone(), d.message.clone())));
         Self {
@@ -319,6 +323,7 @@ mod tests {
             note: None,
             status: AccountStatus::default(),
             reset_credits: None,
+            output: None,
             sign_in: None,
         };
         let report = |homes, rows| UsageReport::new(homes, rows, vec![], 1);
@@ -400,10 +405,12 @@ mod tests {
         );
         assert_eq!(report.homes.len(), 17);
         assert_eq!(report.account_usage.len(), 17);
-        let last = &report.account_usage[16];
-        assert_eq!(last.home_id, report.homes[16].id);
-        assert!(last.observed_at_ms.is_none());
-        assert!(last.note.as_deref().unwrap().contains("at most 16 homes"));
+        for (n, row) in report.account_usage.iter().enumerate() {
+            assert_eq!(row.home_id, report.homes[n].id);
+            assert!(row.observed_at_ms.is_none());
+            let note = row.note.as_deref().unwrap();
+            assert_eq!(note.contains("at most 16 homes"), n == 16, "{note}");
+        }
         assert!(!report.complete());
         assert!(
             report

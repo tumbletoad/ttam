@@ -7,9 +7,11 @@
 //! native creation token again immediately before it acts.
 
 use crate::model::{
-    Activity, Agent, Liveness, ProcessKey, ProcessRole, Provider, RowKind, Snapshot, clean_text,
+    Activity, Agent, Liveness, PerProvider, ProcessKey, ProcessRole, Provider, RowAction, RowKind,
+    Snapshot, clean_text,
 };
 use crate::platform::{self, Stop, TerminateReport, Termination};
+use std::collections::HashMap;
 use std::fmt;
 use std::ops::RangeInclusive;
 use std::time::Duration;
@@ -244,19 +246,60 @@ impl Refusal {
     }
 }
 
-/// The parent row's owner, when the parent is in the snapshot.
-fn parent_owner(snapshot: &Snapshot, agent: &Agent) -> Option<ProcessKey> {
-    let parent = agent.parent_id.as_deref()?;
-    snapshot
-        .agents
-        .iter()
-        .find(|a| a.id == parent && a.id != agent.id)
-        .map(|a| a.owner)
+/// Index one pass, so listing an action on every row doesn't scan all the
+/// other rows for each one. A process can own sessions in different homes.
+struct Sessions<'a> {
+    by_id: HashMap<&'a str, &'a Agent>,
+    count: HashMap<ProcessKey, usize>,
+    unreadable: PerProvider<bool>,
 }
 
-/// Whether a row runs inside its parent's process.
-fn in_parent(snapshot: &Snapshot, agent: &Agent) -> bool {
-    parent_owner(snapshot, agent) == Some(agent.owner)
+impl<'a> Sessions<'a> {
+    fn of(snapshot: &'a Snapshot) -> Self {
+        let mut sessions = Self {
+            by_id: snapshot.agents.iter().map(|a| (a.id.as_str(), a)).collect(),
+            count: HashMap::new(),
+            unreadable: PerProvider::default(),
+        };
+        // A session that has not seen a prompt ends with the process too.
+        for agent in snapshot.agents.iter().chain(&snapshot.promptless) {
+            if !sessions.in_parent(agent) {
+                *sessions.count.entry(agent.owner).or_default() += 1;
+            }
+        }
+        for home in &snapshot.homes {
+            if home.present.is_none() {
+                sessions.unreadable[home.provider] = true;
+            }
+        }
+        sessions
+    }
+
+    fn parent(&self, agent: &Agent) -> Option<&Agent> {
+        let parent = agent.parent_id.as_deref()?;
+        self.by_id.get(parent).copied().filter(|a| a.id != agent.id)
+    }
+
+    fn in_parent(&self, agent: &Agent) -> bool {
+        self.parent(agent)
+            .is_some_and(|parent| parent.owner == agent.owner)
+    }
+}
+
+/// For display only. Recheck the facts before offering an action, even when
+/// the row already lists it, and build the confirmation only on request.
+pub fn list_actions(snapshot: &mut Snapshot, lineage: &[u32]) {
+    let sessions = Sessions::of(snapshot);
+    let allowed: Vec<_> = snapshot
+        .agents
+        .iter()
+        .map(|agent| {
+            agent.kind == RowKind::Session && eligible(snapshot, agent, &sessions, lineage).is_ok()
+        })
+        .collect();
+    for (agent, end) in snapshot.agents.iter_mut().zip(allowed) {
+        agent.actions = if end { &[RowAction::End] } else { &[] };
+    }
 }
 
 /// The refusal for `pid`, which owns no row: the helper it is, if it is one.
@@ -330,12 +373,13 @@ pub fn resolve(snapshot: &Snapshot, id: &str, lineage: &[u32]) -> Result<Target,
             .filter(|a| a.owner.pid == pid)
             .collect();
         // Every row of one process leads to the same check.
+        let sessions = Sessions::of(snapshot);
         let row = rows
             .iter()
-            .find(|a| !in_parent(snapshot, a))
+            .find(|a| !sessions.in_parent(a))
             .or(rows.first());
         return match row {
-            Some(row) => check_row(snapshot, &row.id, lineage),
+            Some(row) => target(snapshot, row, &sessions, lineage),
             None if lineage.contains(&pid) => Err(Refusal::Monitor(pid)),
             None => Err(not_an_agent(snapshot, pid)),
         };
@@ -379,26 +423,18 @@ pub fn resolve(snapshot: &Snapshot, id: &str, lineage: &[u32]) -> Result<Target,
     }
 }
 
-/// Check one row by its exact row ID.
-pub fn check_row(snapshot: &Snapshot, row_id: &str, lineage: &[u32]) -> Result<Target, Refusal> {
-    let Some(agent) = snapshot.agents.iter().find(|a| a.id == row_id) else {
-        return Err(Refusal::NoMatch(shown(row_id)));
-    };
-    if !platform::ending_supported() {
-        return Err(UNSUPPORTED);
-    }
+fn eligible(
+    snapshot: &Snapshot,
+    agent: &Agent,
+    rows: &Sessions<'_>,
+    lineage: &[u32],
+) -> Result<(), Refusal> {
     match agent.provider {
         Provider::Cursor => return Err(CURSOR),
         Provider::Grok => return Err(GROK),
         Provider::Claude | Provider::Codex | Provider::Antigravity => {}
     }
-    let parent_name = || {
-        agent
-            .parent_id
-            .as_deref()
-            .and_then(|id| snapshot.agents.iter().find(|a| a.id == id))
-            .map(|a| shown(&a.name))
-    };
+    let parent_name = || rows.parent(agent).map(|a| shown(&a.name));
     match agent.kind {
         RowKind::Subagent => {
             return Err(Refusal::NoOwnProcess {
@@ -412,7 +448,7 @@ pub fn check_row(snapshot: &Snapshot, row_id: &str, lineage: &[u32]) -> Result<T
                 parent: parent_name(),
             });
         }
-        RowKind::Session if in_parent(snapshot, agent) => {
+        RowKind::Session if rows.in_parent(agent) => {
             return Err(Refusal::NoOwnProcess {
                 what: "child thread",
                 parent: parent_name(),
@@ -448,29 +484,22 @@ pub fn check_row(snapshot: &Snapshot, row_id: &str, lineage: &[u32]) -> Result<T
             "process identity unknown",
         ));
     }
+    if let Some(why) = platform::reserved_pid(key.pid) {
+        return Err(Refusal::Unverified(why, "reserved PID"));
+    }
     if lineage.contains(&key.pid) {
         return Err(Refusal::Monitor(key.pid));
     }
     // The rows of a home that could not be looked at are not shown, so the
     // count below and the dependants after it could miss some of this
     // process: nothing in a snapshot ties a process to one home.
-    if snapshot
-        .homes
-        .iter()
-        .any(|home| home.provider == agent.provider && home.present.is_none())
-    {
+    if rows.unreadable[agent.provider] {
         return Err(Refusal::Unverified(
             "as a precaution: while a home of this provider could not be looked at, TTAM cannot tell which sessions would end with this process",
             "a home of this provider could not be looked at",
         ));
     }
-    // A session that is not an agent yet ends with the process too.
-    let sessions = snapshot
-        .agents
-        .iter()
-        .chain(&snapshot.promptless)
-        .filter(|a| a.owner == key && !in_parent(snapshot, a))
-        .count();
+    let sessions = rows.count[&key];
     if sessions > 1 {
         return Err(Refusal::SharedProcess {
             pid: key.pid,
@@ -481,7 +510,7 @@ pub fn check_row(snapshot: &Snapshot, row_id: &str, lineage: &[u32]) -> Result<T
         Some((_, ProcessRole::Cli(provider))) if provider == agent.provider => {}
         Some((_, ProcessRole::Unknown)) => {
             return Err(Refusal::Unverified(
-                "this row's process arguments could not be read, so whether it is the agent's own CLI or a server that hosts other sessions is not known",
+                "this row's process mode is not known. Its arguments do not establish whether it is the agent's own CLI or a server that hosts other sessions",
                 "process mode not known",
             ));
         }
@@ -498,6 +527,36 @@ pub fn check_row(snapshot: &Snapshot, row_id: &str, lineage: &[u32]) -> Result<T
             ));
         }
     }
+    if snapshot.unchecked_owners.contains(&key) {
+        return Err(Refusal::Unverified(
+            "the ownership scan was incomplete for this process, so another session could end with it",
+            "incomplete ownership scan",
+        ));
+    }
+    Ok(())
+}
+
+/// Check one row by its exact row ID.
+pub fn check_row(snapshot: &Snapshot, row_id: &str, lineage: &[u32]) -> Result<Target, Refusal> {
+    let sessions = Sessions::of(snapshot);
+    let agent = sessions
+        .by_id
+        .get(row_id)
+        .ok_or_else(|| Refusal::NoMatch(shown(row_id)))?;
+    target(snapshot, agent, &sessions, lineage)
+}
+
+fn target(
+    snapshot: &Snapshot,
+    agent: &Agent,
+    sessions: &Sessions<'_>,
+    lineage: &[u32],
+) -> Result<Target, Refusal> {
+    if !platform::ending_supported() {
+        return Err(UNSUPPORTED);
+    }
+    eligible(snapshot, agent, sessions, lineage)?;
+    let key = agent.owner;
     let mut ends_with = Ends::default();
     for other in snapshot
         .agents
@@ -575,7 +634,7 @@ pub fn still_stands(offered: &Target, snapshot: &Snapshot, lineage: &[u32]) -> R
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     use super::*;
-    use crate::model::{Conversation, Helper, OwnerProcess, Usage};
+    use crate::model::{Conversation, Helper, OwnerProcess};
 
     pub const NOW: u64 = 1_794_385_800_000;
 
@@ -597,31 +656,18 @@ pub mod test_support {
             id: id.into(),
             parent_id: parent.map(str::to_owned),
             kind,
-            provider: Provider::Claude,
-            home_id: "claude-home".into(),
             profile: "claude".into(),
-            conversation: Conversation::new(Provider::Claude, "claude-home", session),
-            child_id: None,
-            liveness: Liveness::Confirmed,
             name: format!("name {id}"),
-            owner: key(pid),
-            shared_with: None,
             activity: crate::model::Activity::Idle,
             activity_source: "synthetic".into(),
             evidence: "synthetic".into(),
             project: Some("/synthetic/project".into()),
-            surface: None,
-            surface_source: None,
-            model: None,
-            effort: None,
-            version: None,
-            agent_type: None,
-            last_activity_ms: None,
-            last_tool: None,
             started_at_ms: Some(NOW - 2 * 3_600_000 - 13 * 60_000),
-            usage: Usage::default(),
-            notes: vec![],
             prompt: crate::model::Prompt::Seen,
+            ..Agent::session(
+                Conversation::new(Provider::Claude, "claude-home", session),
+                key(pid),
+            )
         }
     }
 
@@ -762,6 +808,70 @@ pub(crate) mod tests {
             prompt: crate::model::Prompt::NotSeen(vec!["synthetic".into()]),
             ..row(id, session, pid, None, RowKind::Session)
         }
+    }
+
+    #[test]
+    fn reserved_process_ids_never_offer_an_action() {
+        for pid in [0, 1, i32::MAX as u32 + 1] {
+            let mut s = Snapshot::empty();
+            s.agents
+                .push(row("test", "test", pid, None, RowKind::Session));
+            s.owners
+                .insert(key(pid), OwnerProcess::cli(Provider::Claude));
+            list_actions(&mut s, LINEAGE);
+            assert!(s.agents[0].actions.is_empty());
+            assert!(check_row(&s, "test", LINEAGE).is_err());
+        }
+    }
+
+    #[test]
+    fn an_unreadable_home_rules_out_its_provider_but_not_others() {
+        let mut s = snapshot();
+        s.homes.push(crate::model::HomeInfo {
+            id: "another".into(),
+            provider: Provider::Claude,
+            label: "test".into(),
+            path: "/another".into(),
+            present: None,
+        });
+        list_actions(&mut s, LINEAGE);
+        let actions = |id| s.agents.iter().find(|row| row.id == id).unwrap().actions;
+        assert!(actions("solo").is_empty());
+        assert_eq!(actions("codex"), [RowAction::End]);
+    }
+
+    #[test]
+    fn only_a_session_that_can_be_offered_has_an_end_action() {
+        let mut s = snapshot();
+        list_actions(&mut s, LINEAGE);
+        let listed = |s: &Snapshot| {
+            s.agents
+                .iter()
+                .filter(|a| a.actions.contains(&RowAction::End))
+                .map(|a| a.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(&s), ["solo", "twin-1", "twin-2", "codex"]);
+        for a in &s.agents {
+            assert_eq!(
+                check_row(&s, &a.id, LINEAGE).is_ok(),
+                !a.actions.is_empty() && platform::ending_supported(),
+                "{}",
+                a.id
+            );
+        }
+
+        // A hidden session and an incomplete ownership scan both make old
+        // suggestions unsafe. Neither a request nor a refresh trusts them.
+        s.promptless.push(waiting("other", "other", 100));
+        s.unchecked_owners.insert(key(700));
+        s.unchecked_parents.insert("twin-2".into());
+        s.unobserved_parents.insert("codex".into());
+        for id in listed(&s) {
+            assert!(check_row(&s, &id, LINEAGE).is_err(), "{id}");
+        }
+        list_actions(&mut s, LINEAGE);
+        assert!(listed(&s).is_empty());
     }
 
     /// A session with no prompt seen ends with its process, so kill counts
@@ -923,20 +1033,11 @@ pub(crate) mod tests {
         let mut s = snapshot();
         let row = s.agents.iter_mut().find(|a| a.id == "ide").unwrap();
         row.provider = Provider::Antigravity;
-        let process = crate::model::ProcessInfo {
-            key: row.owner,
-            parent_pid: None,
-            launcher: None,
-            executable: "C:\\tools\\agy.exe".into(),
-            args: args.iter().map(|arg| (*arg).into()).collect(),
-            cwd: None,
-            started_at_ms: 0,
-            start_uncertainty_ms: 0,
-            cpu_percent: None,
-            rss_bytes: 0,
-            suspended: false,
-            provider_home: None,
-        };
+        let process = crate::model::ProcessInfo::new(
+            row.owner,
+            "C:\\tools\\agy.exe",
+            args.iter().map(|arg| (*arg).into()).collect(),
+        );
         s.owners
             .insert(row.owner, crate::platform::owner_process(&process));
         s
@@ -975,24 +1076,15 @@ pub(crate) mod tests {
             let row = s.agents.iter_mut().find(|a| a.id == "ide").unwrap();
             row.provider = provider;
             let owner = row.owner;
-            let process = crate::model::ProcessInfo {
-                executable: if provider == Provider::Codex {
-                    "C:\\tools\\codex.exe".into()
+            let process = crate::model::ProcessInfo::new(
+                owner,
+                if provider == Provider::Codex {
+                    "C:\\tools\\codex.exe"
                 } else {
-                    "C:\\tools\\agy.exe".into()
+                    "C:\\tools\\agy.exe"
                 },
-                args: Vec::new(),
-                key: owner,
-                parent_pid: None,
-                launcher: None,
-                cwd: None,
-                started_at_ms: 0,
-                start_uncertainty_ms: 0,
-                cpu_percent: None,
-                rss_bytes: 0,
-                suspended: false,
-                provider_home: None,
-            };
+                Vec::new(),
+            );
             s.owners
                 .insert(owner, crate::platform::owner_process(&process));
             assert!(

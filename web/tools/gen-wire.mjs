@@ -9,8 +9,8 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Each source and the type name of its root, if the root is a type. */
 export const SOURCES = [
-  { path: "schemas/snapshot-v8.schema.json", root: "Snapshot" },
-  { path: "schemas/lines-v8.schema.json", root: "Line" },
+  { path: "schemas/snapshot-v9.schema.json", root: "Snapshot" },
+  { path: "schemas/lines-v9.schema.json", root: "Line" },
   { path: "web/api.schema.json", root: null },
 ];
 
@@ -26,7 +26,6 @@ const ASSERTIONS = new Set([
   "enum",
   "properties",
   "required",
-  "additionalProperties",
   "items",
   "minItems",
   "maxItems",
@@ -133,7 +132,6 @@ export function generate(loaded) {
           out.not = lower(value, base, `${at}/not`, false);
           break;
         case "items":
-        case "additionalProperties":
           out[key] = lower(value, base, `${at}/${key}`, typed);
           break;
         case "properties":
@@ -271,9 +269,6 @@ class TypeWriter {
       const key = /^[A-Za-z_$][\w$]*$/.test(prop) ? prop : JSON.stringify(prop);
       const optional = required.has(prop) ? "" : "?";
       lines.push(`${inner}readonly ${key}${optional}: ${this.type(sub, inner, base)};`);
-    }
-    if (node.additionalProperties !== undefined) {
-      lines.push(`${inner}readonly [key: string]: ${this.type(node.additionalProperties, inner, base)};`);
     }
     lines.push(`${indent}}`);
     return lines.join("\n");

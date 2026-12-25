@@ -22,6 +22,7 @@ use crate::usage::UsageReport;
 use crate::wire::{SCHEMA_VERSION, boot_namespace_of, home_id_in_style, row_id_in};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::LazyLock;
 use world::{Machine, Monitor, Pass};
 
 const NOW: u64 = crate::demo::FROZEN_NOW_MS;
@@ -99,7 +100,7 @@ const STANDALONE: [(u64, u64); 4] = [
 /// Cursor and a Grok home. The usage of the last three is read only by a
 /// query. A subagent ended and the workflow member started during the passes
 /// before.
-fn standalone(windows: bool) -> Pass {
+fn record_standalone(windows: bool) -> Pass {
     let mut machine = Machine::new(windows);
     let mut monitor = Monitor::new(&machine, None);
     let mut last = None;
@@ -112,17 +113,23 @@ fn standalone(windows: bool) -> Pass {
     last.unwrap()
 }
 
-pub(super) fn synthetic_snapshot(windows: bool) -> Snapshot {
-    standalone(windows).snapshot
+// Recording a run creates a private database and provider files. Share
+// only the finished readings, after the temporary machine has gone away.
+static LINUX: LazyLock<Pass> = LazyLock::new(|| record_standalone(false));
+static WINDOWS: LazyLock<Pass> = LazyLock::new(|| record_standalone(true));
+
+fn synthetic_snapshot(windows: bool) -> &'static Snapshot {
+    if windows {
+        &WINDOWS.snapshot
+    } else {
+        &LINUX.snapshot
+    }
 }
 
 /// An explain report on the Windows-style standalone pass: the readers'
 /// decisions and the collector's on the processes that own no row.
-pub(super) fn synthetic_explain() -> ExplainReport {
-    let Pass {
-        snapshot, verdicts, ..
-    } = standalone(true);
-    crate::explain::report(&snapshot, &verdicts, None)
+fn synthetic_explain() -> ExplainReport {
+    crate::explain::report(&WINDOWS.snapshot, &WINDOWS.verdicts, None)
 }
 
 /// `ttam usage --json` on the Linux-style machine with more accounts: live
@@ -134,9 +141,8 @@ pub(super) fn synthetic_explain() -> ExplainReport {
 /// no account, a Cursor account with its share of the billing cycle and
 /// that share's two parts, and a Grok account with the one weekly window of
 /// a free account.
-pub(crate) fn synthetic_usage() -> UsageReport {
-    Machine::new(false).with_more_accounts().usage_report()
-}
+static ACCOUNT_USAGE: LazyLock<UsageReport> =
+    LazyLock::new(|| Machine::new(false).with_more_accounts().usage_report());
 
 /// When each pass of the synthetic `ttam query` run finished, after NOW,
 /// and how long it took. The run starts as the standalone samples' monitor
@@ -161,6 +167,10 @@ fn queried_at() -> u64 {
 const UNKNOWN_PROVIDER: &str = "example";
 /// The home of that session.
 const UNKNOWN_HOME: &str = "example-5a3c0f9e21d47b68";
+
+static QUERIED: LazyLock<Vec<Pass>> = LazyLock::new(|| conversation_passes(true, &PASSES, true));
+static CACHED: LazyLock<Vec<Pass>> =
+    LazyLock::new(|| conversation_passes(false, &[STOOD_STILL_PASS], false));
 
 /// The passes of one synthetic run of `ttam query` on the Linux-style
 /// machine, by a ttam that queries usage when `queried`, `count` passes
@@ -225,6 +235,7 @@ fn add_unknown_provider(s: &mut Snapshot) {
         note: None,
         status: AccountStatus::default(),
         reset_credits: None,
+        output: None,
         sign_in: None,
     });
     s.homes.push(home);
@@ -251,33 +262,20 @@ fn unknown_row() -> Agent {
     );
     Agent {
         id: row_id_in(style.boot().as_deref(), &conversation, owner, None),
-        parent_id: None,
-        kind: RowKind::Session,
-        provider: home.provider,
-        home_id: home.id.clone(),
         profile: home.label.clone(),
-        conversation,
-        child_id: None,
-        liveness: Liveness::Confirmed,
         name: "synthetic-project".into(),
-        owner,
-        shared_with: None,
         activity: Activity::Idle,
         activity_source: "synthetic activity".into(),
+        activity_since_ms: Some(NOW + 3_000),
         evidence: "synthetic evidence".into(),
-        project: Some(style.path("projects/synthetic-project")),
-        surface: None,
-        surface_source: None,
+        project: Some(style.path("worktrees/synthetic-worktree")),
+        branch: Some("feature/synthetic".into()),
+        worktree_of: Some(style.path("projects/synthetic-project")),
         model: Some("example-model-1".into()),
-        effort: None,
-        version: None,
-        agent_type: None,
         last_activity_ms: Some(NOW + 3_000),
-        last_tool: None,
         started_at_ms: Some(NOW + 2_900),
-        usage: Usage::default(),
-        notes: vec![],
-        prompt: crate::model::Prompt::Seen,
+        prompt: Prompt::Seen,
+        ..Agent::session(conversation, owner)
     }
 }
 
@@ -290,25 +288,17 @@ fn name_unknown_provider(line: String) -> String {
         assert_eq!(line.matches(&from).count(), count, "{from}");
         line.replace(&from, &to)
     };
-    let row = unknown_row().id;
-    // The row, its conversation and the account; the home; the event that
-    // the row was first observed.
+    // Row, conversation, account and event all carry the same home ID.
     let line = rename(
         line,
         format!(r#""provider":"claude","home_id":"{UNKNOWN_HOME}""#),
         format!(r#""provider":"{UNKNOWN_PROVIDER}","home_id":"{UNKNOWN_HOME}""#),
-        3,
-    );
-    let line = rename(
-        line,
-        format!(r#""id":"{UNKNOWN_HOME}","provider":"claude""#),
-        format!(r#""id":"{UNKNOWN_HOME}","provider":"{UNKNOWN_PROVIDER}""#),
-        1,
+        4,
     );
     rename(
         line,
-        format!(r#""provider":"claude","label":"synthetic-project","row_id":"{row}""#),
-        format!(r#""provider":"{UNKNOWN_PROVIDER}","label":"synthetic-project","row_id":"{row}""#),
+        format!(r#""id":"{UNKNOWN_HOME}","provider":"claude""#),
+        format!(r#""id":"{UNKNOWN_HOME}","provider":"{UNKNOWN_PROVIDER}""#),
         1,
     )
 }
@@ -351,9 +341,8 @@ fn conversations() -> Vec<(&'static str, Vec<Turn>)> {
         lines::snapshot(Some(id(request)), pass.settling, usage, &pass.snapshot)
     };
     let answer = |request: &str, pass: &Pass, usage: UsageMode| ttam(line(request, pass, usage));
-    let on = conversation_passes(true, &PASSES, true);
-    // A pass that stood still on one home for longer than 5 seconds.
-    let off = conversation_passes(false, &[STOOD_STILL_PASS], false);
+    let on = &QUERIED;
+    let off = &CACHED;
     let refused = |request: &str| match lines::parse(request.as_bytes()) {
         Received::Refused(refusal) => ttam(lines::error(refusal)),
         other => panic!("{request} is not refused: {other:?}"),
@@ -438,7 +427,7 @@ fn samples() -> Vec<(&'static str, &'static str, String)> {
             text(synthetic_snapshot(true)),
         ),
         ("explain-synthetic.json", EXPLAIN, text(synthetic_explain())),
-        ("usage-synthetic.json", USAGE, text(synthetic_usage())),
+        ("usage-synthetic.json", USAGE, text(&*ACCOUNT_USAGE)),
     ]
 }
 
@@ -464,6 +453,14 @@ pub(crate) fn assert_identity_rules(s: &Snapshot, queried: bool) {
             assert_eq!(a.conversation, parent.conversation, "{}", a.id);
             assert_eq!(a.owner, parent.owner, "{}", a.id);
         }
+    }
+    for event in &s.events {
+        if let Some(row) = rows.get(event.row_id.as_str()) {
+            assert_eq!(event.provider, row.provider);
+            assert_eq!(event.home_id, row.home_id);
+        }
+        assert!(event.waiting_for.is_none() || event.kind == EventKind::Waiting);
+        assert!(event.failure.is_none() || event.kind == EventKind::Failed);
     }
     assert_account_entries(&s.homes, &s.account_usage, queried);
 }
@@ -588,11 +585,13 @@ fn json_samples_include_the_query_conversations() {
 /// recorded pass observed lies after it.
 #[test]
 fn the_recorded_passes_observed_nothing_after_they_finished() {
-    const OBSERVED: [&str; 5] = [
+    const OBSERVED: [&str; 7] = [
+        "activity_since_ms",
         "at_ms",
         "last_activity_ms",
         "observed_at_ms",
         "context_observed_at_ms",
+        "since_ms",
         "started_at_ms",
     ];
     fn later(value: &serde_json::Value, captured: u64, path: &str, found: &mut Vec<String>) {
@@ -635,6 +634,25 @@ fn the_recorded_passes_observed_nothing_after_they_finished() {
         }
     }
     assert!(found.is_empty(), "later than captured_at_ms: {found:?}");
+}
+
+/// The conversation shows a consumer how a state that no provider dates gets
+/// its time: from the pass that saw it begin, and from then on.
+#[test]
+fn the_recorded_passes_carry_the_time_a_state_began() {
+    let passes = conversation_passes(true, &PASSES, false);
+    let began = NOW + PASSES[1].0;
+    for (name, activity) in [
+        ("Port the parser", Activity::Idle),
+        ("Run the tests", Activity::Working),
+    ] {
+        for pass in &passes[1..] {
+            let agents = &pass.snapshot.agents;
+            let agent = agents.iter().find(|a| a.name == name).unwrap();
+            let state = (agent.activity, agent.activity_since_ms);
+            assert_eq!(state, (activity, Some(began)), "{name}");
+        }
+    }
 }
 
 #[test]
@@ -722,27 +740,31 @@ fn the_lines_schema_rejects_drift() {
 }
 
 #[test]
+fn json_keeps_only_the_newest_thirty_events() {
+    let snapshot = crate::demo::overflow_at(NOW, 40);
+    assert!(snapshot.events.len() > 30);
+    let value = serde_json::to_value(&snapshot).unwrap();
+    assert_eq!(
+        value["events"],
+        serde_json::to_value(&snapshot.events[..30]).unwrap()
+    );
+}
+
+#[test]
 fn json_samples_keep_the_identity_rules() {
     for (snapshot, queried) in [
-        (crate::demo::snapshot_at(NOW), true),
+        (&crate::demo::snapshot_at(NOW), true),
         (synthetic_snapshot(false), false),
         (synthetic_snapshot(true), false),
     ]
     .into_iter()
-    .chain(
-        conversation_passes(true, &PASSES, true)
-            .into_iter()
-            .map(|p| (p.snapshot, true)),
-    )
-    .chain(
-        conversation_passes(false, &[STOOD_STILL_PASS], false)
-            .into_iter()
-            .map(|p| (p.snapshot, false)),
-    ) {
-        assert_identity_rules(&snapshot, queried);
+    .chain(QUERIED.iter().map(|p| (&p.snapshot, true)))
+    .chain(CACHED.iter().map(|p| (&p.snapshot, false)))
+    {
+        assert_identity_rules(snapshot, queried);
         assert_eq!(snapshot.schema_version, SCHEMA_VERSION);
     }
-    let usage = synthetic_usage();
+    let usage = &ACCOUNT_USAGE;
     let homes: HashSet<_> = usage.homes.iter().map(|h| &h.id).collect();
     assert_eq!(homes.len(), usage.homes.len(), "home IDs are unique");
     assert_account_entries(&usage.homes, &usage.account_usage, true);
@@ -804,7 +826,13 @@ fn schemas_require_every_field_and_strict_checks_reject_drift() {
             v["agents"][0]["usage"]["input_tokens"] = serde_json::json!(1_u64 << 53)
         }),
         ("undocumented field", |v| {
-            v["agents"][0]["actions"] = serde_json::json!([])
+            v["agents"][0]["undocumented"] = serde_json::json!([])
+        }),
+        ("unknown action", |v| {
+            v["agents"][0]["actions"] = serde_json::json!(["invented"])
+        }),
+        ("missing actions", |v| {
+            v["agents"][0].as_object_mut().unwrap().remove("actions");
         }),
         ("missing field", |v| {
             v["agents"][0].as_object_mut().unwrap().remove("child_id");
@@ -882,7 +910,7 @@ fn decimal_strings_match_exactly_the_u64_domain() {
 #[test]
 fn no_integer_in_the_output_exceeds_the_javascript_safe_range() {
     // Saturate every integer the model can hold; the output must stay safe.
-    let mut s = synthetic_snapshot(true);
+    let mut s = synthetic_snapshot(true).clone();
     s.captured_at_ms = u64::MAX;
     s.generation = u64::MAX;
     s.collection_ms = u64::MAX;
@@ -902,6 +930,8 @@ fn no_integer_in_the_output_exceeds_the_javascript_safe_range() {
             &mut u.observed_at_ms,
             &mut u.context_observed_at_ms,
             &mut u.output_since_start,
+            &mut u.output_last_hour,
+            &mut u.output_counted_since_ms,
         ] {
             *field = Some(u64::MAX);
         }
@@ -917,6 +947,14 @@ fn no_integer_in_the_output_exceeds_the_javascript_safe_range() {
     }
     for usage in &mut s.account_usage {
         usage.observed_at_ms = Some(u64::MAX);
+        usage.output = Some(AccountOutput {
+            output_last_hour: u64::MAX,
+            output_counted_since_ms: u64::MAX,
+            sessions: vec![SessionOutput {
+                row_id: "session".into(),
+                output_last_hour: u64::MAX,
+            }],
+        });
         for window in &mut usage.windows {
             window.window_minutes = Some(u64::MAX);
             window.resets_at_ms = Some(u64::MAX);

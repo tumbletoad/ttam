@@ -7,11 +7,12 @@
 //! variable and no configuration file names a setting that may pick
 //! another one (docs/design.md).
 
-use crate::account_usage::{Stamp, native_stamp, open_regular, regular_stamp};
+use crate::files::{Stamp, native_stamp, open_regular, regular_stamp};
 use crate::http::Bearer;
+use crate::model::unix_ms;
 use crate::secret::{Raw, file};
 use crate::sign_in::Account;
-use crate::token_usage::{self, Claims, Expiry, Object, Unread, lenient, object, stated, unix_ms};
+use crate::token_usage::{self, Claims, Expiry, Object, Unread, lenient, object, stated};
 use serde::Deserialize;
 use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;

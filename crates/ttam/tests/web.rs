@@ -1,7 +1,6 @@
 //! `ttam web` as a browser and other local programs meet it: the real
 //! binary, over raw sockets. It starts only where it can keep other users
 //! out.
-#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
@@ -480,17 +479,6 @@ fn the_setup_names_this_build_its_providers_and_the_demo_home() {
         .iter()
         .map(|p| p["id"].as_str().unwrap())
         .collect();
-    // The page reads a provider's usage switch by its ID: each listed
-    // provider has one. The parsed switches come sorted by name.
-    let switches: Vec<&str> = setup["live_usage"]["enabled"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    let mut sorted = providers.clone();
-    sorted.sort_unstable();
-    assert_eq!(sorted, switches);
     assert_eq!(providers[..3], ["claude", "codex", "antigravity"]);
 }
 
@@ -1047,7 +1035,6 @@ fn a_post_to_an_end_route_needs_the_token_the_origin_and_json() {
 
 /// The start check passes for this user's own connection, and the
 /// connections of this user raise no refusal.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn this_users_connections_pass_the_owner_check() {
     let mut web = Web::demo();

@@ -1,12 +1,12 @@
-# JSON schema v8
+# JSON schema v9
 
 TTAM's machine-readable output is its wire contract. This page is its field reference.
 
 - The machine-readable schemas (JSON Schema draft 2020-12) are
-  [schemas/snapshot-v8.schema.json](../schemas/snapshot-v8.schema.json),
-  [schemas/explain-v8.schema.json](../schemas/explain-v8.schema.json),
-  [schemas/usage-v8.schema.json](../schemas/usage-v8.schema.json) and
-  [schemas/lines-v8.schema.json](../schemas/lines-v8.schema.json).
+  [schemas/snapshot-v9.schema.json](../schemas/snapshot-v9.schema.json),
+  [schemas/explain-v9.schema.json](../schemas/explain-v9.schema.json),
+  [schemas/usage-v9.schema.json](../schemas/usage-v9.schema.json) and
+  [schemas/lines-v9.schema.json](../schemas/lines-v9.schema.json).
 - Synthetic samples of every document are in [tests/fixtures/json/](../tests/fixtures/json/);
   consumers can replay them in their own tests.
 
@@ -32,7 +32,7 @@ TTAM's machine-readable output is its wire contract. This page is its field refe
 
 ## Versioning
 
-- `schema_version` is `8`. Each version has its own schema files, named after it.
+- `schema_version` is `9`. Each version has its own schema files, named after it.
 - Until TTAM 1.0.0 every breaking change of the output raises `schema_version`: a field renamed,
   retyped or removed, or a value whose meaning changes.
   - An added field, enum value or row kind does not.
@@ -44,9 +44,9 @@ TTAM's machine-readable output is its wire contract. This page is its field refe
 - Consumers ignore fields they do not know, and treat an enum value they do not know as unknown.
   The published schemas allow both. Every enum below is an open set.
 - Every field listed here is always present. A value that is unknown is `null`, never omitted.
-- Array order carries no meaning unless stated. `events` is newest first; `cpu_history` is oldest
-  first.
-- Timestamps named `*_ms` are Unix epoch milliseconds (UTC).
+- Array order carries no meaning unless stated. `events` is newest first; `cpu_history` and
+  `timeline` are oldest first.
+- Timestamps use Unix epoch milliseconds (UTC). Durations such as `collection_ms` are in milliseconds.
 
 ## Numbers
 
@@ -121,8 +121,8 @@ the same ID.
 
 - Child agents (`kind` `subagent` or `workflow_agent`) carry their parent's conversation. Their own
   provider ID is `child_id`.
-- A Codex child thread spawned by another thread is its own conversation with its own thread ID.
-  Its link to the spawning thread is `parent_row_id`.
+- A Codex child thread, spawned by another thread, and a subagent of Antigravity or Grok are
+  conversations of their own, each with its own ID. Their link to the parent is `parent_row_id`.
 - Several rows can share one conversation: its child agents, and a conversation that is open in
   several Claude processes. Each process has its own row; `shared_with` on a row names the process
   that accounts the transcript.
@@ -170,17 +170,26 @@ and stays one while it is observed. Until then its process is a helper.
    `null`) in one or more processes, plus its child agents. For usage, prefer the row whose
    `shared_with` is `null`.
 3. A child agent belongs to your record only through its parent: follow `parent_row_id` until you
-   reach a row with a `null` `child_id`, then use that row's link. A Codex child thread has its own
-   conversation; link it through `parent_row_id` the same way.
+   reach a row with a `null` `child_id`, then use that row's link. A child that is a conversation of its
+   own has a `null` `child_id` too; link it through `parent_row_id` the same way.
 4. Track rows across snapshots by `row_id`, and conversations by `conversation`.
 
 ### Actions
 
-- Snapshots never change anything, and no action travels over `ttam query` or `ttam stream`.
-- The browser view ends a session through its page's private API (`web/api.schema.json`), not
-  through the snapshot.
-- `ttam kill` takes a row ID and re-verifies the row's `owner` immediately before acting.
-- Rows are planned to gain an `actions` field that lists what can be done with them.
+`actions` lists what this snapshot's evidence supports offering for each row. An empty list
+means no action is known to be available. Ignore actions you do not recognise.
+
+- `end` means TTAM saw a verified session with its own CLI process and found no reason to
+  refuse it in this pass. Subagents, workflow members (`workflow_agent`) and child threads
+  sharing that process would end too. A shared server or a child in a parent's process
+  has no such action. Cursor and Grok sessions never offer `end`. See
+  [What it refuses](guide.md#what-it-refuses) for the reasons.
+- Use the list as a hint for what to show. In a query or stream, wait for `settling` to be
+  false before offering an action. TTAM may still refuse it when it checks again. Demo rows
+  describe a simulation.
+- Snapshots never act. `ttam query` and `ttam stream` accept no actions. `ttam kill` takes a
+  row ID, collects again and checks the process identity immediately before acting. The
+  browser uses its own [confirmation](guide.md#in-the-browser-view) through `web/api.schema.json`.
 
 ## Snapshot
 
@@ -191,7 +200,7 @@ system.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | `8` | Schema version. |
+| `schema_version` | `9` | Schema version. |
 | `captured_at_ms` | integer | When collection finished. |
 | `generation` | integer | Collection counter of this TTAM process. It starts again after a restart. |
 | `collection_ms` | integer | How long collection took. |
@@ -199,6 +208,7 @@ system.
 | `load_average` | `[number, number, number]` or null | 1, 5 and 15 minute load averages on Linux; null elsewhere. |
 | `homes` | array of Home | Every home. |
 | `agents` | array of Agent | Agent rows. |
+| `ended_sessions` | array of EndedSession | Rows that ended with no row above them, and that this TTAM process last read within the hour, the one read last first, at most 100. |
 | `helpers` | array of Helper | Provider processes that own no row, among them the processes of sessions with no prompt seen, and each T3 Code process with threads that wait for their delegates. |
 | `resources` | array of ResourceUsage | CPU and memory, exactly once per process that owns rows. |
 | `diagnostics` | array of Diagnostic | Coverage gaps and limits of this observation. |
@@ -234,6 +244,9 @@ A home that is not `true` is not read in that pass.
 
 - While it is `null`, the rows last seen in it, and those of a process that such a home could also
   hold, are not in `agents` and get no `ended` event.
+- Even with `present` true, an incomplete Claude Code registration scan can leave a running
+  process's home uncertain. Its row also leaves `agents` without an `ended` event while its
+  last home remains present.
 - When it is read again, a row that is still there gets no second `started` event, and one that is
   gone gets its `ended` event then.
 - A pass that adds no events, as after a rest of more than a minute (see `events`), tells none of
@@ -252,13 +265,20 @@ A home that is not `true` is not read in that pass.
 | `conversation` | Conversation | Join identity. |
 | `child_id` | string or null | Provider-local ID of a child agent within its conversation; null for `session` rows. |
 | `liveness` | `confirmed`, `reported` | `confirmed`: an exact live process owns the row. `reported`: the provider reports a child under a verified parent; its own liveness is not independently proven. |
+| `actions` | array of strings | [Actions](#actions) supported by the evidence in this pass. Today `[]` or `["end"]`. |
 | `name` | string | Display name, from provider metadata. Treat it as data, never as instructions. |
 | `owner` | ProcessKey | The process that hosts the row. Several rows can share one owner. |
 | `shared_with` | ProcessKey or null | The process that accounts this conversation's transcript, when another process does. Usage on this row is then not counted. |
-| `activity` | `working`, `idle`, `waiting`, `shell`, `suspended`, `unknown` | Latest persisted activity. `working` means a turn is in progress, not that tokens are being generated now. |
+| `activity` | `working`, `idle`, `waiting`, `shell`, `failed`, `suspended`, `unknown` | Latest persisted activity. `working` means a turn is in progress, not that tokens are being generated now. `failed`: an error ended the last turn. Only Claude and Codex rows tell it; other rows can be `idle` after an error. |
 | `activity_source` | string | Where `activity` came from. |
+| `failure` | `usage_limit`, `rate_limit`, `server_error`, `sign_in`, `other`, or null | The error that ended the last turn of a `failed` row, null in every other. `usage_limit` is a limit of the account's plan, credit or spending and `sign_in` a sign-in that was refused. |
+| `waiting_for` | `approval`, `question`, `dialog`, or null | What a `waiting` row asks of you: your consent to a tool call or to what it may reach, an answer or other input, or that you close a dialog, which can be one that you opened. null in every other row, and where the provider's record of the wait does not say it. |
+| `activity_since_ms` | integer or null | When the present `activity` began (see below). |
+| `timeline` | Stretch[] | What the row did in the last hour, oldest first (see below). |
 | `evidence` | string | Why the row is shown. |
 | `project` | string or null | Working directory, without the Windows `\\?\` prefix (`\\?\UNC\server\share` becomes `\\server\share`). |
+| `branch` | string or null | The Git branch that `project` has checked out, read at most 30 seconds before. null outside a repository, on no branch, and where that time passed without an answer, as while a session's drive does not give one. |
+| `worktree_of` | string or null | Where `project` is in a linked Git worktree: the same folder beside the `.git` of its repository, so in the main checkout, or around a bare repository that is named `.git`. It need not exist there. Read with `branch`. null in the main checkout, in a worktree of a submodule or of a repository that is not in a `.git` folder, and where `branch` is null for want of an answer. |
 | `surface` | string or null | Where the session runs (see below). null when no evidence names it. An open set. |
 | `surface_source` | string or null | The evidence that named `surface`, for example `Codex thread row originator "T3 Code"`. null while `surface` is null. For people; the text may change. |
 | `model` | string or null | Model name. |
@@ -267,13 +287,46 @@ A home that is not `true` is not read in that pass.
 | `agent_type` | string or null | Provider's agent type, for example `Explore`. |
 | `last_activity_ms` | integer or null | Latest persisted activity time. |
 | `last_tool` | string or null | Latest tool name. |
-| `started_at_ms` | integer or null | When the row's agent started (see below for Antigravity). |
+| `started_at_ms` | integer or null | When the row's agent started (see below for Grok, Claude subagents and Antigravity). |
 | `usage` | Usage | Token observations. |
 | `notes` | array of string | Caveats for this row. |
 
 **`kind`**: `session` is the conversation's own agent: a Claude session process, a Codex thread,
-also a spawned child thread, or an Antigravity conversation, also a subagent, which is a
-conversation of its own.
+also a spawned child thread, or a conversation of Antigravity, Cursor or Grok, also a subagent's,
+which is a conversation of its own.
+
+**`activity_since_ms`** is the provider's own record where it keeps one: the time of a Claude
+registration's status or of the error that ended its turn, the start or end of a Codex or Grok turn,
+the end of a Cursor turn, or a Grok approval request or your answer to it. A Cursor process that
+resumed a chat has it idle since the process started, while `last_activity_ms` keeps the end of the
+turn before. Without a record it is the `captured_at_ms` of the collection in which TTAM saw that
+`activity` begin, and null where it can have begun unseen: in a row that was already there, after
+`unknown`, and after a minute in which TTAM made no collection or could not read or identify the
+row's home. Without a recorded date an `activity` that ends and begins again between two collections
+goes on without a break. `activity_since_ms` is null for `unknown`.
+
+**`timeline`** holds stretches of `activity` with a start (`since_ms`) and `waiting_for`.
+For a wait, `waiting_for` is the row's value on the last collection that saw that wait, even
+after the session resumes or ends. A change of reason alone does not start a new wait. For
+other states and waits with no recorded reason the value is null.
+
+Each stretch lasts until the next one begins. The last one is the row's present `activity`.
+The first begins where TTAM first saw the row, or
+where the provider dates the activity it then had, though not before `started_at_ms`, so it can be
+older than the hour. More than a minute in which TTAM made no collection or could not read the row's
+home is `unknown`, and so is the time in which a T3 Code thread that waited for its delegates had no
+process, or a session had no row until the same process opened it again. A later date of the
+provider's can only shorten such time, or place a change between two collections: it never alters
+what a collection read. So the last stretch can begin after `activity_since_ms`, where that is the
+start of a turn that has stopped or waited since. A row has at most 100 stretches: the oldest go
+first. The first collection of a run gives one.
+
+If two collections both see `waiting`, or both `failed`, the provider may date the second
+question or error after the last collection that saw the first. With dates for both, TTAM
+starts another stretch of that state at the new date. If the first stretch began at that
+last collection, it keeps that one millisecond. Any remaining time in between is
+`unknown`. Two stretches of either state can therefore be adjacent. The second question
+or error also counts as entering the state for `events`.
 
 **`surface`** by provider:
 
@@ -295,6 +348,9 @@ conversation of its own.
 
 **`started_at_ms`** for Grok: the later of the process's start and the session's creation, so a
 session opened with `/new` begins at its creation and a resumed one at its process's start.
+
+**`started_at_ms`** for a Claude subagent: the later of the process's start and the first dated
+record of its transcript that names its session and itself.
 
 **`started_at_ms`** for Antigravity:
 
@@ -338,12 +394,47 @@ All fields are null while unknown. Cumulative totals are never context.
 | `context_source` | string or null | Where `context_tokens` came from. |
 | `context_observed_at_ms` | integer or null | When `context_tokens` was observed. |
 | `output_since_start` | integer or null | Output tokens observed since this TTAM process first saw the row (see below). |
+| `output_last_hour` | integer or null | Output tokens of the last hour, with those of the row's subagents (see below). |
+| `output_counted_since_ms` | integer or null | Since when the first of those tokens is counted, which can be before that hour. |
 | `context_capacity_source` | string or null | Where `context_capacity` came from: a provider measurement or the documented model table. |
 
 **`output_since_start`** counts per row: when another process takes over a conversation, its new
 row starts at zero. A row that was not shown for a while keeps its count. It is null when TTAM let
 go of what it had counted, and, for Antigravity, for every row of a process after TTAM let go of
 one of its rows.
+
+**`output_last_hour`** adds up what `output_since_start` grew by in the last hour, to the minute, in
+the row and in every row below it. A row that ends leaves its part to its parent. So do not add the
+rows below a row to it. It leaves out calls from before TTAM first read the row. It is null until
+TTAM has read the count of the row itself twice or one of its subagents wrote, so also in one-shot
+output, and again once TTAM could read no count for an hour. In the first hour of a TTAM process,
+and for a row that began since, it covers the time since `output_counted_since_ms`: that of the row
+or of the subagent that was counted first.
+The provider's records say when the tokens were written, however late a pass reads them. Only a
+record without a time, or a Codex session that recorded more between two passes than TTAM reads
+back, leaves a time in which nobody can place them. They count while all of that time is in the
+hour. After that the hour of every row begins at its end, and `output_counted_since_ms` says so.
+Such times of several sessions that overlap are one. When a Claude Code session recorded more
+between two passes than TTAM reads back, it is not known how many tokens were skipped, so the hour
+of every row begins at the later pass at once.
+
+### EndedSession
+
+A row that ended with no row above it, and that a collection last read within the hour. Any other
+row that ends leaves what it wrote to a row above it. So these and the rows of `agents` whose
+`parent_row_id` is null count no token twice: add them up for what TTAM can tell of the last hour.
+
+That is not always all of it. What TTAM cannot tell of for now is in neither, such as a session
+whose home cannot be read, or a T3 Code thread that waits for its delegates without a process of its
+own. And TTAM keeps at most 100 rows here: past that it drops those read longest ago.
+
+| Field | Type | Notes |
+|---|---|---|
+| `row_id` | string | The row it had. No row of `agents` has it: a session that the same process opens again has its row again, and is not here. Its hour goes on there. |
+| `provider`, `home_id`, `name`, `project`, `worktree_of` | | As the [row](#agent) had them. |
+| `last_seen_ms` | integer | When a collection last read it. The last stretch of its `timeline` lasts until then. |
+| `timeline` | Stretch[] | As the row's. |
+| `output_last_hour`, `output_counted_since_ms` | integer or null | As the row's, in its [usage](#usage). |
 
 ### Helper
 
@@ -380,7 +471,7 @@ at least 200 ms earlier; it can exceed 100 on several cores. It is null while no
 | Field | Type | Meaning |
 |---|---|---|
 | `severity` | `info`, `warning`, `error` | Severity. |
-| `source` | string | Which part of collection reported it. |
+| `source` | string | What it is about: a home, such as `codex:spare`, or something else, such as `plan usage` or `TTAM` itself. It is for display and not a key. |
 | `message` | string | What is missing or limited. |
 
 ### Event
@@ -388,13 +479,25 @@ at least 200 ms earlier; it can exceed 100 on several cores. It is null while no
 | Field | Type | Meaning |
 |---|---|---|
 | `at_ms` | integer | When TTAM observed it. |
-| `message` | string | Display text. |
-| `kind` | `started`, `ended`, `state` | Row first observed, no longer observed, or entered `waiting` or `suspended`. A session that never became a row has no event. A T3 Code thread that waits for its delegates while T3 Code ended its process does not end, and the row of its next turn does not start (see the [guide](guide.md#t3-code-threads)). |
-| `provider` | Provider or null | Provider. |
-| `label` | string | Row name at the time. |
-| `row_id` | string or null | The row it concerns. That row may no longer be in the snapshot. |
+| `kind` | `started`, `ended`, `waiting`, `failed`, `suspended` | Row first observed, no longer observed, or entering the named state. |
+| `provider` | Provider | Provider of the row. |
+| `home_id` | string | ID of the row's home. |
+| `row_id` | string | Opaque ID of the row, also used in `agents` and `ended_sessions`. |
+| `name` | string | Row name at the time. |
+| `waiting_for` | string or null | The reason recorded at the time of a `waiting` event, with the same values as the row's `waiting_for`. Otherwise null. |
+| `failure` | string or null | The error recorded at the time of a `failed` event, with the same values as the row's `failure`. Otherwise null. |
 | `model` | string or null | The row's model at the time. A row that had none yet gives the event the first model it reports later. |
 | `effort` | string or null | The row's reasoning effort, taken with its model. |
+
+Use `kind` to decide what happened and `row_id` to find the row. Names can change or repeat.
+The event keeps its details even when the row has left both lists. An `ended` event records
+the loss of the row. Its process may still be running.
+
+A row first observed waiting, failed or suspended has at most `started`.
+A row that leaves `failed` and comes back to its latest error adds none if the provider's
+record dates that error or names its turn. A session that never became a row has no event.
+A T3 Code thread that waits for its delegates while T3 Code ended its process does not end,
+and the row of its next turn does not start (see the [guide](guide.md#t3-code-threads)).
 
 ### AccountUsage
 
@@ -411,6 +514,7 @@ at least 200 ms earlier; it can exceed 100 on several cores. It is null while no
 | `note` | string or null | Caveat, for example that an earlier reading is shown because the home's Antigravity, Cursor CLI or Grok CLI sign-in has expired. |
 | `status` | AccountStatus | Query state. |
 | `reset_credits` | ResetCredits or null | The usage resets of a Claude account (see below). |
+| `output` | AccountOutput or null | What the home's agents wrote on the account in the last hour (see below). |
 
 - **`same_account`** is the `home_id` of the first listed home of the same provider that is signed
   in to the same account, where another listed home is: every entry of one account names the first
@@ -453,9 +557,8 @@ own models or by other models, a product of a Grok plan, or an extra Codex bucke
 - Where several records of the account report it, the window listed is the newest record's, and of
   two records of one time the one read last; it is listed with its own `observed_at_ms`, so it can
   show a lower share than an older record did.
-- A newer record at a share no lower, read before the older record's `resets_at_ms` has passed,
-  reports the same window and keeps the older record's `resets_at_ms` and `limited` where it gives
-  none.
+- A newer record at a share no lower, read before the older record's window has ended, reports
+  the same window. It keeps the older record's `resets_at_ms` and `limited` where it gives none.
 
 **End.** A window has ended once its reset has passed, or without a reset time once its length has
 passed since it was read.
@@ -487,11 +590,18 @@ Without a length the kind comes from what the provider calls the window.
 | `resets_at_ms` | integer or null | When the window resets, when the provider says. A past value means the reading is from an earlier window. |
 | `limited` | string or null | Why this window blocks usage, when the provider says so (see below). The account's own reached limit is `status.limited`. |
 | `observed_at_ms` | integer | When this window was read. Can be older than the account's `observed_at_ms` (see below). |
+| `earlier` | object or null | An earlier reading of the same window, with its own `used_percent` and `observed_at_ms` (see below). |
 
-- **`limited`**: Codex marks a whole extra bucket, so each of its windows carries the mark. A
-  reason the provider gives for the whole account that names this window's period, such as
-  Claude's `weekly_limit` for its weekly window, is this window's, so it ends with the window's
-  cycle.
+- **`earlier`**: the oldest reading of the last hour that this TTAM took of the window, 15 minutes or
+  more before `observed_at_ms`, so the two say how fast the window fills now. null when it took none
+  such: in one-shot output, after a reset, and for a sign-in that names no account. Two readings are
+  of one window when both name the same length and the same reset, to a minute, and were taken
+  within it, so without `resets_at_ms` there is none.
+  Two sources can round one share differently, so its share can be up to one point above the
+  window's.
+- **`limited`**: Codex marks a whole extra bucket, so each of its windows carries the mark. When
+  the same provider record gives a reason for the account and the account-wide window it names,
+  such as Claude's `weekly_limit` and its weekly window, the reason ends with that window.
 - **`observed_at_ms`**: for example, the Claude status line updates only the account-wide windows,
   so scoped windows keep the time of the cache or query they came from. A passive Codex bucket
   keeps the time of its own newest rollout record.
@@ -503,6 +613,7 @@ Without a length the kind comes from what the provider calls the window.
 | `live` | boolean | See below. |
 | `refreshing` | boolean | A live query is running. |
 | `limited` | string or null | Which limit is reached (see below). |
+| `limit_from_window` | boolean | True when `limited` repeats an account-wide window's reason. False for an independent account restriction or no limit. |
 | `credits` | Credits or null | Credit balance. |
 | `error` | string or null | Why the latest live query failed, or why the home, its sign-in or its account could not be read, which needs no query (see below). |
 | `retry_at_ms` | integer or null | The earliest moment TTAM may ask the home again after a refusal (see below). |
@@ -526,8 +637,11 @@ reading that `error` says at once.
   `overridden_by_settings` the entry has no reading at all, so `live` is false.
 - The same for every provider, with live queries or without.
 
-**`limited`**: the provider's reason for the whole account where it names no window the same record
-reports, else the `limited` of an account-wide window listed that still runs.
+**`limited`** gives the provider's reason for the whole account where it names no window the same
+record reports. Otherwise it repeats the reason of an account-wide window that still runs, if
+any. When `limit_from_window` is true, use the windows' reasons and reset times as time passes.
+An independent restriction can have the same wording and outlast the window. The account's
+`observed_at_ms` can come from an older window.
 
 **`error`**: a reading shown beside it is from an earlier query or a cache. Said only while the
 reading is not live.
@@ -571,6 +685,31 @@ which is never asked. With `overridden_by_settings` it names the setting, never 
 With an earlier reading that is no longer live `note` says so in words, and without one
 `unavailable` does. null when the sign-in was not found unusable, and while the reading shown is
 live.
+
+### AccountOutput
+
+What the agents of an entry's home wrote in the last hour while the home was signed in to this
+account, as [`output_last_hour`](#usage) counts it. TTAM goes by the home's saved sign-in: when it
+finds another account there, or one where it could tell none before, the entry starts over with the
+next minute, or after a time in which nobody can place the tokens. When a sign-in cannot be read for
+a while and then names the same account as before, what was written meanwhile can be on it. A session
+that still runs on the sign-in before counts for the new account from then on. null while no session
+of the home is counted, so also in one-shot output, until that next minute, and while the sign-in
+cannot be read or names no account. A [usage report](#usage-report) has no sessions, so there it is
+always null. For an account with several homes, add up its entries.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `output_last_hour` | integer | Output tokens of the last hour, of all sessions. |
+| `output_counted_since_ms` | integer | Since when the first of those tokens is counted, which can be before that hour. |
+| `sessions` | array of SessionOutput | The sessions that wrote them, the one that wrote the most first. |
+
+### SessionOutput
+
+| Field | Type | Meaning |
+|---|---|---|
+| `row_id` | string | A row of `agents` whose `parent_row_id` is null, or one of `ended_sessions`. |
+| `output_last_hour` | integer | What it wrote on this account in this home, with its subagents: more than 0. The row's own `output_last_hour` also has what they wrote elsewhere. |
 
 ### ResetCredits
 
@@ -620,7 +759,7 @@ unknown. It is a debugging aid; its `reason` and `details` texts are for people 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | `8` | Schema version. |
+| `schema_version` | `9` | Schema version. |
 | `captured_at_ms` | integer | When collection finished. |
 | `homes` | array of Home | Every home. |
 | `verdicts` | array of Verdict | Decisions matching the optional ID. |
@@ -631,7 +770,7 @@ unknown. It is a debugging aid; its `reason` and `details` texts are for people 
 | Field | Type | Meaning |
 |---|---|---|
 | `provider` | Provider | Provider. |
-| `home_id` | string or null | The home whose collection made the decision; null for process-level decisions. |
+| `home_id` | string or null | The home whose collection made the decision; null when no home's collection made it. |
 | `subject` | string | What was decided on, for example `session`, `process` or a registration file name. |
 | `status` | `shown`, `rejected`, `unknown` | Decision. |
 | `reason` | string | Why. |
@@ -655,7 +794,7 @@ session rows; Codex's cached rate limits come from its session files.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | `8` | Schema version. |
+| `schema_version` | `9` | Schema version. |
 | `captured_at_ms` | integer | When the readings were collected. |
 | `homes` | array of Home | Every home whose account is read, as in a snapshot. |
 | `account_usage` | array of AccountUsage | One entry per home, as in a snapshot, also for a home beyond the 16 per provider whose usage is read. |
@@ -683,13 +822,13 @@ ever runs from them.
 
 Every line is one compact JSON object in UTF-8, ended by `\n` and flushed. Diagnostics go to
 standard error. The schema of the lines TTAM writes is
-[schemas/lines-v8.schema.json](../schemas/lines-v8.schema.json).
+[schemas/lines-v9.schema.json](../schemas/lines-v9.schema.json).
 
 ### Lines TTAM writes
 
 | Line | Fields |
 |---|---|
-| hello | `type` `hello`, `version` (string, for display), `build` (the commit, string or null, for display), `schema_version` (`8`), `query_version` (`2`) |
+| hello | `type` `hello`, `version` (string, for display), `build` (the commit, string or null, for display), `schema_version` (`9`), `query_version` (`2`) |
 | snapshot | `id` (the request's ID, null in `ttam stream`), `type` `snapshot`, `settling` (boolean), `usage` (`cached` or `live`), `snapshot` (exactly the object `ttam --json` prints) |
 | waiting | `id` (the ID of the request whose pass waits, null in `ttam stream` and while no request waits), `type` `waiting`, `subject` (what the pass waits for, in words, for display only), `since_ms` (when what it waits for last moved) |
 | error | `id` (the request's ID, or null when it had none that can be repeated), `type` `error`, `code` |

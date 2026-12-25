@@ -11,10 +11,12 @@
 //! read (`ClaudeReader`), and each reader keeps its own order of sign-in
 //! stores.
 
-use super::{Answer, CADENCE_MS, Fact, JITTER_MAX, Slot, Work};
-use crate::account_usage::Stamp;
+use super::attempt::{Answer, JITTER_MAX};
+use super::slot::{CADENCE_MS, Slot, Work};
+use super::state::Fact;
 use crate::claude_sign_in::Fingerprint;
 use crate::claude_usage::{Proof, Reached};
+use crate::files::Stamp;
 use crate::model::{AccountReading, LIVE_FOR, Provider};
 use std::time::{Duration, Instant};
 

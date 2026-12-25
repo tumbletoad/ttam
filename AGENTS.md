@@ -105,14 +105,19 @@ for people and coding agents alike.
 - CI (`.github/workflows/check.yml`) checks every push to a pull request, drafts included, and
   every push to main, on Ubuntu and Windows: after `npm ci --ignore-scripts`,
   `cargo fmt --all -- --check`, `cargo clippy --workspace --locked --all-targets -- -D warnings`,
-  `cargo test --workspace --locked --all-targets`, on Linux `python3 scripts/terminal-smoke.py`
+  `cargo test --workspace --locked --all-targets` (`cargo test -p ttam --locked --all-targets`
+  for pull requests verified to change only the page in `web/`, apart from `api.schema.json`, or
+  Rust files in the app's `src`, `tests` or `examples`, outside fixtures, optionally with app
+  golden frames, `README.md`, `docs/guide.md` or `docs/planning/roadmap.md`), on Linux
+  `python3 scripts/terminal-smoke.py`
   (real PTY input, resize, quit, terminal restoration and a closed terminal), and the self-tests
   of `tools/debug/`.
   With Node on PATH, `cargo test` also type-checks the web page and runs its tests; without Node
-  those are skipped. `cargo build --locked --release` and `node scripts/web-smoke.mjs` (the
-  release build's web page in a headless Edge or Chrome with a temporary profile) run on every
-  push to main, and on a pull request that touches the web page, its server, theme, cells or
-  tests, the demo, the browser check, the dependencies, the toolchain or `check.yml`.
+  those are skipped. `node scripts/web-smoke.mjs` (the web page in a headless Edge or Chrome with
+  a temporary profile) runs on every push to main, and on a pull request that touches the web
+  page, its server, theme, cells or tests, the demo, the browser check, the dependencies, the
+  toolchain or `check.yml`. A push to main makes the release build (`cargo build --locked
+  --release`) and checks its page and terminal; a pull request checks the binary `cargo test` built.
 - On macOS, `.github/workflows/check-macos.yml` runs clippy and the tests on a pull request that
   touches `crates/ttam-core/src/platform/`, a sign-in reader, the web server, the dependencies or
   the toolchain, and on every push to main also the release build, the browser check and the

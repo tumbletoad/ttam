@@ -2,13 +2,15 @@
 //! user-installed status line export (docs/account-usage.md). The
 //! cache is unscoped, so it is attributable only to the user's default Claude
 //! home.
-use crate::model::{Diagnostic, Home, UsageWindow, WindowKind};
+use crate::files::open_regular;
+use crate::model::{Diagnostic, Home, UsageWindow, WindowKind, unix_ms};
 use serde::Deserialize;
-use std::fs::{self, File};
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+/// The source of its notes.
+const SOURCE: &str = "Claude Code status line";
 const FILE_BYTES: usize = 64 * 1024;
 const READ_BYTES: usize = 512 * 1024;
 pub(crate) const FILES: usize = 64;
@@ -24,8 +26,12 @@ pub struct StatuslineReading {
     pub windows: Vec<UsageWindow>,
 }
 
-/// `$XDG_CACHE_HOME`, where the export writes when it is set.
+/// `$XDG_CACHE_HOME`, where the export writes when it is set. This crate's
+/// own tests read no developer's export, so for them it is never set.
 pub fn cache_home() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
     std::env::var_os("XDG_CACHE_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -78,12 +84,12 @@ fn read_export(directory: &Path, at_ms: u64) -> (Vec<StatuslineReading>, Vec<Dia
     match fs::symlink_metadata(directory) {
         Ok(meta) if meta.file_type().is_dir() => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            diagnostics.push(Diagnostic::info("claude-statusline", "Claude statusline cache directory is absent; live limits and session context capacity may be unavailable."));
+            diagnostics.push(Diagnostic::info(SOURCE, "Claude statusline cache directory is absent; live limits and session context capacity may be unavailable."));
             return (Vec::new(), diagnostics);
         }
         _ => {
             diagnostics.push(Diagnostic::warning(
-                "claude-statusline",
+                SOURCE,
                 "Claude statusline cache directory is unreadable or is not an ordinary directory.",
             ));
             return (Vec::new(), diagnostics);
@@ -91,7 +97,7 @@ fn read_export(directory: &Path, at_ms: u64) -> (Vec<StatuslineReading>, Vec<Dia
     }
     let Ok(entries) = fs::read_dir(directory) else {
         diagnostics.push(Diagnostic::warning(
-            "claude-statusline",
+            SOURCE,
             "Claude statusline cache directory is unreadable.",
         ));
         return (Vec::new(), diagnostics);
@@ -132,7 +138,7 @@ fn read_export(directory: &Path, at_ms: u64) -> (Vec<StatuslineReading>, Vec<Dia
             );
             break;
         }
-        let Ok(mut file) = open_regular(path) else {
+        let Ok(Some(mut file)) = open_regular(path) else {
             warn(
                 &mut diagnostics,
                 "Claude statusline source is unreadable or not a regular file.",
@@ -194,7 +200,7 @@ fn read_export(directory: &Path, at_ms: u64) -> (Vec<StatuslineReading>, Vec<Dia
 
 fn warn(diagnostics: &mut Vec<Diagnostic>, message: &str) {
     if diagnostics.len() < 16 && !diagnostics.iter().any(|d| d.message == message) {
-        diagnostics.push(Diagnostic::warning("claude-statusline", message));
+        diagnostics.push(Diagnostic::warning(SOURCE, message));
     }
 }
 
@@ -221,30 +227,6 @@ fn valid_session(id: &str) -> bool {
                 b.is_ascii_hexdigit()
             }
         })
-}
-
-fn open_regular(path: &Path) -> std::io::Result<File> {
-    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file");
-    if !fs::symlink_metadata(path)?.file_type().is_file() {
-        return Err(invalid());
-    }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
-    }
-    let file = options.open(path)?;
-    if !file.metadata()?.file_type().is_file() {
-        return Err(invalid());
-    }
-    Ok(file)
 }
 
 #[derive(Deserialize)]
@@ -276,6 +258,7 @@ impl Window {
             resets_at_ms: self.resets_at.and_then(|t| t.timestamp(true)),
             limited: None,
             observed_at_ms: written_at_ms,
+            earlier: None,
         })
     }
 }
@@ -293,9 +276,7 @@ impl Timestamp {
                 if let Ok(n) = s.parse() {
                     Some(n)
                 } else {
-                    return OffsetDateTime::parse(&s, &Rfc3339)
-                        .ok()
-                        .and_then(|t| u64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok());
+                    return unix_ms(&s);
                 }
             }
         }?;

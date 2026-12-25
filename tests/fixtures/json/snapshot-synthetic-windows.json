@@ -1,5 +1,5 @@
 {
-  "schema_version": 8,
+  "schema_version": 9,
   "captured_at_ms": 1794385800000,
   "generation": 4,
   "collection_ms": 31,
@@ -64,6 +64,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Port the parser",
       "owner": {
         "pid": 6100,
@@ -72,8 +73,25 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "agy's newest step, a run_command call, is running",
+      "failure": null,
+      "waiting_for": null,
+      "activity_since_ms": 1794385740000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794385710000,
+          "waiting_for": null
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794385740000,
+          "waiting_for": null
+        }
+      ],
       "evidence": "open conversation database; PID and creation FILETIME verified",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
+      "branch": null,
+      "worktree_of": null,
       "surface": "t3-code",
       "surface_source": "agy acp server started by \"T3 Code.exe\"",
       "model": "gemini-synthetic-flash",
@@ -96,6 +114,8 @@
         "context_source": "agy transcript: input and cache-read tokens of the newest model call",
         "context_observed_at_ms": 1794385750000,
         "output_since_start": 800,
+        "output_last_hour": 800,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": null
       },
       "notes": [
@@ -116,6 +136,9 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [
+        "end"
+      ],
       "name": "synthetic-project",
       "owner": {
         "pid": 4242,
@@ -124,8 +147,20 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "persisted session registration status",
+      "failure": null,
+      "waiting_for": null,
+      "activity_since_ms": 1794385700000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385700000,
+          "waiting_for": null
+        }
+      ],
       "evidence": "Windows registration PID and exact creation FILETIME",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
+      "branch": null,
+      "worktree_of": null,
       "surface": "cli",
       "surface_source": "Claude session registration entrypoint \"cli\"",
       "model": "claude-opus-5-5",
@@ -148,6 +183,8 @@
         "context_source": "newest deduplicated assistant call: input + cache read + cache creation + output",
         "context_observed_at_ms": 1794385798000,
         "output_since_start": 12378,
+        "output_last_hour": 12378,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": []
@@ -166,6 +203,7 @@
       },
       "child_id": "a1b2c3d4e5f60718",
       "liveness": "reported",
+      "actions": [],
       "name": "Survey the fixtures",
       "owner": {
         "pid": 4242,
@@ -174,8 +212,20 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "unfinished child with a recent transcript record",
+      "failure": null,
+      "waiting_for": null,
+      "activity_since_ms": null,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385710000,
+          "waiting_for": null
+        }
+      ],
       "evidence": "native child transcript identity and current-incarnation run start",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
+      "branch": null,
+      "worktree_of": null,
       "surface": null,
       "surface_source": null,
       "model": "claude-opus-5-5",
@@ -198,6 +248,8 @@
         "context_source": "newest deduplicated assistant call: input + cache read + cache creation + output",
         "context_observed_at_ms": 1794385440000,
         "output_since_start": 0,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
@@ -218,6 +270,7 @@
       },
       "child_id": "b2c3d4e5f6071829",
       "liveness": "reported",
+      "actions": [],
       "name": "scout",
       "owner": {
         "pid": 4242,
@@ -226,8 +279,20 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "unfinished child with a recent transcript record",
+      "failure": null,
+      "waiting_for": null,
+      "activity_since_ms": null,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385710000,
+          "waiting_for": null
+        }
+      ],
       "evidence": "native child transcript identity and current-incarnation run start",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
+      "branch": null,
+      "worktree_of": null,
       "surface": null,
       "surface_source": null,
       "model": "claude-haiku-5-5",
@@ -250,6 +315,8 @@
         "context_source": "newest deduplicated assistant call: input + cache read + cache creation + output",
         "context_observed_at_ms": 1794385620000,
         "output_since_start": 0,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": "documented model table: claude-haiku-5-5 (2026-11)"
       },
       "notes": [
@@ -270,6 +337,7 @@
       },
       "child_id": "c3d4e5f60718293a",
       "liveness": "reported",
+      "actions": [],
       "name": "Check the build",
       "owner": {
         "pid": 4242,
@@ -278,8 +346,20 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "unfinished child with a recent transcript record",
+      "failure": null,
+      "waiting_for": null,
+      "activity_since_ms": 1794385770000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385770000,
+          "waiting_for": null
+        }
+      ],
       "evidence": "workflow run without a summary yet: unmatched journal (key, agentId) start, member transcript identity and a first record no older than the live parent process",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
+      "branch": null,
+      "worktree_of": null,
       "surface": null,
       "surface_source": null,
       "model": "claude-opus-5-5",
@@ -302,6 +382,8 @@
         "context_source": "newest deduplicated assistant call: input + cache read + cache creation + output",
         "context_observed_at_ms": 1794385760000,
         "output_since_start": 0,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794385770000,
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
@@ -323,6 +405,9 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [
+        "end"
+      ],
       "name": "synthetic-project",
       "owner": {
         "pid": 4343,
@@ -334,8 +419,20 @@
       },
       "activity": "unknown",
       "activity_source": "unknown",
+      "failure": null,
+      "waiting_for": null,
+      "activity_since_ms": null,
+      "timeline": [
+        {
+          "activity": "unknown",
+          "since_ms": 1794385710000,
+          "waiting_for": null
+        }
+      ],
       "evidence": "live CLI --resume UUID (shared conversation may be ambiguous)",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
+      "branch": null,
+      "worktree_of": null,
       "surface": null,
       "surface_source": null,
       "model": null,
@@ -358,6 +455,8 @@
         "context_source": null,
         "context_observed_at_ms": null,
         "output_since_start": null,
+        "output_last_hour": null,
+        "output_counted_since_ms": null,
         "context_capacity_source": null
       },
       "notes": [
@@ -379,6 +478,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "API documentation",
       "owner": {
         "pid": 7700,
@@ -387,8 +487,20 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
+      "failure": null,
+      "waiting_for": null,
+      "activity_since_ms": 1794385440000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385440000,
+          "waiting_for": null
+        }
+      ],
       "evidence": "open per-thread writer resource; PID and creation FILETIME verified",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
+      "branch": null,
+      "worktree_of": null,
       "surface": "t3-code",
       "surface_source": "Codex thread row originator \"T3 Code\"",
       "model": "gpt-6.1-sol",
@@ -411,6 +523,8 @@
         "context_source": "Codex token_count.info.last_token_usage.total_tokens (latest call); timestamp verified against latest persisted turn start",
         "context_observed_at_ms": 1794385750000,
         "output_since_start": 1850,
+        "output_last_hour": 1850,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -432,6 +546,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Map endpoints",
       "owner": {
         "pid": 7700,
@@ -440,8 +555,25 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
+      "failure": null,
+      "waiting_for": null,
+      "activity_since_ms": 1794385745000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794385260000,
+          "waiting_for": null
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794385745000,
+          "waiting_for": null
+        }
+      ],
       "evidence": "open per-thread writer resource; PID and creation FILETIME verified",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
+      "branch": null,
+      "worktree_of": null,
       "surface": "t3-code",
       "surface_source": "Codex thread row originator \"T3 Code\"",
       "model": "gpt-6.1-sol",
@@ -464,13 +596,15 @@
         "context_source": null,
         "context_observed_at_ms": null,
         "output_since_start": 0,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": null
       },
       "notes": [
         "Role: explorer",
         "Model provider: openai",
         "History mode: paginated",
-        "Native context unknown: the newest token_count predates the latest persisted turn start, so the current turn has no completed model call yet. Stored tokens_used is cumulative and never shown as context."
+        "Context unknown: what TTAM read of its rollout has no context size from its latest turn yet."
       ]
     },
     {
@@ -487,6 +621,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Release checklist",
       "owner": {
         "pid": 7700,
@@ -495,8 +630,20 @@
       "shared_with": null,
       "activity": "idle",
       "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
+      "failure": null,
+      "waiting_for": null,
+      "activity_since_ms": 1794383400000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794383400000,
+          "waiting_for": null
+        }
+      ],
       "evidence": "open per-thread writer resource; PID and creation FILETIME verified",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
+      "branch": null,
+      "worktree_of": null,
       "surface": "app-server",
       "surface_source": "Codex thread row source \"vscode\", which the app-server writes for every client; no originator",
       "model": "gpt-6.1-sol",
@@ -519,6 +666,8 @@
         "context_source": "Codex token_count.info.last_token_usage.total_tokens (latest call); timestamp verified against latest persisted turn start",
         "context_observed_at_ms": 1794383370000,
         "output_since_start": 0,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -540,6 +689,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Sort the import queue",
       "owner": {
         "pid": 9310,
@@ -547,9 +697,21 @@
       },
       "shared_with": null,
       "activity": "unknown",
-      "activity_source": "TTAM does not yet read whether a Cursor chat is working or idle",
+      "activity_source": "the chat's store records no end of its newest turn, which runs, waits for you or was stopped without a record",
+      "failure": null,
+      "waiting_for": null,
+      "activity_since_ms": null,
+      "timeline": [
+        {
+          "activity": "unknown",
+          "since_ms": 1794385710000,
+          "waiting_for": null
+        }
+      ],
       "evidence": "open chat store; PID and creation FILETIME verified",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
+      "branch": null,
+      "worktree_of": null,
       "surface": "cli",
       "surface_source": "Cursor CLI process with a chat: no subcommand, or agent, ls or resume",
       "model": "cursor-synthetic-high",
@@ -572,6 +734,8 @@
         "context_source": "Cursor chat store: the context tokens its root records",
         "context_observed_at_ms": null,
         "output_since_start": null,
+        "output_last_hour": null,
+        "output_counted_since_ms": null,
         "context_capacity_source": "Cursor chat store: the context window its root records"
       },
       "notes": []
@@ -590,6 +754,7 @@
       },
       "child_id": null,
       "liveness": "confirmed",
+      "actions": [],
       "name": "Write the changelog",
       "owner": {
         "pid": 9410,
@@ -598,8 +763,20 @@
       "shared_with": null,
       "activity": "idle",
       "activity_source": "events.jsonl: the newest turn ended",
+      "failure": null,
+      "waiting_for": null,
+      "activity_since_ms": 1794383460000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794383460000,
+          "waiting_for": null
+        }
+      ],
       "evidence": "open session events file; PID and creation FILETIME verified",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
+      "branch": null,
+      "worktree_of": null,
       "surface": "cli",
       "surface_source": "grok process without a subcommand",
       "model": "grok-synthetic-build",
@@ -622,11 +799,14 @@
         "context_source": "Grok signals.json: the context at the newest turn's end",
         "context_observed_at_ms": null,
         "output_since_start": null,
+        "output_last_hour": null,
+        "output_counted_since_ms": null,
         "context_capacity_source": "Grok signals.json: the context window at the newest turn's end"
       },
       "notes": []
     }
   ],
+  "ended_sessions": [],
   "helpers": [
     {
       "owner": {
@@ -762,17 +942,7 @@
     {
       "severity": "info",
       "source": "codex:codex",
-      "message": "Codex native turn/item tables expose no supported context token columns; only freshness-checked rollout telemetry can supply context."
-    },
-    {
-      "severity": "info",
-      "source": "codex:codex",
-      "message": "Codex native turn/item metadata has no supported pending-approval field; persisted inProgress does not distinguish working from approval waits."
-    },
-    {
-      "severity": "info",
-      "source": "codex:codex",
-      "message": "Native Codex context is unavailable without a fresh session-matched rollout token_count covering the latest persisted turn; startup snapshots and stored totals are excluded."
+      "message": "The context of a Codex session is unknown: what TTAM read of its rollout has no context size from its latest turn yet."
     },
     {
       "severity": "info",
@@ -783,21 +953,25 @@
   "events": [
     {
       "at_ms": 1794385770000,
-      "message": "Observed Check the build",
       "kind": "started",
       "provider": "claude",
-      "label": "Check the build",
+      "home_id": "claude-5f148154e0293a0b",
       "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:wf_synthetic-0001/c3d4e5f60718293a",
+      "name": "Check the build",
+      "waiting_for": null,
+      "failure": null,
       "model": "claude-opus-5-5",
       "effort": null
     },
     {
       "at_ms": 1794385740000,
-      "message": "No longer observed: Lint the workspace",
       "kind": "ended",
       "provider": "claude",
-      "label": "Lint the workspace",
+      "home_id": "claude-5f148154e0293a0b",
       "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:d4e5f60718293a4b",
+      "name": "Lint the workspace",
+      "waiting_for": null,
+      "failure": null,
       "model": "claude-opus-5-5",
       "effort": null
     }
@@ -818,7 +992,8 @@
           "window_minutes": 300,
           "resets_at_ms": 1794394560000,
           "limited": null,
-          "observed_at_ms": 1794385798000
+          "observed_at_ms": 1794385798000,
+          "earlier": null
         },
         {
           "scope": "Synthetic model",
@@ -828,7 +1003,8 @@
           "window_minutes": null,
           "resets_at_ms": 1794558600000,
           "limited": null,
-          "observed_at_ms": 1794385500000
+          "observed_at_ms": 1794385500000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385798000,
@@ -838,6 +1014,7 @@
         "live": true,
         "refreshing": false,
         "limited": null,
+        "limit_from_window": false,
         "credits": null,
         "error": null,
         "retry_at_ms": null,
@@ -845,7 +1022,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "codex",
@@ -861,6 +1039,7 @@
         "live": false,
         "refreshing": false,
         "limited": null,
+        "limit_from_window": false,
         "credits": null,
         "error": null,
         "retry_at_ms": null,
@@ -868,7 +1047,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     },
     {
       "provider": "codex",
@@ -885,7 +1065,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794645000000,
           "limited": "weekly",
-          "observed_at_ms": 1794385750000
+          "observed_at_ms": 1794385750000,
+          "earlier": null
         },
         {
           "scope": "synthetic-bucket",
@@ -895,7 +1076,8 @@
           "window_minutes": 300,
           "resets_at_ms": null,
           "limited": "rate_limit_reached",
-          "observed_at_ms": 1794385680000
+          "observed_at_ms": 1794385680000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385750000,
@@ -905,6 +1087,7 @@
         "live": true,
         "refreshing": false,
         "limited": "weekly",
+        "limit_from_window": true,
         "credits": {
           "has_credits": true,
           "unlimited": false,
@@ -916,7 +1099,8 @@
         "extra_usage": null,
         "unusable_sign_in": null
       },
-      "reset_credits": null
+      "reset_credits": null,
+      "output": null
     }
   ]
 }

@@ -107,3 +107,12 @@ test("each rule bites", () => {
   assert.deepEqual(lint("a.html", '<script type="module" src="page.js"></script>'), []);
   assert.deepEqual(lint("a.js", 'location.hash = "#token=" + token;'), []);
 });
+
+test("words that only a screen reader gets are never copied", () => {
+  const rules = files(WEB)
+    .filter((path) => path.endsWith(".css"))
+    .flatMap((path) => readFileSync(path, "utf8").match(/[^{}]+\{[^{}]*\}/g) ?? []);
+  const unseen = rules.filter((rule) => rule.includes("clip-path: inset(50%)"));
+  assert.ok(unseen.length > 0);
+  for (const rule of unseen) assert.match(rule, /\suser-select: none;/);
+});

@@ -1,0 +1,42 @@
+  ◆    agents 4    working 2    shell 1    idle 1    subagents 0    │    cpu 31.4%    mem 972M                      ● 08:30:00  
+ ╭ PLAN ──────────────────────────────────────────────┬───────────────────────────────────────────────────────────────────────╮ 
+ │ ▍Claude Code  Max 20x                         ● 0m │ ▍codex-work  Business                ○ cached 3h00                    │ 
+ │   5h                         ━━━━━∣━━━━   6% 2h26  │   5h                         ━━━━━━━━━━    – reset                    │ 
+ │   week                       ━━━━━━∣━━━  36% 2d18h │   week           out in 1d1h ━━━━∣━━━━━  71% 4d                       │ 
+ │   week · Fable               ━━━━━━∣━━━  58% 2d18h │ ▍Antigravity                                  ● 0m                    │ 
+ │   resets 2 · 4d6h   extra 12%                      │   5h · Gemini    out in 2h04 ━━━∣━━━━━━  40% 3h10                     │ 
+ │ ▍codex-personal  Plus                         ● 1m │   5h · Claude                ━━━━━━━━━━   0%                          │ 
+ │   5h                         ╌╌╌╌╌╌╌╌╌╌    —       │   week · Gemini  out in 2d7h ━∣━━━━━━━━  30% 6d                       │ 
+ │ ✗ week                       ━━━━━━━━━━ 100% 5d15h │   week · Claude              ━━━━━━━━━━   0%                          │ 
+ │   credits 1,200                                    │   week · Argon               ━━━━━━━━━━   0%            U all details │ 
+ ╰────────────────────────────────────────────────────┴───────────────────────────────────────────────────────────────────────╯ 
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ last hour · 4 sessions worked 1h29 · waited 10m · wrote 25k                                  ▁▁                            │ 
+ │ 1+ working 58m · 2+ at once 27m · peak 3                                  ▆▆▆▃▆▆▆▆▆▃▆▃▆▆▆▆▆▃▆██▆                           │ 
+ │ STATE           AGENT             MODEL               CONTEXT      LAST   60m        30m     now   WORKED   WAITED   WROTE │ 
+ │ ▍CLAUDE CODE   1 session           week  36% 2d18h  ● 0m                                              46m      10m     16k │ 
+ │›⠦ working 26m   ttam-ui           opus-5.5·high        182k  18%     3s   ▆▆▆◆◆▆▁▆▆▆▆◆▆▆▆▆▆▆▆▆▆▆      46m      10m     16k │ 
+ │ ▍CODEX · codex-work   3 sessions   week  71% 4d     ○ cached 3h00          host 7700 · 2 threads      43m        0    8.7k │ 
+ │ ○ idle          Debug Bluetoot…   gpt-6.1-sol·xhigh     50k  12%   3h57   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
+ │ ⠹ working  9m   API documentat…   gpt-6.1-sol·high     121k  30%     2s   ▁▆▆▆▆▁▆▆▁▁▆▆▆▁▆▆▁▁▁▆▆▆      39m        0    8.7k │ 
+ │ ❯ shell    3m   Release checkl…   gpt-6.1-sol·med      372k  93%     1s                      ▆▆❯       4m        0       — │ 
+ │ ▆ working   ◆ waiting   ❯ shell   ▁ idle   blank: no history                                    t hide timeline   W pauses │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ DETAILS · ttam-ui ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ IDENTITY                                  ACTIVITY                                  RESOURCES AND USAGE                    │ 
+ │ liveness  verified · exact live proce…    state     working for 26m                 cpu/mem   23.4% · 412M                 │ 
+ │ pid       41230                           source    persisted session registrat…    context   182k of 1.00M (18%) · newes… │ 
+ │ session   c8236dc5…                       last      3s ago · Edit                   window    1.00M · statusline cache co… │ 
+ │ version   2.1.311                         model     claude-opus-5-5                 output    +12k since TTAM started      │ 
+ │ surface   T3 Code · Claude session re…    effort    high                            usage     transcript per-message dedu… │ 
+ │ uptime    1h12                            project   ~/.t3/worktrees/ttam/t3-5e1…    note      Synthetic demo row.          │ 
+ │ evidence  exact process start identit…    branch    feature/wide-layout                                    Enter full view │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS ──────────────────────────────────────────╮ ╭ RESOURCES ────────────────────────────────────────────────────────────╮ 
+ │   3m ▲ Review the cache eviction started         │ │ all 3 hosts + 5 helpers · CPU 31.4% · MEM 1.6G     R open  1–3 of 8 ↓ │ 
+ │   4m ▲ Claude · scan fixtures started            │ │   CPU↓ CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS           │ 
+ │   5m ▲ Codex · Map endpoints started             │ │  23.4% ━━━━  75%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui           │ 
+ │   7m ▲ Codex · Release checklist started         │ │   6.8% ━━━━  22%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentati…  │ 
+ │   9m ▼ Draft the tile format notes ended         │ │   1.2% ━━━━   4%  340M        ▁▁▂▁▁      3.9%  7700 2 threads         │ 
+ ╰──────────────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────╯ 
+  q quit  ↑↓ select  / filter  Esc clear  Enter open  x kill  p e r h c panes  E events  s settings  ? help           C 2 gaps  

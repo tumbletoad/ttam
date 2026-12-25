@@ -1,13 +1,13 @@
-  ◆    agents 12    working 7    waiting 2    suspended 1           ● 08:30:00  
- ╭ SETTINGS · demo, not saved ────────────────────────────────────────────────╮ 
+  ◆    agents 12    working 7    waiting 2    failed 1              ● 08:30:00  
+ ╭ SETTINGS ──────────────────────────────────────────────────────────────────╮ 
+ │ demo, not saved                                             26–37 of 106 ↕ │ 
  │ File  none                                                                 │ 
  │       Demo: changes apply to this session and are never saved.             │ 
  │                                                                            │ 
- │     layout.stack_helpers_coverage  true                                    │ 
- │       Stack HELPERS and COVERAGE in one column when there is room.         │ 
- │     layout.spacing                 +1                                      │ 
- │       Extra spaces between the columns of AGENTS, HELPERS and DETAILS and  │ 
- │       between the items of the top bar.                                    │ 
+ │ LAYOUT                                                                     │ 
+ │     layout.spacing  +1                                                     │ 
+ │       Extra spaces between columns in AGENTS, EVENTS, HELPERS, DETAILS and │ 
+ │       the top bar.                                                         │ 
  │                                                                            │ 
  │ USAGE                                                                      │ 
  │ › ● usage.live      off                                                    │ 
@@ -20,5 +20,5 @@
  │ usage.live changed. It applies at the next start, and the demo saves       │ 
  │ nothing.                                                                   │ 
  │ Enter next: not set  r reset to default  ↑↓ select                         │ 
- ╰─────────────────────────────────────────────────────────── 33–45 of 114 ↕ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  

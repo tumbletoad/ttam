@@ -18,10 +18,6 @@ pub(crate) use windows::Owners;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Peer {
-    #[cfg_attr(
-        not(any(target_os = "linux", target_os = "macos", windows)),
-        allow(dead_code, reason = "no other system names a socket's owner")
-    )]
     Ours,
     NotOurs,
 }
@@ -77,12 +73,6 @@ pub(crate) fn check(peer: std::net::SocketAddr, local: std::net::SocketAddr) -> 
         .ok()
         .and_then(|text| text.trim().parse().ok());
     ownership(diag::owner(peer, local), euid, overflow)
-}
-
-/// Other systems have no owner to ask for, so no socket is known to be ours.
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn check(_peer: std::net::SocketAddr, _local: std::net::SocketAddr) -> Peer {
-    Peer::NotOurs
 }
 
 /// Whether a socket owned by `uid` is this user's, who runs as `euid`. The

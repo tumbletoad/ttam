@@ -18,20 +18,33 @@ own, and how each provider behaves, as observed, is in the [design notes](design
 
 ### Panes
 
-From top to bottom: PLAN (account usage), AGENTS (the session table), DETAILS, EVENTS, HELPERS and
-COVERAGE. PLAN, AGENTS and EVENTS show at start. DETAILS shows the selected session and is there
-exactly while one is selected; nothing is selected at start. HELPERS lists processes that are not
-sessions, such as servers, TTAM's own usage queries and the [T3 Code threads](#t3-code-threads)
-that wait for their delegates. COVERAGE lists what TTAM could not read or check; while it is
-hidden, the footer still marks coverage gaps.
+The dashboard starts with PLAN (account usage), AGENTS (the session table), EVENTS and RESOURCES.
+DETAILS appears when you select a session. Nothing is selected at start. HELPERS lists processes
+that are not sessions, such as servers, TTAM's own usage queries and the [T3 Code
+threads](#t3-code-threads) that wait for their delegates. COVERAGE lists what TTAM could not read
+or check. The footer marks gaps even when the pane is hidden. Press `C` to read every note in
+full, with gaps first. The list updates with each collection. Use the arrow keys to scroll and
+`C` or Esc to return.
+
+The top bar marks old counts with `stale` once the last scan is more than three collection
+intervals and more than three seconds old. In very little space it can use `!` instead.
+If a [read stalls](#a-home-that-does-not-answer), `◌` and the wait replace the clock or `stale`.
+
+On Windows the terminal's title counts who waits for you, who failed and who works, as the top bar
+does, so a tab or the task bar says it too: `2 waiting · 1 failed · 7 working · TTAM`. While a
+collection is late the title begins with `stale` and counts from the latest snapshot. The title from
+before comes back when TTAM ends. After a forced kill, or in a tab whose SSH connection to a Windows
+machine was lost, the last count stays until the shell or you set another title. On Linux and macOS
+TTAM leaves the title alone, because not every terminal there can bring back the one from before.
 
 ### States
 
 | Mark | State | Meaning |
 |---|---|---|
 | `⠦` | working | the provider's latest persisted activity says a turn is in progress |
-| `◆` | waiting | waiting for you: an approval or input |
+| `◆` | waiting | waiting for you: STATE says `approve`, `answer` or `dialog` where the app records which |
 | `❯` | shell | running a shell command you started |
+| `✗` | failed | an error or a usage limit ended the last turn |
 | `○` | idle | loaded and idle |
 | `‖` | suspended | the process is stopped |
 | `…` | quiet | a reported subagent silent for 15 minutes; display only |
@@ -40,9 +53,19 @@ hidden, the footer still marks coverage gaps.
 - **Verified** means an exact live process (PID and creation time) owns the session. A retained,
   completed Codex thread can be loaded and idle.
 - **Working** does not prove that tokens are being generated, nor rule out a hung tool.
+- **Failed** sessions are still open. LAST ACTIVITY and DETAILS name the error: a usage limit, a
+  rate limit, a server error, a refused sign-in or another `error`. The state lasts until the
+  session's next message. Only Claude Code and Codex sessions show it: another can be `idle` after
+  an error.
 - **Reported** children are in-process subagents that Claude's lifecycle files report under a
   verified parent. They stay visible, in a softer style, but do not count as verified, since
-  their own liveness cannot be proven.
+  their own liveness cannot be proven. When the first scan lists more child records than
+  the file limit allows it to read, TTAM tries recent ones from that list first. A file's
+  age alone never puts a child in AGENTS.
+  If a scan runs out of time while reading long transcripts, a child's latest tool can still
+  be missing. Check COVERAGE. The live view can catch up and find more children on later scans.
+  A subagent that was killed at work can show again, at first as `working`, if you open its
+  session with `/resume` in a Claude Code that already ran then.
 - **Unknown** means the source cannot safely establish the answer. COVERAGE and `ttam explain`
   say why: missing permissions, an unsupported format, a truncated read or another limit.
 
@@ -52,35 +75,81 @@ AGENTS has, in this order: STATE, SURFACE, AGENT, PROJECT, MODEL, CONTEXT, LAST 
 MEM and PID. Rows are grouped by provider and home; a group's heading line shows its account's
 main limit, such as `week  36% 2d18h`, and the reading's state.
 
+- **STATE** adds how long a session has been working, waiting for you or in a shell command, in the
+  largest unit: `waiting 12m`. DETAILS and `--once` say it in full, and for `failed` and `idle` too;
+  DETAILS also for `suspended`. For a session that waits for you it says what to do, where the app
+  records it: `approve` a tool call or what it may reach, `answer` a question, or close a `dialog`,
+  which can be one that you opened, such as `/cost`. `/waiting` finds all of them and `/approve`
+  those. Claude and Grok record that they wait for you, so work that goes on after your answer
+  counts from the answer. Codex and Antigravity do not: their turn counts from its start, and a long
+  `working` can also be an approval you have not given. `failed` counts from the error. The time
+  comes from the provider's record where there is one, else from the moment TTAM saw the state
+  begin. In a session that was resumed it counts from its start here at the earliest. No record says
+  when a process was stopped, nor since when Claude's subagents and Antigravity's sessions are in a
+  state. So these show no time for a state that can have begun unseen, such as before TTAM opened,
+  and never in `--once`.
+- **LAST ACTIVITY** turns orange for a working session when the newest activity, model call and
+  output recorded of it and of its current subagents are all 15 minutes old or older; so does `last`
+  in DETAILS. The session may run a long command, hang, wait for an approval that its provider does
+  not record, or keep no transcript for TTAM to read.
 - **SURFACE** says where a session runs, such as `T3 Code`, `VS Code`, `SDK`, `exec`, `CLI` or
   `app-server`, or `—` while unknown (see [Surface](#surface)). A subagent shows one only when it
   differs from its parent's. The column is left out when no row has a surface.
-- **CONTEXT** is the latest model call's footprint: a meter, the tokens, the share of the context
-  window and the output since TTAM opened, for example `59k 6% +3.4k`. A share needs a known
-  window: without one the meter is dashed and the share is `?`. See [Context](#context).
+- **PROJECT** is the folder the session runs in, and after it the Git branch that is checked out
+  there: `~/Dev/api docs/openapi`. A worktree on a branch goes by the repository it is of, or by its
+  own folder where that branch would read like another one of the repository. Where folder and
+  branch do not both fit, the folder has its name alone, with the parents that tell it from another
+  folder in the table: `api docs/openapi`. Then the branch is its last part, as in `api …/openapi`,
+  or only `…` where the folder could not be told with it. DETAILS has all of them whole. A folder
+  with nothing after it is on no branch, as in the middle of a rebase, or TTAM cannot tell.
+- **CONTEXT** shows the latest model call's footprint alongside the output since TTAM opened,
+  for example `59k 6% +3.4k`. With a measured footprint but no known window the share is `?`
+  and the meter, if shown, is dashed. A new turn can show `— +725` while context is unknown.
+  See [Context](#context).
 - **CPU and MEM** count a shared process once. When several Codex sessions share one server, its
   CPU, memory and PID show on the group's heading line, labelled `host · 3 threads`, and the rows
   it hosts point to it with `↳ PID`. CPU is the average since the previous collection and shows
   `—` until a rate is known: at the first collection that sees a process, so in every one-shot
   run, and after a rest of more than a minute.
-- **`↳ shared`** marks a Claude conversation that several processes have open: one likely writer
-  carries its usage and children, and the other rows point to it.
+- When several processes have the same Claude conversation open, the likely writer carries its
+  usage and children. The other rows show `↳ shared PID`, then `↳ PID` as CONTEXT narrows.
+  If the whole PID won't fit, they show `↳ shared`.
 
-On a narrow terminal columns go in this order: PID, UP, MEM, SURFACE, PROJECT, CPU and MODEL. Then
-CONTEXT drops its output delta and meter, LAST ACTIVITY drops the tool, AGENT narrows, and finally
-CONTEXT, the state word and LAST ACTIVITY go. What a column no longer shows stays in DETAILS. A
-long project path is cut in its middle and keeps its ends: `~/Projects/…/docs/reference`.
+As the terminal narrows, AGENTS drops PID, UP, MEM, SURFACE, PROJECT and CPU first.
+CONTEXT loses the space for output and then its meter. LAST ACTIVITY loses its tool or error.
+An output delta still fits beside `—`. AGENT narrows before MODEL goes. Finally CONTEXT,
+the state word with its time and LAST ACTIVITY go. MODEL shows `pers.` for `persistent`
+when the full effort does not fit. Without CPU, MEM and PID a shared server's `host 7700 · 3 threads` stands only
+where the account's usage leaves room for it. What a column no longer shows stays in DETAILS. A long
+project path is cut in its middle and keeps its ends, as in `~/Projects/…/docs/reference`.
 
 ### Context
 
 The latest observed model call's input, cache and output tokens, with the observation's age in
 DETAILS. A cumulative total is never shown as context.
 
+With a known window, `0%` means zero tokens and `100%` means exactly the window size.
+Near those points, `<1%` and `>99%` distinguish a partial window. Just over the window
+the table shows `>1×` and full DETAILS shows `>100%`. When two different counts
+would both read `200k`, full DETAILS and plain text give both counts in full.
+The selected session’s pane can shorten `199,999 of 200,000` to `199,999/200,000`
+or omit separators to keep the share beside it. Press Enter for the full reading.
+The share compares the last observation to the window. It does not predict when
+the provider will compact the conversation.
+
 - **Claude Code.** After a compaction, Claude Code's own post-compaction count
   (`compactMetadata.postTokens`) is current until the next call. The window comes from the session's
   [status line export](account-usage.md#claude-codes-status-line-export), else from TTAM's table of
   documented models (`crates/ttam-core/src/claude_models.rs`, which knows the `[1m]` suffix). A
-  model the table does not list leaves the window unknown.
+  model the table does not list leaves the window unknown. Claude Code can repeat old calls after
+  compaction. When TTAM skips ahead in a long log it checks up to 4 MiB behind its sample for a
+  newer compaction. These checks, the searches for missing readings and the reading of more than 64
+  KiB that a session wrote since the scan before share 100 ms per home and scan. The last two also
+  share 16 MiB. Child identity checks have their own allowance. While a check is pending, even a
+  one-shot report leaves the context unknown. If a read fails, TTAM retries on later scans within
+  the same limits, even if the file has not grown. An unreadable child and its descendants disappear
+  from the list. While TTAM can still track those transcripts, a failed read alone records no end or
+  restart.
 - **Codex.** Context and window come from the rollout's newest token count measured at or after
   the latest turn start, so a new turn shows unknown context until its first model call ends.
 - **Antigravity.** The newest model call's input and cache-read tokens. No source records a
@@ -89,7 +158,8 @@ DETAILS. A cumulative total is never shown as context.
 
 The JSON field `usage.context_capacity_source` names where a window came from. Output since TTAM
 opened counts positive output deltas after the first collection, deduplicated by message where the
-provider allows; history from before TTAM opened is not counted.
+provider allows. Output from before TTAM opened does not count. The table keeps the unit with
+the count (`k` for thousands, `M` for millions).
 
 ### PLAN
 
@@ -117,41 +187,243 @@ weekly limits, a missing one as `—`. `– reset` marks a window that restarted
 `✗` a reached limit, and `○` a limit read five minutes or more before the rest of the account. A
 limit on part of an account, such as one model family, always shows its scope.
 
+Only exact readings show `0%` or `100%`. When rounding would hide a fraction, PLAN, the group
+lines and `--once` show `<1%` or `>99%`. The detailed view (`U`) and `ttam usage` show `<0.1%` or
+`>99.9%` at their finer precision. A provider can report a reached limit at any share.
+
+`∣` in a meter stands where the limit's time had come to when it was read: a meter filled beyond it
+is used faster than the time passes. Where a limit would run out well before its reset at the rate
+it is used, the time until then stands in yellow before the meter (`week  out in 1d4h`, or `~1d4h`
+where there is less room). It shows once a tenth of the window has passed, and only for a limit that
+would run out more than a tenth of the window before its reset, while no spent limit stops its use
+until after that time. A limit whose length or reset the provider does not say has neither.
+
+The rate is the average since the window began. For a window of hours, such as the five-hour one, it
+is the rate of the last hour as soon as TTAM has readings 15 minutes apart, so the forecast follows
+what you do now. With two points or less used between them it shows no forecast, as half of that can
+be rounding. `U` says which of the two rates it is, and how much of a limit the last hour used
+(`40.0% used, +26.0% in 54m`). A reset of the usage within a window makes the average too low.
+
 The last line has a Claude account's usage resets (`resets 2 · 4d6h`), extra usage and credits. A
 dim line says what the state leaves open. `U` lists every account, window, reset, read time and
 source.
 
-Missing data is unavailable, never zero. A window past its reset no longer shows its old share.
+`U` also says who used the account in the last hour. `wrote  21k tokens in 1h · ttam-ui 78% · Lint
+the workspace (ended) 11% · sdk-docs-6f 10%` names the sessions that wrote the most, each with its
+subagents. What a Codex agent wrote that a Claude Code session started is on the Codex account, under
+the name of that session. When TTAM finds a home signed in to another account, that account begins
+at nothing. A limit counts more than what a model writes, so the shares point to who uses the plan
+and are no parts of the limit.
+
+When an older limit is also reached, PLAN shows `✗` and `U` gives both the reason and the reading's
+age. A window past its reset loses its old share and any limit tied to it. A separate account
+restriction stays, even when it uses the same words. Where usage fits on the group line,
+`✗ account` takes priority after the main limit. In `✗ account +1`, one other limit or model
+family has reached its cap. At narrow widths the same warnings read `✗acct` and `✗acct+1`.
+The state can shrink to its mark. PLAN and `U` give the reason, and `U` keeps the reading time.
+Without a reset time, TTAM knows the window is over once its full length has passed since the
+reading. With neither a reset time nor a length, TTAM keeps the limit until the reading changes.
+
+Missing data is unavailable, never zero.
+
+### Timeline
+
+The session table shows the timeline automatically from 180 columns. Narrower windows give
+that space to session details. Press `t` to show or hide the timeline at any width. Your choice
+lasts through resizes until you quit. Each row shows the last hour of activity, time spent
+working and waiting for you, and output written. On the browser page the timeline is a pane of its own.
+
+- **The strip** has the state that took most of each part. It begins where TTAM first saw the row,
+  or where the provider dates the state it then had, and is blank before that. `?` counts as neither
+  work nor waiting. It is time in which TTAM did not know the state, could not read the row for more
+  than a minute, or saw the session closed until its process opened it again, and in which a T3 Code
+  thread waited for its delegates without a process.
+- **WORKED and WAITED** show seconds under an hour, as in `5m01s`. Codex and Antigravity record no
+  wait for you, so theirs counts as work. A state shorter than the pace of the collections can be
+  missed, and a row keeps its last 100 changes.
+- **WROTE**, where the window has room for it, is the output tokens of that hour, by the times in
+  the agent apps' own records. It includes the row's subagents, also those that have ended. TTAM
+  counts what a session writes after it first reads it: `wrote 12k in 23m` says that it first read
+  one of the sessions in the line 23 minutes ago and the others later, or, for Codex and Claude
+  Code, that until then a session wrote more between two collections than TTAM reads back. `—` is a
+  row whose output TTAM has not read, or only once, or not in the last hour. A plan limit counts
+  input as well, so WROTE hints at which session uses a limit up and does not measure it.
+- **The summary above the table** adds up the matching sessions, excluding subagent rows. Where
+  there is room, each group heading gives the totals for that home. Two sessions that work for the
+  same half hour make an hour of work. When sessions overlap, a separate row shows clock time.
+  `1+ working` counts time with at least one session at work and `2+ at once` counts time with at
+  least two. `peak` is the most at once, and a bar shows it for each part of the hour. The bars
+  use both summary lines when they fit beside the totals. On this two-row chart, full height
+  represents five working sessions or the hour’s peak, whichever is higher.
+
+TTAM keeps the hour in memory, so it begins anew with TTAM. A session that ends takes its row along,
+until the same process opens it again; [pauses](#pauses) and [projects](#projects) still count it.
+
+For one session, select it and press Enter, then End. **LAST HOUR** in full DETAILS gives the time
+it spent in each state, also in waits too short for the strip. Of several waits, failed periods or
+stops it gives the number, the longest and how long an open one has lasted. `history` says how much
+of the hour the strip covers, where it starts late, and `wrote` gives the output with the time it
+covers. A failed period is the time a session stood still, not one error: [EVENTS](#events) tells
+errors apart.
+
+### Lists
+
+`E` opens all [events](#events), `W` the last hour’s [pauses](#pauses) and `P` its
+[projects](#projects). `R` opens [RESOURCES](#resources) full screen.
+All four lists use the same navigation keys.
+
+- `↑` and `↓` pick a line. It stays picked while the list changes, until it leaves the list. A
+  pause, or a session of a project, is also let go when that session ends or comes back. For an
+  event or a pause AGENTS highlights the session, where the table fits above the list.
+- Enter selects the line's session and returns to AGENTS. For a host or a project it first
+  opens the sessions behind the line, and there Enter selects one. A session that has ended, or that
+  the filter leaves out, cannot be selected.
+- Tab sorts PROJECTS and the list of processes in RESOURCES by the next column. `↓` marks that
+  column, and SHARE is each line's part of its total. Between EVENTS and PAUSES, Tab goes from one
+  to the other.
+- Esc goes back a step, and the list's own key returns to AGENTS.
+
+### Pauses
+
+`W` lists each time in the last hour that a session stood still, longest first: `◆` it waited for
+you, `✗` an error had ended its turn, or `‖` its process was suspended. Subagents in AGENTS count
+too, and so do sessions that [ended in the hour](#projects), with `▼` before their name.
+
+- TIME counts only the part in that hour. END says how long before the last scan the pause ended, or
+  `open`. With a `?` TTAM did not see how it ended, because of a gap or because the session ended in
+  it, and counts it up to there. A wait after a gap has a line of its own.
+- Where there is room, PAUSE says what the agent asked of you at the last scan of that wait, and AT
+  SCAN gives the session's state at the latest scan, or `ended`, both in the words of
+  [STATE](#columns). `waiting` alone means that the reason is unknown.
+- An agent can ask again before the next scan. Where the provider dates both questions, and the
+  second began after the scan that last saw the first, it is a new wait. The first then counts up to
+  that scan, as `<1s` if it began at that very scan, and the time until the second is unknown.
+- The filter of AGENTS applies. It finds a session that ended by its name, provider, folder,
+  repository and `▼ ended`. `/▼` leaves only those, while `/ended` finds suspended sessions too.
+
+Once a session waited for you, the line above the list says how long any of them did, and how long
+two or more did at the same time (`1+` and `2+` for short). Where there is room it adds how many did
+at the `peak`, and bars: each shows the most at once in one minute, or in up to five in a narrower
+terminal. Errors and suspensions add nothing here.
+
+### Events
+
+The live terminal keeps the latest 200 events in memory. Press `E` to browse them, newest first.
+`▲` marks a start, `▼` an end, `◆` a wait for you, `✗` a turn that failed and `‖` a suspension. A
+session that was open before TTAM has no line until something changes. One that TTAM first sees
+later, and that already waits, failed or is suspended, has at most its start. A narrow line can
+leave out the provider and, if space is tighter, show just the mark and the session name. A short
+provider label stays when it helps tell similar names apart. Models appear when every line fits
+with them at your chosen spacing.
+
+### Resources
+
+RESOURCES ranks hosts and helpers by CPU, regardless of the AGENTS filter. A shared host
+appears once with its thread count. On narrow screens `h` marks a helper. Press `r` to hide
+or show the pane.
+
+Press `R` for the full list, even when the dashboard pane is hidden. Tab switches between
+CPU and resident memory. Use the arrow keys or PgUp and PgDn to browse the processes.
+When space permits, shared hosts show up to three of their sessions. Enter shows all
+sessions for the selected host. Esc goes back. Press `R` again to restore the dashboard.
+
+- AGENTS, in a window with room for it, is what the agents of a host do now: `waiting` where one of
+  them waits for you, else what the busiest does, so `idle` means that all of them are. Its time
+  counts from when the last of them went idle or started there, and is missing where TTAM does not
+  know that for each. An agent that the host no longer has does not count, so a server can have been
+  at work since. `agents idle over 1h: 3 hosts, 1.1G` in the heading adds up the memory of the hosts
+  whose agents have all been idle for an hour or more.
+- CPU is a percentage of one core and can exceed 100%. A small positive rate that would round to
+  zero reads `<0.1%`. RECENT CPU and PEAK CPU cover up to 12 known readings of a host since the last
+  collection gap, on one scale for all hosts, the newest reading on the right. Once all processes
+  fit, the graphs can grow to two lines on the dashboard and four in the full view.
+- SHARE counts helpers as well, while the top bar adds up the hosts alone. `—` means that the total
+  is zero or a rate is missing.
+
+### Projects
+
+`P` shows which project the last hour went to, across agent apps and accounts, whatever the filter
+of AGENTS. Each line adds up the sessions of one folder: how long they [worked and waited for you,
+and what they wrote](#timeline). A folder in a worktree counts for the same folder of its
+repository, and a folder below another one has its own line. Projects start in order of time worked.
+Shift+Tab goes to the time waited for you, and Tab to the tokens written.
+
+A session that ended in the hour still counts, up to when TTAM last saw it. `2 +1` in SESSIONS is
+two sessions and one that ended. TTAM keeps at most a hundred ended sessions: past that it drops
+those it saw longest ago. AGENTS says what the project's agents do now, as in
+[resources](#resources), or, where all have ended, how long ago TTAM last saw one of them.
 
 ### Layout
 
-The session table always shows. Up to 40 columns or 12 lines it fills the window without a
-border. The other panes take room in the order of `layout.priority`: by default the table, PLAN,
-EVENTS, DETAILS, HELPERS and COVERAGE. A pane that does not fit at its smallest is left out; the
-table scrolls, EVENTS shows fewer events and DETAILS is clipped. EVENTS, HELPERS and COVERAGE
-share rows of cards, two columns from 150 terminal columns and three from 240.
+Up to 40 columns or 12 lines, one pane fills the space between the bars. In larger windows,
+TTAM keeps space for AGENTS, then fits RESOURCES, PLAN, EVENTS, DETAILS, HELPERS and
+COVERAGE in that order. RESOURCES makes room for up to two processes before more panes
+join it.
+
+EVENTS, RESOURCES, HELPERS and COVERAGE can share a row, with two columns from
+110 terminal columns and three from 240. In two columns EVENTS runs down the left. RESOURCES,
+HELPERS and COVERAGE share the wider right column. Long coverage notes wrap when space allows.
+In three columns RESOURCES gets its own column.
+
+Below 20 columns or five lines, TTAM shows a summary. After a resize, wait for the controls
+to reappear before typing. TTAM ignores edits read while the screen was being restored.
+Esc still backs out. While typing a filter or path, `q` cannot quit. Ctrl-C still quits unless
+an open confirmation takes the key.
 
 ### Keys
 
 | Key | Action |
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
+| `w` | select the next session shown waiting, or failed where none waits |
+| `W` | the last hour's [pauses](#pauses): waits, failed periods and stops |
 | `Enter` | full details of the selected session |
-| `/` | filter by name, project, model, state, provider or PID |
+| `←` `→` | in full DETAILS, move to the previous or next matching session |
+| `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
-| `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
-| `E` | all events, newest first |
+| `p` `e` `r` `h` `c` | show or hide PLAN, EVENTS, RESOURCES, HELPERS, COVERAGE for this run |
+| `E` | all [events](#events), newest first |
+| `R` | open [RESOURCES](#resources) full screen or return to the dashboard |
+| `P` | the last hour's [projects](#projects) |
+| `C` | the current stalled read, if any, then all coverage notes, gaps first |
 | `U` | usage details |
+| `t` | show or hide the [timeline](#timeline): what each session did in the last hour |
 | `u` | refresh live account usage now |
 | `s` | the [settings page](#settings-page) |
 | `x` / `X` | end the selected session's process / force it |
 | `?` | help |
 | `q`, Ctrl-C | quit |
 
-The live view also ends when its terminal closes, and on SIGTERM or SIGHUP.
+Try `/codex working` or `/T3 Code edit`. Each word matches part of the same agent's name,
+project, branch, model, effort, state, provider, profile, surface, tool, agent type, liveness
+(reported or verified), session ID or PID, in any order and without regard to case. Enter keeps
+the filter and Esc clears it. Parents that do not match stay visible with dim names. Selection
+skips them and the count lists them separately when there is room.
+
+To compare sessions, scroll a field such as **context** to the top of full DETAILS and press `←` or
+`→` to see that field of other sessions. On a shorter page it may sit lower down, and where a
+session does not have it, TTAM shows its section. Home compares from the top again. At the end of
+the page each session shows its end. Esc returns to the table with the last session selected.
+
+The live view also ends when its terminal closes, and on SIGTERM, SIGHUP or, on Windows, Ctrl+Break.
 
 `NO_COLOR` turns colours off. `--plain` prints a plain stream in an interactive terminal, and
-redirected output is one plain snapshot.
+redirected output is one plain snapshot. A command such as `ttam usage` refuses an option that it
+has no use for; its `--help` lists the ones it takes.
+
+### Bell
+
+With `bell = true`, in the file or on the [settings page](#settings-page), the live view rings the
+terminal's bell when a session starts to wait for you or an error ends its turn: once for all in the
+same collection, and also for a session that the filter hides. What you notice is the terminal's own
+choice, such as a sound, a flash or a mark on its tab, and tmux can mark the window.
+
+It rings for a session that TTAM sees start to wait or fail, for a new one that does so when TTAM
+first sees it, and for a second question or error that the agent app dates later than the first. It
+is silent for sessions that already waited or had failed when TTAM started, for the old error of a
+session that you resume, for a subagent that failed, and in the demo. Claude Code sessions ring for
+both, Grok sessions for a question and Codex sessions for an error. Antigravity and Cursor sessions
+record neither.
 
 ## Sessions
 
@@ -166,7 +438,7 @@ whose every source cannot be read stays a helper until one can.
 
 | Provider | Evidence of a prompt, any one enough |
 |---|---|
-| Claude Code | a child row, a registration that shows a turn, a model request or reply in a transcript |
+| Claude Code | a child row, a registration that shows a turn, a model request, its reply or its error in a transcript |
 | Codex | a thread row, a turn or a spawn edge, or a turn in its rollout |
 | Antigravity | a step, a user input or model reply in its transcript, or a summary that names a parent |
 | Cursor CLI | a chat shows only from its first prompt |
@@ -201,27 +473,40 @@ threads it started still run, and starts it again for the thread's next turn. Su
 an agent while it waits: HELPERS lists it on the T3 Code process, for example
 `T3 Code thread · waiting for 2 delegates`, and it is in no count. Its row gives no `ended` event
 then, and its next turn's row no `started` event. It waits while T3 Code's state says the thread
-is open and a delegate of it is running, and that delegate has a row. After its last delegate it
-stays while its next turn is under way, and for up to 30 seconds between the two, as long as the
-T3 Code process that ran its delegates runs. Otherwise, or when the thread was archived or deleted,
-a thread with no row of its own ends. `explain` lists each waiting thread.
+is open and a running delegate has a row on a verified T3 Code process. After its last delegate
+it stays while its next turn is under way, and for up to 30 seconds between the two, as long as
+one of the last hosts still runs. Archived and deleted threads cannot confirm a wait.
+`explain` lists each waiting thread.
+
+If a thread's delegates run on different T3 Code processes, TTAM verifies each separately.
+HELPERS shows the thread once, on the host with the lowest PID among those delegates.
+Its CPU and memory figures belong to that process alone.
 
 T3 Code writes its state often, so a read can find it changing. Then the last answer stands for up
-to 30 seconds while the same T3 Code process runs, with a coverage note. A pass that could not read
-a session T3 Code hosts shows no waiting thread and ends none.
+to 30 seconds while the same T3 Code process runs, with a coverage note. A delegate on a
+replacement process counts again only after a fresh read, even if the old host still runs.
+
+If TTAM cannot read or identify a row's home, that row counts neither as a waiting thread nor
+as a running delegate. Other threads can still wait for their own verified delegates.
+
+If a delegate goes missing this way and its host still runs, the 30 seconds count from the
+last fresh read that confirmed the same running delegate, even if both homes were unreadable.
+Seeing the wait for the first time from a cached answer does not restart the clock.
+A broken link needs a visible delegate to establish another wait. If the waiting thread's
+own home is unreadable, TTAM defers its end even if the host exits. The thread may already
+have returned on another host.
 
 Known limits:
 
-- Only the state in `~/.t3/userdata` is read. Without it, a waiting thread's row ends as any
-  other, with a coverage note.
+- Only the state in `~/.t3/userdata` is read. Without it, TTAM cannot confirm a wait.
+  A coverage note explains why.
 - A delegate that itself waits for delegates has no row, so it does not count.
 - A turn that T3 Code never finishes keeps a waiting thread from ending until it does or T3 Code
   exits.
-- A thread whose process ends in a pass that could not read a session T3 Code hosts ends, and its
-  next turn's row starts.
 - A thread that was waiting when TTAM started has a `started` event at its next turn.
-- A thread whose process ends and whose last delegate finishes between two passes ends, and its
-  next turn's row starts: no pass saw it wait. At a long interval this is more likely.
+- When a thread's process ends and no pass sees it wait, its row ends and its next turn's row
+  starts. The last delegate might finish between passes or its home might be unreadable then.
+  At a long interval this is more likely.
 - T3 Code's process is observed on Windows and macOS; on Linux its name may not be recognised, and
   the row then ends, with a coverage note.
 
@@ -250,9 +535,10 @@ chats of several folders.
 
 Known limits:
 
-- The state is always unknown: nothing the CLI writes proves a chat working or idle.
-- Last activity, output since start and effort are unknown: nothing counts output, and only a
-  prompt carries a time, to the minute.
+- A chat is idle once its store records the end of its newest turn, and unknown otherwise, never
+  working: one that works, waits for your approval or was stopped with Ctrl+C looks the same there.
+  The Cursor CLI 2026.11.22 records no end, so its chats stay unknown.
+- Last activity is known only of an idle chat. Output since start and effort are unknown.
 - TTAM does not end a Cursor chat; exit it in the CLI, such as with `/quit`.
 - A CLI that shows no chat is listed under HELPERS, and `explain` says no chat store of it was
   found. A chat resumed after a forced stop is looked for among older stores, in turn.
@@ -273,11 +559,17 @@ approval, or idle once the turn ended. A session that a new process resumed is i
 process starts a turn. Its folder, title, model and effort come from its
 `summary.json`, its context and window from the `signals.json` Grok writes at the end of each turn.
 
+A subagent shows below its session until it ends, by its type and the task it was started for. One
+that another subagent started is below the same session, where Grok records it. TTAM takes this from
+the record that Grok keeps of the subagent in the session's folder. Without one record that names
+both, the subagent shows as a root. Where Grok marks the session as a subagent's, DETAILS says why.
+
 Known limits:
 
 - Before the first turn ends the context and its window are unknown, and during a turn they are
   those at the end of the turn before.
-- Output since start and the last tool are not read.
+- Output since start is not read. A long answer can push the last tool out of the part of the
+  session's events that TTAM reads.
 - One Grok process can hold several sessions, such as after `/new`; each is a row, and the
   process's CPU and memory count once. TTAM does not end a Grok session; quit it in Grok, such as
   with `/quit`.
@@ -287,8 +579,11 @@ Known limits:
   ten passes with nothing left to ask about. While every Grok process shows a session, TTAM looks
   only at sessions changed since the earliest of them started, so one that a process resumed may
   be missing.
-- Subagents and compaction were not observed; a subagent's session would show as a root.
-- Grok sessions are observed on Windows and macOS; the Linux path is not qualified.
+- A record of a subagent over 64 KiB is not read, and the subagent shows as a root. The record holds
+  the subagent's whole prompt.
+- Compaction was not observed.
+- Grok sessions are observed on Windows and macOS, subagents on Windows alone; the Linux path is not
+  qualified.
 
 ### macOS
 
@@ -308,20 +603,11 @@ its thread. Known limits:
   that takes over an ended session's PID within the same second would be taken for it.
 - Another user's processes on the same Mac are not read, so their sessions are not seen.
 - A T3 Code thread renamed after its session started may keep its earlier name in the row.
-- Sign-ins kept in the keychain are read by default, through Apple's own tool as the apps read
-  them, so normally nothing shows. At the Mac's screen, a locked keychain or an item that wants
-  confirmation can still bring a dialog ([account usage](account-usage.md#the-macos-keychain)).
-  In an SSH session without access to the screen, a locked keychain cannot ask, so nothing
-  appears and Claude, Antigravity and Cursor accounts show `⊘ sign-in not read`; an unlocked one
-  answers there too, for an item that lets the tool read it without confirmation. An item whose read was refused, ran out of time or gave an unclear answer is
-  not read again until TTAM starts again. For Claude, TTAM then keeps the cached reading and
-  starts no Claude Code for that home, as when the home has no login keychain; an item the tool
-  does not find is looked for again, and TTAM still asks Claude Code. `--no-keychain` or
-  `[usage] keychain = false` turns the read off, and TTAM can then ask Claude Code for that home
-  again. A Claude home is found under the path TTAM knows it by:
-  one that Claude Code was given under another spelling, or one whose path is not ASCII, is not
-  read. A Claude sign-in large enough for Claude Code to split it over more items is not read, and
-  Claude Code answers for it. A Cursor CLI signed in with an API key shows that no sign-in was found.
+- Sign-ins kept in the keychain are read by default, through Apple's own tool as the apps read them,
+  so normally nothing shows. At the Mac's screen, a locked keychain or an item that wants
+  confirmation can still bring a dialog. `--no-keychain` or `[usage] keychain = false` turns the
+  read off. [Account usage](account-usage.md#the-macos-keychain) says what shows when the keychain
+  gives no sign-in, and which sign-ins TTAM does not read there.
 - Intel Macs are not checked.
 
 ## What TTAM reads
@@ -336,6 +622,15 @@ the default home; of a Cursor CLI process `CURSOR_CONFIG_DIR` and `XDG_CONFIG_HO
 also asks for the profile folder of the user a process runs as, which Codex uses for its default
 home. An Antigravity process names its home in its arguments instead. An environment can hold
 secrets: nothing else from it is kept, shown, logged or written out.
+
+**The Git branch.** In each session's project folder and the folders above it TTAM looks for `.git`,
+as Git does, and reads the branch from its `HEAD`, at most every ten seconds unless a session with
+another folder appears. A worktree's `.git` also names the repository it is of; the worktree of a
+submodule, or of a repository that is not in a `.git` folder, goes by its own folder. TTAM runs no
+`git` and reads nothing else of a repository. While one of the folders is on a drive that does not
+answer, every session keeps the branch read before for up to half a minute and then shows none; one
+pass waits for it, 0.2 seconds, and no other. macOS can ask whether your terminal may read a project
+in Desktop, Documents or Downloads; without that the session shows no branch.
 
 **Claude Code's settings.** Of a Claude home's `settings.json` TTAM learns only whether it hands
 Claude Code [another sign-in](account-usage.md#claude), by the names of the variables in `env` and
@@ -385,6 +680,9 @@ TTAM finds them without configuration:
 
 Provider specifics:
 
+- **Claude Code** writes `sessions/<pid>.json`. In a crowded folder TTAM checks these files
+  first for running processes whose environment identifies the home. The registration still has
+  to match the process ID and start time. An incomplete scan cannot rule out another home.
 - **Antigravity** has no variable that selects a home. The `agy` CLI always uses the default home.
   A host that runs `agy acp --gemini-dir <profile> --app-data-dir <dir>`, as T3 Code does, gives
   it the home `<dir>` beneath `<profile>`, a relative `<profile>` being in the process's home.
@@ -416,8 +714,10 @@ refused. A command-line home replaces a file home whose label would show as the 
   complete scan that finds none, also when its folder cannot be looked at, as a temporary home
   deleted with its folder. Configure it to keep it listed. How its plan usage is asked is in
   [account usage](account-usage.md#a-home-found-from-a-running-agent).
-- When an agent's environment cannot be read, its home is unknown and a coverage note says how to
-  add it.
+- When an agent's environment cannot be read, a coverage note says how to add its home.
+  For Claude Code, a registration in just one home can still tell TTAM where the session belongs.
+  If a partial read of another home leaves that uncertain, the row leaves the panes without
+  ending. It can return without a second `started` event or a new prompt.
 
 Limits: at most 32 homes per provider are collected, and 16 per provider for account usage, with
 a coverage note when there are more. A home is resolved once, when it first exists: a link
@@ -430,7 +730,9 @@ that blocks, holds up the collection pass that makes it and every home after it.
 interrupt it, so it says what it waits for:
 
 - After 5 seconds the live view's top bar and the browser page show `waiting 12 s for
-  codex:spare`, the seconds counting up. `ttam query` and `ttam stream` write one `waiting` line
+  codex:spare`, the seconds counting up. In a narrow terminal this can shrink to `◌ 12s · C`.
+  Press `C` on the dashboard for the stalled read, even during the first scan.
+  `ttam query` and `ttam stream` write one `waiting` line
   (see the [JSON reference](json-schema.md#lines-ttam-query-and-ttam-stream)). The view keeps its
   last snapshot, and input and quit keep working.
 - A one-shot command (`--once`, `--json`, `doctor`, `explain`, `usage`, `kill`) gives up after 30
@@ -447,8 +749,6 @@ a saved sign-in, the process list or the configuration file. A step without a na
 - A long-running mode that hangs before its first view, page or line says nothing.
 - A command that hangs while it writes its output says nothing and ends nothing.
 - A laptop that slept during a read can look like a hang, so a one-shot command may give up once.
-- Saving a setting on the settings page waits for the save, so a save to a configuration folder
-  that hangs freezes the live view's input until it returns.
 
 ## Configuration
 
@@ -459,19 +759,16 @@ are errors. Every key is optional; this shows the defaults, and the other keys c
 ```toml
 # interval_seconds = 3  # 0.25 to 60; the default is 3 on Windows and 1 elsewhere
 theme = "auto"          # auto, dark, light or ansi
+bell = false            # true rings the terminal's bell when a session waits for you or fails
 
 [panes]                # shown at start; AGENTS always shows, DETAILS while a session is selected
 plan = true
 events = true
+resources = true
 helpers = false
 coverage = false
 
 [layout]
-order = ["plan", "agents", "details", "events", "helpers", "coverage"]      # top to bottom
-priority = ["agents", "plan", "events", "details", "helpers", "coverage"]   # kept longest first
-two_columns_width = 150      # terminal columns from which cards share a row in two columns
-three_columns_width = 240    # and in three
-stack_helpers_coverage = true
 spacing = 1                  # extra spaces in every gap between columns: 0, 1 or 2
 
 [usage]
@@ -504,31 +801,40 @@ spacing = 1                  # extra spaces in every gap between columns: 0, 1 o
 # homes = { work = "/srv/accounts/grok-work" }
 ```
 
-`order` and `priority` each list all six panes once. The widths are between 40 and 1000, and
-`two_columns_width` is at most `three_columns_width`. `spacing` widens the gaps of the session
+TTAM arranges the panes automatically. Before 1.0, updates that change the layout can reset
+pane placement. TTAM ignores saved pane order, priority, column thresholds and stacking rules.
+It keeps your pane switches and `spacing`, which widens the gaps of the session
 table, HELPERS, DETAILS, the top bar and EVENTS. `--interval SECONDS` overrides
 `interval_seconds` for one run, and the pane keys change what shows for the current run only.
 
 ### Settings page
 
-Press `s` in the live view. The page shows the path of the file a change is saved to and whether
-it exists yet, then every setting by section, one section per provider, with its key as written
-in the file, its value, a short description and `●` with the default when the value differs.
+Press `s` in the live view. Each setting shows its key as written in the file, its value, a short
+description and `●` with the default when the value differs. Each provider has its own section.
+Where space allows, the page also shows the file path and whether the file exists.
 
 | Key | Action |
 |---|---|
 | `↑` `↓` `j` `k` | select a setting |
 | Enter or Space | toggle a boolean or move an enumeration to its next value |
-| Enter | edit a number (Left, Right, `-` and `+` step it), a `binary` path (empty unsets it) or a pane order (`K` and `J`, or Shift+Up and Shift+Down, move a pane) |
+| Enter | edit the collection interval (Left, Right, `-` and `+` step it) or a `binary` path (empty unsets it) |
 | `r` or Delete | reset to the default by removing the key, with the comment lines right above it |
 | `s` or Esc | close the page |
 
-The theme, `[panes]` and `[layout]` apply at once. `interval_seconds`, the `[usage]` keys and the
-provider keys apply at the next start and are marked "restart to apply". A provider's `homes` is
-shown but edited by hand. Command-line options still win for the current run, except `--theme`,
-which a theme picked on the page replaces.
+The theme, `bell`, `[panes]` and `[layout]` apply once saved. `interval_seconds`, the `[usage]` keys
+and the provider keys apply at the next start and are marked "restart to apply". A provider's
+`homes` is shown but edited by hand. Command-line options still win for the current run, except
+`--theme`, which a theme picked on the page replaces.
 
-Each change is saved at once and checked with the rules TTAM applies at start. The file is read
+Saving starts when you accept a change. While **Saving** shows you can browse settings or
+press Esc to return to the monitor. Wait for the save to finish before making another edit.
+Press `q` to quit after a successful save. Any other navigation resumes monitoring. Press `q`
+again or Ctrl+C to quit immediately and risk losing that change. A failed save keeps the draft.
+If you left the page, the monitor keeps the failure on the dashboard. Close Help or any
+open panel with Esc, then press `s` from the dashboard to see the error and retry.
+A failed save while quitting closes Help and any panel so you can see the error.
+
+TTAM checks each change with the rules it applies at start. The file is read
 again, the one key is set or removed, and comments, key order and formatting elsewhere stay. The
 result goes to a temporary file that is then renamed over the file, so a failed write never
 leaves a truncated file. A hand edit made since start is kept. An invalid value, or a file that
@@ -557,8 +863,7 @@ a PID.
    same rows ending with it (a `/clear` meanwhile leaves another session on that process). Then it
    checks the PID and creation time again, acts and reports.
 
-It exits non-zero when it refuses, is cancelled or fails. It refuses with `--demo` and with an
-output mode flag.
+It exits non-zero when it refuses, is cancelled or fails.
 
 **How a process stops.** On Linux and macOS TTAM sends SIGTERM, so the agent can exit cleanly,
 and `--force` sends SIGKILL. A suspended agent receives SIGTERM only when it resumes, and the
@@ -574,18 +879,26 @@ termination.
 
 ### In the live view
 
-`x` on a selected row opens a dialog with the same facts, and `X` one for SIGKILL. Only `y`
-confirms, and only after the dialog has been on screen for 300 ms: a `y` that arrives sooner, such
-as from a paste, cancels. Every other key cancels, and no key reaches the dashboard meanwhile. A
-window too small for every fact draws no dialog; the footer says so and any key cancels. The dialog
-closes when the row goes or its process changes. The result shows in the footer.
+When the latest snapshot has no End action, DETAILS says **cannot end** beside the PID.
+The compact card keeps the warning ahead of the reason when only one fits.
+Press `x` on a selected row in AGENTS to check again. TTAM shows why it refuses or opens
+a dialog with the same facts as `ttam kill`. On Unix, `X` asks for SIGKILL. Only `y`
+confirms, and only after the dialog has been on screen for 300 ms. Resizing the window restarts
+that time once the whole dialog fits again. A `y` that arrives sooner, such as from a paste,
+cancels. Every other key cancels, and no key reaches the dashboard meanwhile. A window too
+small for every fact draws no dialog. The footer says so and any key cancels. TTAM
+checks the latest available snapshot again after `y`. If the row disappears, becomes unsafe to
+end or changes what the dialog showed, TTAM cancels. The result shows in the footer.
 
 ### In the browser view
 
-DETAILS of the chosen session ends with **End session…**, and on Linux **Force end…**. A row
-TTAM refuses gets the reason above DETAILS and no dialog. Otherwise a dialog shows the same facts,
-with the focus on Cancel. The confirm button appears once the dialog has been visible for 300 ms,
-and takes only a press or key that began on it; no letter key confirms.
+When the current session offers End, DETAILS ends with **End session…** and, on Linux
+and macOS, **Force end…**. These buttons stay available if the snapshot ages while the next
+pass runs. Otherwise **Check if TTAM can end it…** checks the server's
+latest snapshot. If TTAM refuses, it gives the reason above DETAILS. If it can proceed,
+a dialog shows the same facts, with the focus on Cancel. The confirm button appears once the
+dialog has been visible for 300 ms and takes only a press or key that began on it. No letter
+key confirms.
 
 On confirm, `ttam web` waits for a new snapshot, acts only if it still shows what the dialog
 showed, and checks the PID and creation time again. The result shows above DETAILS, and the
@@ -604,15 +917,21 @@ does nothing.
   the parent;
 - a process that hosts other work: a Codex app server or another Codex server mode such as
   `mcp-server`, an `agy acp` server or worker, an `agy` process with another subcommand, or one
-  process in which TTAM found several sessions. A session that an incomplete ownership scan missed
-  is not counted and ends with the process: before you confirm, look in COVERAGE for a warning
-  that ownership coverage is incomplete ([a known defect](planning/roadmap.md#known-defects));
+  process in which TTAM found several sessions;
+- a Codex process whose ownership scan was incomplete in any home. A skipped writer lock,
+  unreadable open file or session omitted at a limit could hide another thread on that process.
+  On Windows, while any home has more than 256 Codex writer locks, TTAM cannot check them all
+  in one pass and refuses to end any Codex process;
+- a Codex command that could run a server. After an option TTAM does not recognize or a list of
+  images, `exec` could be a value and a later word the command. In `codex --option exec app-server`,
+  for example, TTAM refuses even if `--option` is a flag and `app-server` is the prompt;
 - a Cursor CLI chat or a Grok session, since one such process can hold several and TTAM cannot
   prove at the moment it acts that it holds only the one shown;
 - a row whose liveness is only reported, whose process identity, type or arguments are unknown,
   whose parent is not observed or could not be checked this cycle, or whose provider has a home
   that could not be looked at this cycle;
-- this monitor or one of its ancestors, such as the agent whose shell runs `ttam`;
+- PID 0 or 1, a PID above 2,147,483,647, this monitor or one of its ancestors, such as the agent
+  whose shell runs `ttam`;
 - a PID that is not a detected agent session, such as a helper;
 - a session with no prompt seen.
 
@@ -634,21 +953,44 @@ serves the synthetic demo, whose page ends nothing.
 ### The page
 
 The page shows every pane, one under the other: PLAN, AGENTS, DETAILS while a session is chosen,
-EVENTS, HELPERS and COVERAGE. `[panes]`, `[layout]` and the live view's keys do not change it. Each
-line says what the live view says; the browser sizes the panes, and a narrow table leaves columns
-out in the live view's order. A cut name, path or label shows in full when you point at it. The
-page is dark or light as the browser asks.
+EVENTS, TIMELINE, which opens to the last hour, PAUSES, which opens to each pause in it, PROJECTS,
+which opens to what each project did in it, RESOURCES, which opens to each host and helper, HELPERS
+and COVERAGE, and HELP, which opens to the page's keys and the live view's states and terms.
+`[panes]`, `[layout]` and the live view's keys do not change it. Each line says what the live view
+says; the browser sizes the panes, and a narrow table leaves columns out in the live view's order. A
+cut name, path or label shows in full when you point at it. A worktree goes by its own folder there
+where the table is narrow, or where a session in another folder could look the same once the browser
+cuts its folder and branch. When a limit would run out goes under its label where the live view
+shortens it or leaves it out. The page is dark or light as the browser asks.
 
 A click or tap on a PLAN block, or Enter or Space on its head, opens it to what the live view's
-`U` panel says of that account, and closes it again. A group line of the session table carries its
-account's main limit and state where the line has room for it whole; on a phone it has none, and
-PLAN above shows it.
+`U` panel says of that account and of live usage, and closes it again. A group line of the session
+table carries its account's main limit and state where the line has room for it whole; on a phone it
+has none, and PLAN above shows it.
 
 Choose a session with the pointer, or with the arrow keys, PgUp, PgDn, Home and End and then Enter
-or Space, to see its DETAILS; Escape hides them. A pass runs only while a visible page asks for
-one, at `--interval`: a hidden or closed tab asks nothing, and open pages share each pass. Ending a
-session is the page's one action: it cannot change a setting or refresh usage. After Ctrl-C an open
-page says it cannot reach `ttam web` and keeps its last rows, dated.
+or Space, to see its DETAILS, with its last hour; `w` chooses the next one shown waiting, or failed
+where none waits, and Escape hides DETAILS. The filter stands above the sessions, and `/` goes to
+it. It finds what the live view's filter finds. TIMELINE and PAUSES follow it, and the other panes
+stay about every session. Enter goes on to the matches, and Escape clears the filter before it hides
+DETAILS.
+
+A line of EVENTS, TIMELINE or PAUSES leads to its session, even when it is back at work. A click
+shows DETAILS. The arrow keys move between live sessions, and Enter goes to the session's row with
+as much of DETAILS as fits below it. `t` goes back to the line of TIMELINE and `W` to that of
+PAUSES. An ended session has no link, nor in EVENTS one that the filter leaves out. Point at a bar
+of TIMELINE or PAUSES to see that minute's count.
+
+PAUSES, PROJECTS and RESOURCES say while closed what their lists add up to, such as how long
+sessions waited. `W`, `P` and `R` open them. A click on a project or a host, or `↑` and `↓` then
+Enter, lists its sessions, and the same on a live session that matches the filter goes to its row,
+from which the list's key returns to it. A click on WORKED, WROTE or WAITED, or on CPU or MEM in the
+list of processes, sorts. Esc goes back.
+
+A pass runs only while a visible page asks for one, at `--interval`: a hidden or closed tab asks
+nothing, and open pages share each pass. Ending a session is the page's one action: it cannot change
+a setting or refresh usage. After Ctrl-C an open page says it cannot reach `ttam web` and keeps its
+last rows, dated.
 
 ### The link and its token
 

@@ -34,22 +34,22 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      # The release build and the browser check run on every push to main, and on a pull request
-      # only when it changes what only the browser check can find wrong: the page, its server, the
-      # theme and cells it is served, the demo it drives, their tests, the check itself, the
-      # dependencies, the toolchain or this workflow. A pull request's HEAD is GitHub's merge
-      # commit, whose first parent is the base it merges into, so the diff is the pull request's
-      # own change also when the base moved on. Only a comparison that finds no change in these
-      # paths skips them: a change, a rename out of them and a failed comparison all run both.
+      # The browser check runs on every push to main, and on a pull request only when it changes
+      # what only that check can find wrong: the page, its server, the theme and cells it is
+      # served, the demo it drives, their tests, the check itself, the dependencies, the toolchain
+      # or this workflow. A pull request's HEAD is GitHub's merge commit, whose first parent is
+      # the base it merges into, so the diff is the pull request's own change also when the base
+      # moved on. Only a comparison that finds no change in these paths skips the check: a change,
+      # a rename out of them and a failed comparison all run it.
       - id: scope
         shell: bash
         run: |
           web=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
             git diff --quiet --no-renames HEAD^1 HEAD -- web crates/ttam/src/web crates/ttam/src/ui.rs \
-              crates/ttam/src/ui/web_cells.rs crates/ttam-core/src/demo.rs 'crates/ttam/tests/web*.rs' \
-              scripts/web-smoke.mjs 'Cargo.*' 'crates/*/Cargo.toml' rust-toolchain.toml \
-              .github/workflows/check.yml
+              crates/ttam/src/ui crates/ttam-core/src/demo.rs crates/ttam-core/src/demo \
+              'crates/ttam/tests/web*.rs' scripts/web-smoke.mjs 'Cargo.*' 'crates/*/Cargo.toml' \
+              rust-toolchain.toml .github/workflows/check.yml
           then
             web=false
           fi
@@ -76,22 +76,57 @@ jobs:
       # Cargo.lock is committed, and a build that would change it fails.
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
-      - run: cargo test --workspace --locked --all-targets
-      - if: steps.scope.outputs.web == 'true'
+      # A change to the app's Rust or its page alone skips the core's tests: the core reads neither
+      # them, nor the app's golden frames, nor these Markdown files, only the schema of the page's
+      # requests. The app tests check the page, the frames and the README, and build the binary for
+      # the smoke checks. The changes are the merge's against its first parent, the base it was
+      # made on: the event can name an older one. Check both sides of renames and keep the
+      # workspace on any doubt.
+      - name: Test all targets in the affected packages
+        shell: bash
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          packages=(--workspace)
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            merge=$(git rev-list -1 --parents HEAD) &&
+            [[ "$merge" =~ ^"$GITHUB_SHA "[0-9a-f]+" $PR_HEAD"$ ]] &&
+            files=$(git diff --no-renames --name-only --ignore-submodules=none HEAD^1 HEAD) &&
+            [ -n "$files" ]
+          then
+            frame='^crates/ttam/tests/fixtures/frames/(ansi|dark|light|mono)-[0-9]+x[0-9]+(-[a-z0-9]+)*\.(txt|styles)$'
+            while IFS= read -r path; do
+              if [[ "$path" =~ $frame ]]; then continue; fi
+              case "$path" in
+                README.md|docs/guide.md|docs/planning/roadmap.md) continue ;;
+                */fixtures/*|web/api.schema.json) ;;
+                crates/ttam/src/*.rs|crates/ttam/tests/*.rs|crates/ttam/examples/*.rs|web/*)
+                  packages=(-p ttam)
+                  continue ;;
+              esac
+              packages=(--workspace)
+              break
+            done <<< "$files"
+          fi
+          echo "cargo test ${packages[*]} --locked --all-targets"
+          cargo test "${packages[@]}" --locked --all-targets
+      # The release build is for main, whose binaries it makes. A pull request's checks below use
+      # the binary cargo test built: not optimised, with overflow checks and the library's test
+      # support. release.yml builds one that touches the dependencies, the toolchain or the
+      # packaging as a release too.
+      - if: github.event_name == 'push'
         run: cargo build --locked --release
 
-      # The release build's web page in the runner's headless Edge or Chrome. Ubuntu 24.04 lets
-      # only a program with an AppArmor profile for it create the user namespaces a browser's
-      # sandbox is made of, and refuses the runner's Edge, which then aborts. Lifting that for
-      # the run keeps the browser sandboxed.
+      # The web page in the runner's headless Edge or Chrome. Ubuntu 24.04 lets only a program with
+      # an AppArmor profile for it create the user namespaces a browser's sandbox is made of, and
+      # refuses the runner's Edge, which then aborts. Lifting that for the run keeps the browser
+      # sandboxed.
       - if: steps.scope.outputs.web == 'true' && runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - if: steps.scope.outputs.web == 'true'
-        run: node scripts/web-smoke.mjs
-      # The release build where there is one, else the binary cargo test built: they differ only
-      # in optimisation.
+        run: node scripts/web-smoke.mjs target/${{ github.event_name == 'push' && 'release' || 'debug' }}/ttam${{ runner.os == 'Windows' && '.exe' || '' }}
       - if: runner.os == 'Linux'
-        run: python3 scripts/terminal-smoke.py target/${{ steps.scope.outputs.web == 'true' && 'release' || 'debug' }}/ttam
+        run: python3 scripts/terminal-smoke.py target/${{ github.event_name == 'push' && 'release' || 'debug' }}/ttam
 
       # The debug tools' self-tests: standard library only. The capture sanitiser must never let
       # an input value through, and the probe must change nothing it reads.

@@ -1,0 +1,24 @@
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
+╭ HOST 41230 ──────────────────────────────────────────────────────────────────────────────────────╮
+│ CPU 23.4% · MEM 412M                                                                             │
+│  STATE           AGENT                                                                           │
+│ ›⠹ working  10m  Explore · Audit renderer parity · ~/Projects/ttam feature/wide-layout           │
+│  ⠹ working   4m  scout · scan fixtures · ~/Projects/ttam feature/wide-layout                     │
+│  ⠹ working  26m  ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout                         │
+│  … quiet         general-purpose · Check resize behaviour · ~/Projects/ttam feature/wide-layout  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+   q  quit   ↑↓  pick   Enter  agent   PgUp PgDn  page   Esc  back   ?  help              ◐ 2 gaps  

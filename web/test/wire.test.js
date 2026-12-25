@@ -21,7 +21,7 @@ test("an open enum keeps its known values and admits any string", () => {
     assert.ok(source, path);
     return at(source.doc).anyOf[0].enum.map((/** @type {string} */ v) => JSON.stringify(v)).join(" | ");
   };
-  const provider = known("schemas/snapshot-v8.schema.json", (d) => d.$defs.Provider);
+  const provider = known("schemas/snapshot-v9.schema.json", (d) => d.$defs.Provider);
   const refusal = known("web/api.schema.json", (d) => d.$defs.Refusal);
   assert.ok(dts.includes(`\nexport type Provider = ${provider} | (string & {});\n`), provider);
   assert.ok(dts.includes(`\nexport type Refusal = ${refusal} | (string & {});\n`), refusal);
@@ -44,9 +44,9 @@ function changed(path, change) {
 
 test("a schema keyword the generator does not know fails it", () => {
   const cases = [
-    ["schemas/snapshot-v8.schema.json", (/** @type {any} */ d) => (d.$defs.Home.additionalItems = false), /additionalItems/],
-    ["schemas/snapshot-v8.schema.json", (/** @type {any} */ d) => (d.$defs.Usage.properties.input_tokens.format = "int64"), /format/],
-    ["schemas/lines-v8.schema.json", (/** @type {any} */ d) => (d.$defs.Hello.dependentRequired = {}), /dependentRequired/],
+    ["schemas/snapshot-v9.schema.json", (/** @type {any} */ d) => (d.$defs.Home.additionalItems = false), /additionalItems/],
+    ["schemas/snapshot-v9.schema.json", (/** @type {any} */ d) => (d.$defs.Usage.properties.input_tokens.format = "int64"), /format/],
+    ["schemas/lines-v9.schema.json", (/** @type {any} */ d) => (d.$defs.Hello.dependentRequired = {}), /dependentRequired/],
     ["web/api.schema.json", (/** @type {any} */ d) => (d.propertyNames = {}), /propertyNames/],
   ];
   for (const [path, change, keyword] of /** @type {[string, (d: any) => void, RegExp][]} */ (cases)) {
@@ -57,11 +57,11 @@ test("a schema keyword the generator does not know fails it", () => {
 test("a schema the generator cannot type fails it", () => {
   /** @type {[string, (d: any) => void, RegExp][]} */
   const cases = [
-    ["schemas/snapshot-v8.schema.json", (d) => (d.$defs.Home.properties.id = { minLength: 1 }), /no \$ref, anyOf, type/],
-    ["schemas/snapshot-v8.schema.json", (d) => (d.$defs.Agent.properties.kind.minLength = 1), /\$ref beside minLength/],
-    ["schemas/snapshot-v8.schema.json", (d) => (d.$defs.Home.properties.provider.$ref = "#/$defs/Nowhere"), /unresolved/],
-    ["schemas/snapshot-v8.schema.json", (d) => (d.$defs.Home.properties.label.type = "text"), /unknown type/],
-    ["schemas/lines-v8.schema.json", (d) => (d.$defs.Snapshot = { type: "object" }), /two schemas define the type Snapshot/],
+    ["schemas/snapshot-v9.schema.json", (d) => (d.$defs.Home.properties.id = { minLength: 1 }), /no \$ref, anyOf, type/],
+    ["schemas/snapshot-v9.schema.json", (d) => (d.$defs.Agent.properties.kind.minLength = 1), /\$ref beside minLength/],
+    ["schemas/snapshot-v9.schema.json", (d) => (d.$defs.Home.properties.provider.$ref = "#/$defs/Nowhere"), /unresolved/],
+    ["schemas/snapshot-v9.schema.json", (d) => (d.$defs.Home.properties.label.type = "text"), /unknown type/],
+    ["schemas/lines-v9.schema.json", (d) => (d.$defs.Snapshot = { type: "object" }), /two schemas define the type Snapshot/],
   ];
   for (const [path, change, error] of cases) {
     assert.throws(() => generate(changed(path, change)), error);

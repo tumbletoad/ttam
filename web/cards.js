@@ -1,7 +1,7 @@
 // EVENTS, HELPERS and COVERAGE as the terminal writes each of their lines
-// (crates/ttam/src/ui.rs, event_segs, helper_segs and coverage_items), before it fits a
+// (crates/ttam/src/ui/cards.rs, event_segs, helper_segs and coverage_items), before it fits a
 // line to its card.
-import { age, ageCells, bytes, clean, fixed, plural, seg, shortEffort, shortModel, trim } from "./cells.js";
+import { age, ageCells, blank, bytes, clean, fixed, plural, said, seg, shortEffort, shortModel } from "./cells.js";
 import { homeName, providerOf, providerRole } from "./agents.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -14,6 +14,9 @@ export const cardTitle = (name, extra) => [seg(name, "subtle", "bold"), ...(extr
 /** The most events a snapshot holds. */
 const EVENTS_MAX = 30;
 
+/** The events, newest first. @param {Snapshot} snapshot */
+export const newestEvents = (snapshot) => [...snapshot.events].sort((a, b) => b.at_ms - a.at_ms).slice(0, EVENTS_MAX);
+
 /**
  * Each event, newest first: its age, as wide as the widest of them, its mark
  * and what happened, with the model of its row. An event of a kind this page
@@ -24,33 +27,28 @@ const EVENTS_MAX = 30;
  * @returns {Seg[][]}
  */
 export function eventLines(snapshot, providers, atMs) {
-  const events = [...snapshot.events].sort((a, b) => b.at_ms - a.at_ms).slice(0, EVENTS_MAX);
+  const events = newestEvents(snapshot);
   const cells = ageCells(events.map((event) => atMs - event.at_ms));
   return events.map((event) => {
-    const known = event.kind === "started" || event.kind === "ended" || event.kind === "state";
-    const labelled = known && trim(event.label) !== "";
-    const label = labelled ? clean(trim(event.label)) : clean(event.message);
-    /** @type {[string, string, string | null]} */
-    let [mark, role, verb] = ["?", "shade", null];
+    const name = said(event.name) ?? "unnamed";
+    /** @type {[string, string, string]} */
+    let [mark, role, verb] = ["?", "shade", "changed"];
     if (event.kind === "started") [mark, role, verb] = ["▲", "green", "started"];
     else if (event.kind === "ended") [mark, role, verb] = ["▼", "red", "ended"];
-    else if (event.kind === "state") {
-      const prefix = `${event.label}: `;
-      const rest = event.message.startsWith(prefix) ? trim(event.message.slice(prefix.length)) : "";
-      const word = rest !== "" && event.label !== "" ? rest : "changed state";
-      [mark, role] = word === "waiting" ? ["◆", "yellow"] : word === "suspended" ? ["‖", "purple"] : ["◇", "dim"];
-      verb = clean(word);
-    }
+    else if (event.kind === "waiting") [mark, role, verb] = ["◆", "yellow", "waiting"];
+    else if (event.kind === "failed") [mark, role, verb] = ["✗", "red", "failed"];
+    else if (event.kind === "suspended") [mark, role, verb] = ["‖", "purple", "suspended"];
     /** @type {Seg[]} */
-    const segs = [seg(age(Math.max(atMs - event.at_ms, 0)).padStart(cells), "dim"), seg(` ${mark} `, role)];
-    if (event.provider !== null) segs.push(seg(providerOf(providers, event.provider).label, providerRole(event.provider)), seg(" · ", "dim"));
+    const segs = [seg(age(Math.max(atMs - event.at_ms, 0)).padStart(cells), "dim"), seg(` ${mark} `, role, "drawn")];
+    segs.push(seg(providerOf(providers, event.provider).label, providerRole(event.provider)), seg(" · ", "dim"));
     if (event.model !== null) {
       segs.push(seg(shortModel(event.model), "accent"));
-      if (event.effort !== null && trim(event.effort) !== "") segs.push(seg("·", "dim"), seg(shortEffort(event.effort), "accent"));
+      const effort = shortEffort(event.effort);
+      if (effort !== null) segs.push(seg("·", "dim"), seg(effort, "accent"));
       segs.push(seg(" · ", "dim"));
     }
-    segs.push(seg(label, "text"));
-    if (labelled && verb !== null) segs.push(seg(` ${verb}`, "subtle"));
+    segs.push(seg(name, "text"));
+    segs.push(seg(` ${verb}`, "subtle"));
     return segs;
   });
 }
@@ -62,7 +60,7 @@ export function eventLines(snapshot, providers, atMs) {
  */
 export function helperLines(snapshot) {
   return snapshot.helpers.map((helper) => [
-    seg("■ ", helper.provider === null ? "dim" : providerRole(helper.provider)),
+    seg("■ ", helper.provider === null ? "dim" : providerRole(helper.provider), "drawn"),
     seg(clean(helper.label), "text"),
     seg(clean(helper.detail ?? ""), "dim"),
     seg(bytes(helper.rss_bytes), "soft"),
@@ -70,12 +68,12 @@ export function helperLines(snapshot) {
   ]);
 }
 
-/** A severity's rank, its mark and the word a screen reader says for the mark. A severity this page does not know is a gap of its own. */
+/** A severity's rank and its mark. A severity this page does not know is a gap of its own. */
 const SEVERITIES = {
-  error: { rank: 0, mark: seg("✗", "red"), spoken: "error" },
-  warning: { rank: 1, mark: seg("◐", "yellow"), spoken: "warning" },
-  unknown: { rank: 2, mark: seg("?", "shade"), spoken: "unknown severity" },
-  info: { rank: 3, mark: seg("○", "dim"), spoken: "note" },
+  error: { rank: 0, mark: seg("✗", "red", "as:error") },
+  warning: { rank: 1, mark: seg("◐", "yellow", "as:warning") },
+  unknown: { rank: 2, mark: seg("?", "shade", "as:unknown severity") },
+  info: { rank: 3, mark: seg("○", "dim", "as:note") },
 };
 /** @param {string} severity */
 const severityOf = (severity) => SEVERITIES[severity === "error" || severity === "warning" || severity === "info" ? severity : "unknown"];
@@ -97,22 +95,18 @@ function sourceName(source, providers) {
 }
 
 /**
- * COVERAGE: when exits are seen, then every note, gaps first, each with the
- * word for its mark.
+ * COVERAGE: when exits are seen, then every note, gaps first.
  * @param {Snapshot} snapshot
  * @param {readonly ProviderInfo[]} providers
  * @param {number} intervalMs
- * @returns {{ spoken: string, segs: Seg[] }[]}
+ * @returns {Seg[][]}
  */
 export function coverageLines(snapshot, providers, intervalMs) {
   const notes = snapshot.diagnostics
     .map((d, index) => ({ d, index }))
     .sort((a, b) => severityOf(a.d.severity).rank - severityOf(b.d.severity).rank || a.index - b.index)
-    .map(({ d }) => {
-      const { mark, spoken } = severityOf(d.severity);
-      return { spoken, segs: [mark, seg(` ${sourceName(d.source, providers)}`, "subtle"), /** @type {Seg} */ (["  "]), seg(clean(d.message), d.severity === "info" ? "dim" : "text")] };
-    });
-  return [{ spoken: "note", segs: [seg("○ ", "dim"), seg(`exits are detected at the next collection (every ${intervalText(intervalMs)})`, "subtle")] }, ...notes];
+    .map(({ d }) => [severityOf(d.severity).mark, seg(` ${sourceName(d.source, providers)}`, "subtle"), blank("  "), seg(clean(d.message), d.severity === "info" ? "dim" : "text")]);
+  return [[seg("○ ", "dim", "as:note"), seg(`exits are detected at the next collection (every ${intervalText(intervalMs)})`, "subtle")], ...notes];
 }
 
 /** COVERAGE's title, with how many of its notes are gaps. @param {Snapshot} snapshot */

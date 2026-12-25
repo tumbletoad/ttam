@@ -1,7 +1,8 @@
-  ◆    agents 12    working 7    waiting 2    idle 4    suspended 1    subagents 5    │    cpu 38.6%        ● 08:30:00  
- ╭ SETTINGS · saved at once ──────────────────────────────────────────────────────────────────────────────────────────╮ 
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    │    cpu 38.6%      ● 08:30:00  
+ ╭ SETTINGS ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ auto-save                                                                                             1–30 of 89 ↓ │ 
  │ File  /home/demo/.ttam/config.toml                                                                                 │ 
- │       Edit it by hand or here. A change is saved at once and keeps comments.                                       │ 
+ │       Edit it by hand or here. Saving keeps comments.                                                              │ 
  │                                                                                                                    │ 
  │ GENERAL                                                                                                            │ 
  │ › ● theme             dark                                                                                         │ 
@@ -10,31 +11,30 @@
  │     interval_seconds  not set                                                                                      │ 
  │       Seconds between collections, 0.25 to 60. Not set: 1 s, or 3 s on Windows. --interval overrides it. Applies   │ 
  │       at the next start. Now 1 s.                                                                                  │ 
+ │     bell              false                                                                                        │ 
+ │       Ring the terminal's bell when a session starts to wait for you (Claude Code, Grok) or fails (Claude Code,    │ 
+ │       Codex). The terminal decides: a sound, a flash or a mark on its tab.                                         │ 
  │                                                                                                                    │ 
  │ PANES · shown at start                                                                                             │ 
- │     panes.plan      true                                                                                           │ 
+ │     panes.plan       true                                                                                          │ 
  │       PLAN, the account usage.                                                                                     │ 
- │     panes.events    true                                                                                           │ 
+ │     panes.events     true                                                                                          │ 
  │       EVENTS, session starts and exits.                                                                            │ 
- │   ● panes.helpers   true                                                                                           │ 
+ │     panes.resources  true                                                                                          │ 
+ │       RESOURCES, the processes using the most CPU.                                                                 │ 
+ │   ● panes.helpers    true                                                                                          │ 
  │       default: false                                                                                               │ 
  │       HELPERS, the helper processes.                                                                               │ 
- │     panes.coverage  false                                                                                          │ 
+ │     panes.coverage   false                                                                                         │ 
  │       COVERAGE notes.                                                                                              │ 
  │                                                                                                                    │ 
  │ LAYOUT                                                                                                             │ 
- │     layout.order                   plan, agents, details, events, helpers, coverage                                │ 
- │       Panes from top to bottom.                                                                                    │ 
- │     layout.priority                agents, plan, events, details, helpers, coverage                                │ 
- │       Panes kept longest first when the terminal is too short.                                                     │ 
- │     layout.two_columns_width       150                                                                             │ 
- │       Terminal columns from which EVENTS, HELPERS and COVERAGE share a row in two columns, 40 to 1000.             │ 
- │     layout.three_columns_width     240                                                                             │ 
- │       Terminal columns from which they may use three columns, 40 to 1000 and not below the two-column width.       │ 
- │     layout.stack_helpers_coverage  true                                                                            │ 
- │       Stack HELPERS and COVERAGE in one column when there is room.                                                 │ 
- │     layout.spacing                 +1                                                                              │ 
+ │     layout.spacing  +1                                                                                             │ 
+ │       Extra spaces between columns in AGENTS, EVENTS, HELPERS, DETAILS and the top bar.                            │ 
+ │                                                                                                                    │ 
+ │ USAGE                                                                                                              │ 
+ │     usage.live      not set                                                                                        │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ Enter next: light  r reset to default  ↑↓ select                                                                   │ 
- ╰───────────────────────────────────────────────────────────────────────────────────────────────────── 1–31 of 94 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    s Esc  close    ?  help                                                   ◐ 2 coverage gaps · scan 38 ms  

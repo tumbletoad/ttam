@@ -2,7 +2,7 @@
 //! ttam writes `hello`, `snapshot` and `error` lines; a consumer of `ttam
 //! query` writes `get` and `end` requests. The field reference is the
 //! "Lines" section of docs/json-schema.md, the schema
-//! schemas/lines-v8.schema.json.
+//! schemas/lines-v9.schema.json.
 
 use crate::model::{Snapshot, UsageMode};
 use crate::wire::{MAX_SAFE_INTEGER, SCHEMA_VERSION};

@@ -3,12 +3,13 @@
 //! expiry, the sign-in method and a hash of the account's email are read:
 //! the refresh token is skipped unparsed.
 
-use crate::account_usage::same_path;
+use crate::files::same_path;
 use crate::http::Cancel;
 use crate::keychain::{self, Item, Keychain};
+use crate::model::unix_ms;
 use crate::secret::{Raw, Secret, file};
 use crate::sign_in::Account;
-use crate::token_usage::{self, Object, Token, Unread, object, unix_ms};
+use crate::token_usage::{self, Object, Token, Unread, object};
 use serde::Deserialize;
 use std::fmt;
 use std::path::{Path, PathBuf};

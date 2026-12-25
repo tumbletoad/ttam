@@ -29,7 +29,7 @@ provider is added only as far as its sessions and limits can be observed truthfu
 - `colour`: dark, light and ANSI values distinct from every other provider and state, and a
   letter for the golden frames' style maps.
 
-Discovery (`homes.rs`) and the app's configuration tables (`crates/ttam/src/config.rs`) are built
+Discovery (`homes.rs`) and the app's configuration tables (`crates/ttam/src/config/parse.rs`) are built
 from the specs and need nothing more.
 
 ## 2. Sessions
@@ -43,21 +43,24 @@ listed.
 
 - **Liveness.** A row is live only on evidence that a process runs the session now: for Grok, a
   Grok process that holds the session's `events.jsonl` open. A provider that keeps a folder per
-  session and holds one file open uses `providers/held.rs`, as the Cursor CLI and the Grok CLI do,
-  with its own `Layout`. Never infer a live session from a file's time, a PID file, a process
-  name alone or a record that is not finished.
+  session and holds one file open needs no collector of its own: as a `HeldProvider` of
+  `providers/held.rs`, like the Cursor CLI and the Grok CLI, it says where its sessions are and what
+  their folders tell. Never infer a live session from a file's time, a PID file, a process name
+  alone or a record that is not finished.
 - **A prompt.** A session is a row only once TTAM has seen evidence that it started a prompt;
   until then its process is a helper. Add the provider's evidence to the table in the
   [guide](guide.md#what-counts-as-a-session).
-- **Bounds.** Every read is bounded, as the constants at the top of `providers/grok.rs` bound the
-  sessions read, the bytes of each file and the length of each text. A provider's SQLite database
-  is opened only through `providers/database.rs`.
+- **Bounds.** Every read is bounded. For Grok, `providers/held.rs` bounds the sessions read and the
+  length of each text and leaves out a JSON file that is too large, and `TAIL` in
+  `providers/grok/events.rs` is how much of the end of the growing event log is read. A provider's
+  SQLite database is opened only through `providers/database.rs`.
 - **Unknowns.** A value the app does not record, such as context before the first turn ends, is
   `null`, never a guess.
 
 ## 3. Recognising its processes
 
-`platform/mod.rs` decides what a process is.
+`platform/classify.rs` decides what a process is. `platform/mod.rs` scans for processes, and
+`platform/ending.rs` ends one.
 
 - `plausible_provider_name` is the first filter: a process whose name it does not take is never
   looked at again. Nothing fails to compile when a name is missing here, so add every name the
@@ -98,20 +101,22 @@ For a request with the home's saved sign-in, as for Grok:
   what names the account, hashed at once. It reads nothing when a variable or setting may make
   the app sign in with something else, and says why. On macOS a sign-in in the login keychain is
   an `Item` in `keychain.rs`.
-- **The usage reader**, `<id>_usage.rs` (Grok: `grok_usage.rs`): the one fixed address as an
-  `Origin`, the request through `http.rs`'s `Client`, the answer read into `UsageWindow`s, and the
-  provider's `Words` for each failure.
+- **The usage service**, `<id>_usage.rs` (Grok: `grok_usage.rs`): a `Service` of `token_usage.rs`
+  with the one fixed address as an `Origin`, the request and the answer read into `UsageWindow`s,
+  and the provider's `Words` for each failure. The `Reader` there does the asking for every
+  service, with a token only of the account that the sign-in check saw.
 - **The arms to fill:** in `live_usage.rs`, `Reader` with `Reader::of`, `Reader::ask` (which
-  reads the sign-in and asks), `Reader::words`, the test transport in `Reader::through`, and
-  `source_name`; its order of routes in `route::next` (`live_usage/route.rs`) and the kinds of
-  route that ask it in `LiveQuery::asks` (`settings.rs`); `saved` and `read_bound` in
-  `sign_in.rs` (the check at each pass that notices another account); and `Words::of` in
-  `token_usage.rs`.
+  finds the sign-in), `Reader::words` and the test transport in `Reader::through`; in its
+  modules, `source_name` (`live_usage/attempt.rs`) and the order of routes in `route::next`
+  (`live_usage/route.rs`); the kinds of route that ask it in `LiveQuery::asks` (`settings.rs`);
+  `saved` and `read_bound` in `sign_in.rs` (the check at each pass that notices another account);
+  and `Words::of` in `token_usage.rs`.
 
 For a provider whose own program answers, as for Claude Code and Codex, `Spec.executable` names
-it and `live_usage.rs` gets an `Executable` and its exchange. The program runs in a private
-process that never sends a prompt, and its process carries TTAM's mark (`TTAM_USAGE_QUERY=1`) so
-that it is never taken for a session.
+it, `live_usage/program.rs` gets an `Executable` and how it is found and started, and
+`live_usage/exchange.rs` what is said to it and how its answer is read. The program runs in a
+private process that never sends a prompt, and its process carries TTAM's mark
+(`TTAM_USAGE_QUERY=1`) so that it is never taken for a session.
 
 For a usage cache the provider writes, `reader` in `account_usage.rs` reads it passively. Either
 way `empty` there names the source of an entry with no reading, as Grok's
@@ -124,17 +129,21 @@ which no compiler checks. Where the two differ, the page's PLAN disagrees with t
 
 ## 5. Fixtures, samples and schemas
 
-- **Fixtures** are built by hand from invented values in the layout the app writes, such as the
-  `fixture` module of `providers/grok.rs`. Nothing of a real session, account or machine goes in
+- **Fixtures** are built by hand from invented values in the layout the app writes, such as
+  `providers/grok/fixture.rs`. Nothing of a real session, account or machine goes in
   one. The debug toolkit in `tools/debug/` writes sanitised captures to learn a case's shape;
   a capture is never a fixture.
-- **The demo** (`demo.rs`) has arms for every provider; a demo session gives the golden frames
-  and the web page the provider's colour.
-- **The samples** come from the invented machine in `wire/samples/world.rs`: add a home there,
-  with what the provider answers a usage query, and describe it under
-  [Recorded conversations](json-schema.md#recorded-conversations).
+- **The demo** gives the golden frames and the web page the provider's colour. The standard
+  sessions are in `demo/agents.rs`, the readings in `demo/accounts.rs` and the homes and
+  surface evidence in `demo.rs`. For a provider outside the standard demo, see
+  `with_providers_at` in `demo/variants.rs`.
+- **The samples** come from an invented machine. Under `wire/samples/`, add a home in
+  `world.rs`, its processes in `world/processes.rs`, the provider's steps in `world/script.rs`
+  and the records they write in `world/script/records.rs`. Give the reader its place in
+  `world/monitor.rs` and the provider's answers to usage queries in `world/accounts.rs`.
+  Describe the result under [Recorded conversations](json-schema.md#recorded-conversations).
 - **The schemas.** Add the value to the `Provider` enum in
-  [schemas/snapshot-v8.schema.json](../schemas/snapshot-v8.schema.json) and to the provider lists
+  [schemas/snapshot-v9.schema.json](../schemas/snapshot-v9.schema.json) and to the provider lists
   of [the JSON reference](json-schema.md), then regenerate the web page's types with
   `npm run wire`.
 - **Bless and review the diff:** `TTAM_BLESS=1 cargo test json_samples`,

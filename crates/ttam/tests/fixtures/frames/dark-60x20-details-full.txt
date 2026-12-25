@@ -1,8 +1,9 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
  ╭ DETAILS · Debug Bluetooth pairing ─────────────────────╮ 
+ │  ← session 10 of 17 →                     1–15 of 37 ↓ │ 
  │ IDENTITY                                               │ 
  │ liveness  verified · exact live process identity       │ 
- │ pid       7700 · host shared by 3 threads              │ 
+ │ pid       7700 · shared by 3 threads · cannot end      │ 
  │ session   31b8e9f4…                                    │ 
  │ version   0.167.0                                      │ 
  │ surface   CLI · Codex thread row originator            │ 
@@ -12,9 +13,8 @@
  │           registration (synthetic)                     │ 
  │                                                        │ 
  │ ACTIVITY                                               │ 
- │ state     idle                                         │ 
+ │ state     idle for 3h57                                │ 
  │ source    rollout turn events                          │ 
  │ last      3h57 ago · shell                             │ 
- │ model     gpt-6.1-sol                                  │ 
- ╰───────────────────────────────────────── 1–16 of 32 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  scroll   Esc  back   ?  help     ◐ 2 gaps  

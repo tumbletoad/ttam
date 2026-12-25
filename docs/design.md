@@ -15,6 +15,7 @@ for account usage in [account usage](account-usage.md).
 - [T3 Code](#t3-code)
 - [Plan usage across providers](#plan-usage-across-providers)
 - [Platforms](#platforms)
+- [Git](#git)
 - [Provider databases](#provider-databases)
 - [Configuration](#configuration)
 - [Ending a session](#ending-a-session)
@@ -108,12 +109,32 @@ Claude Code 2.1.330:
   end sets `idle` again, with the time of that end (Windows 11, 2026-11-23).
 - When `/clear` gives a process another session, it merges only `sessionId` and `updatedAt` into the
   registration and keeps `status` and `statusUpdatedAt`. It writes the status again, with a fresh
-  `statusUpdatedAt`, when a dialog opens or closes (read in its program text, 2026-11-24).
+  `statusUpdatedAt`, when a dialog opens or closes (read in its program text, 2026-11-24): `/cost`
+  makes an idle session `waiting` and then `idle` with the later date (2.1.357, Windows 11,
+  2026-12-24). Whether that date stays as it is while one dialog is open was not watched. The bell
+  and the history rely on it to tell successive questions apart.
+- While its status is `waiting` the registration's `waitingFor` names the cause: `permission prompt`
+  for a Bash and a Write call that it asked about, `input needed` for its `AskUserQuestion` tool and
+  `dialog open` for `/cost`. No other status had the field (2.1.357 with an invented server, Windows
+  11, 2026-12-24). Its documentation of `claude agents --json`, read that day, also names `sandbox
+  request` and `worker request`. TTAM takes the first for an approval, and a `worker request`, which
+  the documentation does not explain, only for a wait.
 - It writes a transcript's `user` record also for meta lines, local commands and their output, tool
   results and compaction summaries, so a `user` record shows no prompt.
 - It writes an `api-request` record as a request of the main thread or a subagent starts, where its
   request recording is on, and its own messages and API-error placeholders as `assistant` records
   with the model `<synthetic>`.
+- Such a placeholder ends a turn that an error ended. It has `isApiErrorMessage`, and in `error` its
+  kind: `rate_limit` for a 429, `server_error` for a 500 or 529, `authentication_failed` for a 401
+  and `unknown` for a 400. A limit of the plan is a `rate_limit` with `rate_limit_info` in its
+  `apiErrorParams`. The registration goes back to `idle`, and the next prompt writes a `user` record
+  (2.1.357 with an invented server, Windows 11, 2026-12-24). Its SDK's reference also names
+  `billing_error` for a credit that is used up and `oauth_org_not_allowed`. After a limit of the plan
+  it can open its `/rate-limit-options` menu on its own, which then writes the records of a command
+  (public reports, not observed).
+- A `!` command writes a `user` record that starts with `<bash-input>` and one that starts with
+  `<bash-stdout>`. Then the model is asked and its answer or error follows, but not where
+  `respondToBashCommands` is `false` (2.1.357 with an invented server, Windows 11, 2026-12-24).
 - A process started with `--no-session-persistence` keeps no transcript; `/clear` is allowed in
   print mode with stream-json input, so such a process too can give itself another session (read in
   its program text, 2026-11-24).
@@ -127,7 +148,14 @@ Claude Code 2.1.332 (Windows 11, 2026-11-30): a subagent's `subagents/agent-<id>
 `finished: true` from the moment the subagent ends a turn, also when it then waits for a
 background command of its own. When that command reports and the subagent goes on, Claude Code
 rewrites the file without `finished`, and sets it again at the next pause. While `finished` is
-absent, the subagent's transcript gets a record per message and tool result.
+absent, the subagent's transcript gets a record per message and tool result. Every record in it
+names the session and the subagent, whatever its `type` (2.1.358 with an invented server, Windows
+11, 2026-12-24).
+
+A session that a new process resumed can send a subagent of the earlier process on. Claude Code
+2.1.358 then appended the message to the subagent's transcript and rewrote its metadata file without
+`finished`. Resuming alone changed neither file, also not those of a subagent whose process was
+killed at work (with an invented server, Windows 11, 2026-12-24).
 
 ### Workflow members
 
@@ -299,6 +327,12 @@ tell.
 - Codex 0.171.0 (Windows 11, 2026-11-23), started with no prompt, held its new thread's writer lock
   for 20 s while the state database had no row for the thread, the turn history no turn and the
   sessions folder no rollout. A thread with a prompt has all three.
+- A turn that an error ended is `failed` in `thread_turns`, and `codexErrorInfo` in its `error_json`
+  names the error: `usageLimitExceeded`, `internalServerError` for a 500, or
+  `responseTooManyFailedAttempts` with the `httpStatusCode` 429 (0.179.0 with an invented server,
+  Windows 11, 2026-12-24). A failed connection is `httpConnectionFailed` with its status. The names
+  of the spend limits, `rateLimitExceeded`, `serverOverloaded` and `unauthorized` are from the
+  public source of that version.
 - Its `threads.has_user_event` was 0 on a thread that had a first user message and a turn, so it is
   not read.
 - Codex 0.174.0 on macOS 27 (Apple silicon, 2026-12-07): the `codex exec` process holds its
@@ -315,6 +349,9 @@ tell.
 - The native tables hold no token counters. Paginated rollouts (observed on 0.150 to 0.167.2) still
   append a `token_count` per model call, but a rollout can stop updating. So the rollout tail may
   supply context only when its measurement is at or after the latest persisted turn start.
+- Codex only adds to the rollout of a running thread, so TTAM reads on where it stopped. Codex's
+  source at `rust-v0.180.0` (read 2026-12-24) opens the file for append, also to go on with an older
+  thread, and compresses only a cold one whose writer lock it can take.
 - Context (`last_token_usage.total_tokens`), capacity (`model_context_window`) and the cumulative
   output behind the output delta all come from that one newest `token_count`.
 - A rollout's identity is `session_meta.payload.id`, the thread. Since 0.150 the payload also
@@ -375,9 +412,9 @@ acp` for each session it serves (whose ACP session ID is the conversation ID), a
   written, so the transcript does not give the state.
 - Context is the newest planner response's `input_tokens` plus `cache_read_tokens`: input excludes
   the cached part (inferred). No source names a context window for the model IDs the CLI records.
-- A subagent's summary names its parent in `parent_conversation_id` (read in T3 Code at
-  `755de001f2`; no subagent ran here). The table `conversation_parents` was empty, as was every
-  `parent_conversation_id`, and TTAM reads only the column.
+- A subagent has a conversation of its own, whose summary names its parent in
+  `parent_conversation_id`. The parent's process held the subagent's database and no presence lock
+  for it (agy 1.6.4 in print mode, Windows 11, 2026-12-24).
 
 ### Antigravity plan usage
 
@@ -439,7 +476,7 @@ program rather than seen. No Cursor CLI was observed on Linux.
 ### The root and the transcript
 
 - Row `0` of `meta` is hex-encoded JSON that names the chat's newest root blob (`latestRootBlobId`),
-  a protobuf message; `crates/ttam-core/src/providers/cursor.rs` gives its fields.
+  a protobuf message; `crates/ttam-core/src/providers/cursor/store.rs` gives its fields.
 - The transcript is `projects/<folder>/agent-transcripts/<id>/<id>.jsonl`, the folder being the
   working directory with each character that is not an ASCII letter or digit a `-`, runs of them one
   and none at either end (`workspace-paths.js` in the bundle). It carries no model or token count,
@@ -447,29 +484,33 @@ program rather than seen. No Cursor CLI was observed on Linux.
 - At the next turn's first write of the root the CLI rewrites the whole transcript in place, in 1 MB
   pieces, not through a rename (read in the bundle), so a reader can meet a partial file.
 
-### Why a Cursor row has no working or idle state
+### Why a Cursor row is idle or unknown, never working
 
-TTAM does not infer whether a Cursor chat is working or idle, because the CLI 2026.11.22 leaves
-nothing that proves either (observed):
+Observed with the CLI 2026.12.15-99da7c2 on Windows 11 on 2026-12-23, in print mode and
+interactive, with answers, a shell tool call, an approval wait and Ctrl+C:
 
-- The CLI stores a prompt as a blob 0.35 to 0.65 s after it is sent, without moving the root. Until
-  then no file of the chat changes but `prompt_history.json`, which is also written for slash
-  commands.
-- It writes the root only when a tool call starts, when its result arrives and when the turn ends,
-  never while the model streams. So a turn that only answers writes nothing to the root or the
-  transcript until it ends.
+- The root's field 52 is the record of a run: its status in field 2, its start in field 3 and its
+  end in field 4. The statuses are 1 running, 2 completed, 3 failed and 4 interrupted (read in the
+  bundle; 1 and 2 seen). The CLI 2026.11.22 wrote no such record in any root observed, so its chats
+  stay unknown.
+- When a turn ends, the CLI writes a root that says completed, with the end, and stores nothing
+  after it. That proves the chat idle.
+- The CLI stores a prompt as a blob 0.6 to 0.9 s after it is sent, without moving the root, whose
+  record still says that the turn before it has ended. So a root with a newer blob proves nothing.
+  A prompt sent twice is a newer blob too, since the CLI replaces the row (read in the bundle).
+- It moves the root only when a tool call starts, when its result arrives and when the turn ends,
+  never while the model streams. So a turn that only answers writes its record as it ends.
+- Ctrl+C while a shell command runs ends the command and the turn and writes nothing: the record
+  says running and the pending tool call stays in field 4, also after the CLI has exited. An
+  approval wait leaves the same root as the command that runs after it. So a record that says
+  running does not prove work.
 - An approval wait starts no child and uses no more CPU than an idle chat, like a tool that runs
-  inside the CLI, such as a read or an edit.
-- Ctrl+C while a shell command runs ends the command and the turn and leaves the pending tool call
-  in field 4, where it stayed through `/quit` and a resume, so a resumed, idle chat looks like a
-  turn with a tool running.
+  inside the CLI, such as a read or an edit (2026.11.22).
 - File times tell neither which turn changed nor who wrote it: a checkpoint rewrites the database
-  with the same root, and every process that holds the store writes it.
-- The root's schema in the bundle has `turn_timings` (field 14) and `last_run` (field 52), which
-  could tell a running turn from an idle chat. 2026.11.22 wrote neither in any root observed.
+  with the same root, and every process that holds the store writes it (2026.11.22).
 
-Nothing the CLI writes counts output over a turn, and only a prompt is dated, so a Cursor row has no
-output since start and no last activity.
+Nothing the CLI writes counts output over a turn, so a Cursor row has no output since start. Its
+last activity is known only while it is idle: the end of its newest turn.
 
 ### The Cursor home
 
@@ -553,6 +594,14 @@ reads `/proc/<pid>/fd` as for the other providers.
   host's poll) or a TUI at the trust prompt.
 - T3 Code starts `grok agent --always-approve stdio` and ended that process once the thread's
   turn completed (2026-11-28).
+- A subagent is a session of its own, in the same process: a folder beside its session's, whose
+  `events.jsonl` the process holds from the subagent's start until it ends, also when the turn that
+  started it is over. Its `summary.json` has `session_kind: "subagent"` and names no parent. The
+  parent's folder has `subagents/<id>/meta.json`, with `parent_session_id`, `child_session_id`,
+  `subagent_type`, `description`, `status` and the whole `prompt`, 0.1 s before the subagent's own
+  folder. A subagent of a subagent is recorded there too, with the same parent (Grok CLI 1.0.116,
+  Windows, 2026-12-24, `grok -p` and the TUI; two in parallel, one in the background, and one that
+  started another).
 - `active_sessions.json` lists `{session_id, pid, cwd, opened_at}`. Only the TUI writes it, without
   the process's start time, and a forced stop or a closed console leaves the row until the next TUI
   launch rewrites the file. The ACP sessions T3 Code started left no row.
@@ -579,10 +628,10 @@ reads `/proc/<pid>/fd` as for the other providers.
   `permission_resolved {decision, wait_ms}` and `phase_changed` to `tool_execution`, with a shell
   child. A call that needs no approval, as every call of an `--always-approve` session in T3 Code,
   writes `permission_requested` and `permission_resolved` in the same millisecond, with `wait_ms`
-  0. A tool writes `tool_started` and `tool_completed`, and the turn ends with `turn_ended`. Grok
-  applies the Claude Code permission rules in
-  `~/.claude/settings.json` and a project's `.claude/settings.local.json`, so whether a call waits
-  depends on those rules.
+  0. A tool writes `tool_started`, with its `tool_name` in Grok CLI 1.0.116 (Windows, 2026-12-24),
+  and `tool_completed`, and the turn ends with `turn_ended`. Grok applies the Claude Code permission
+  rules in `~/.claude/settings.json` and a project's `.claude/settings.local.json`, so whether a
+  call waits depends on those rules.
 - No session-end event is written: after `/quit` the tail ends with `turn_ended`, and after a forced
   stop mid-tool it stays at `tool_execution`. So an events file proves no live session, and a turn
   event from before its holder started is a process's before it.
@@ -731,8 +780,8 @@ file descriptor for its path, device and inode in one answer (`proc_pidfdinfo` w
 the user's own processes only: each gives `EPERM` for another user's process, root's `launchd`
 among them (2026-12-07).
 
-sysinfo 0.40.1 lists no process when it cannot read the process table, and says so in no other way,
-so an inventory that does not list TTAM's own process failed.
+On Linux and macOS sysinfo 0.40.1 lists no process when it cannot read the process table, and says
+so in no other way, so an inventory that does not list TTAM's own process failed.
 
 ### The macOS keychain
 
@@ -798,19 +847,19 @@ with spawned test processes on Windows and Linux (WSL):
 - sysinfo 0.40.1 drops empty arguments on Linux and keeps an earlier list when a read gives none, so
   TTAM reads an agy, a native codex or a Cursor CLI process's arguments itself from
   `/proc/<pid>/cmdline`, and takes them only when a second read gives the same list.
-- On Windows sysinfo 0.40.1 updates its entry for a PID without comparing the creation time, and
-  keeps the earlier command line once it has dropped its handle to the process (read in its
-  source). So TTAM reads the command line (`ProcessCommandLineInformation`) and the working
-  directory itself through the handle on which it reads the process's creation time.
+- On Windows TTAM takes the process list from `NtQuerySystemInformation` with
+  `SystemProcessInformation`, which gives each process's name, parent PID, creation time and working
+  set. The headers call the parent and the creation time reserved; a test holds them to the
+  documented calls. Windows 11 build 26300 leaves 368 bytes that no header describes between the
+  threads of each entry and its name (2026-12-23), so spare room in an entry says nothing about the
+  list. sysinfo 0.40.1 takes a Toolhelp snapshot of every process for each refresh, also
+  for a few PIDs (read in its source), and one snapshot costs more than this list.
 - sysinfo 0.40.1 on macOS names a process after the file name of the path it was started by,
   from `KERN_PROCARGS2`: `claude` for Claude Code's launcher link, `codex`, `T3 Code (Beta)`. The
   kernel's 16-byte name plays no part. It drops empty arguments there too, so TTAM reads the
   arguments of the same processes as on Linux itself.
 - macOS counts CPU time in Mach absolute time units: 125/3 ns each on Apple silicon
   (`mach_timebase_info`).
-- TTAM takes no CPU figure from sysinfo 0.40.1. Its first rate for a new entry on Windows is the
-  process's CPU time since it started over the system's since boot, and it keeps a counter of 0
-  when `GetProcessTimes` fails (read in its source).
 
 ### Ending a process
 
@@ -837,6 +886,17 @@ of those steps can pass before TTAM reads the token, over the life of a long ses
 then happen in the milliseconds between reading the token and the signal: the process exits and
 is reaped, and a new process takes the same PID just as the counter gives out that same version
 again. The kernel would take the new process for the old one.
+
+## Git
+
+Git 2.55.0 on Windows, 2026-12-23, in scratch repositories: `HEAD` holds `ref: refs/heads/<branch>`,
+or a commit's hash on no branch, which is also so in the middle of a rebase. In a worktree and in a
+submodule `.git` is a file, `gitdir: ` and the folder that has the `HEAD`: a full path for the
+worktree, one relative to the file for the submodule and, with `worktree.useRelativePaths`, for the
+worktree too. That folder of a worktree is `<main checkout>/.git/worktrees/<name>`; of a bare
+repository's, `<repository>/worktrees/<name>`; of a submodule's,
+`<main checkout>/.git/modules/<path>/worktrees/<name>`. A repository in the reftable format has
+`ref: refs/heads/.invalid` in `HEAD` whatever branch it is on.
 
 ## Provider databases
 
@@ -902,12 +962,6 @@ read.
   is built anew (release build, Windows 11, 2026-11-23). So a Codex pass reads the history once, for
   all the threads whose context it shows.
 
-## Configuration
-
-- The settings page edits the file through `toml_edit`, which stores everything since the previous
-  item as a key's prefix. So a comment written after a list element belongs to the next element, and
-  a reordered list keeps its comments by position.
-
 ## Ending a session
 
 What it refuses is in the [guide](guide.md#what-it-refuses); the reasons the code cannot show
@@ -921,7 +975,12 @@ follow.
 - Only no subcommand, `exec`, `e`, `resume` or `fork` counts as the Codex CLI. An argument that
   reads as no subcommand word does not end the search for one, because it may be the value of an
   option TTAM does not know: codex-cli 0.171.0 takes `codex --enable shell_snapshot app-server` for
-  its app server (its help text, Windows, 2026-11-23).
+  its app server (its help text, Windows, 2026-11-23). In the
+  [shared options](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/utils/cli/src/shared_options.rs)
+  and [interactive options](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/cli.rs)
+  of that version (read 2026-12-22), `--yolo` is a flag but `--image` takes one or more paths.
+  In `--image one.png exec --yolo app-server`, `exec` can be the second path. An unfamiliar
+  option can also take several values, unless it carries its value as `--option=value`.
 - Windows reports a parent PID even after the parent exited, so a stale entry can widen the refusal
   of TTAM's ancestors but never narrow it.
 - **Windows.** An open handle keeps the process object and its PID, so PID reuse cannot redirect a
@@ -1050,4 +1109,4 @@ The golden frames in `crates/ttam/tests/fixtures/frames/` are the visual referen
 table outranks every card, and cards never take a fixed share of the screen. Narrow and short
 layouts drop whole columns, cards and summary items in a defined order, never by accident. Unknown
 looks unknown: `—` or `?` in the same slot, never a guessed number. Greys dominate; colour marks
-values (`crates/ttam/src/ui.rs`).
+values (`crates/ttam/src/ui/theme.rs`).

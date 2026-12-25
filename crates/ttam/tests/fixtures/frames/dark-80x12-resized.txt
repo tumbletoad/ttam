@@ -1,12 +1,12 @@
- ◆    agents 12    working 7    waiting 2    suspended 1             ● 08:30:00 
- STATE         AGENT                      CONTEXT            LAST ACTIVITY      
- ────────────────────────────────────────────────────────────── 11–17 of 21 ↕ ─ 
- ▍CODEX · codex-work   4 sessions · 1 subagent            host 7700 · 3 threads 
- ? unknown     Old migration plan                   —          1d               
- ○ idle        Debug Bluetooth pairing    ━━━━━   50k  12%   3h57  shell        
- ⠹ working     API documentation          ━━━━━  121k  30%     2s  edit         
- ⠦ working     └─ explorer · Map endpo…   ━━━━━   33k   8%     4s  shell        
- ❯ shell       Release checklist          ━━━━━  372k  93%     1s  shell        
- ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m 
-›◆ waiting     Garden planner             ╌╌╌╌╌   80k    ?    40s  apply_patch  
- q quit  ↑↓ select  / filter  Esc clear  E events  s settings  ? help  ◐ 2 gaps 
+ ◆    agents 12    working 7    waiting 2    failed 1                ● 08:30:00 
+ STATE           AGENT                    MODEL               CONTEXT      LAST 
+      t timeline   W pauses   P projects   U usage   R resources  11–17 of 21 ↕ 
+ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ cached 3h00  
+ ? unknown       Old migration plan       gpt-6.1-sol·high        —          1d 
+ ○ idle          Debug Bluetooth pairi…   gpt-6.1-sol·xhigh     50k  12%   3h57 
+ ⠹ working  9m   API documentation        gpt-6.1-sol·high     121k  30%     2s 
+ ⠦ working  5m   └─ explorer · Map end…   gpt-6.1-sol·med       33k   8%     4s 
+ ❯ shell    3m   Release checklist        gpt-6.1-sol·med      372k  93%     1s 
+ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m           
+›✗ failed        Garden planner           gpt-6.1·med           80k    ?    50m 
+ q quit  ↑↓ select  w waiting  / filter  Esc clear  E events  ? help   C 2 gaps 

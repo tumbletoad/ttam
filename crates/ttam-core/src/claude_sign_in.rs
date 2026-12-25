@@ -11,7 +11,7 @@
 //! Nothing is read where TTAM's environment or a file it looks for says
 //! that Claude Code may sign in with something else (docs/design.md).
 
-use crate::account_usage::{CLAUDE_MAX, Stamp, native_stamp};
+use crate::files::{Stamp, native_stamp};
 use crate::http::Cancel;
 use crate::keychain::{self, Item, Keychain};
 use crate::secret::{Raw, file};
@@ -21,6 +21,8 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 pub(crate) const CREDENTIALS_FILE: &str = ".credentials.json";
+/// The largest account file read.
+pub(crate) const CLAUDE_MAX: usize = 4 * 1024 * 1024;
 /// The largest credentials file read. Claude Code writes under 1 KiB for its
 /// own sign-in, more with the sign-ins of MCP servers beside it.
 const CREDENTIALS_MAX: usize = 256 * 1024;
@@ -1150,7 +1152,10 @@ pub(crate) mod tests {
         let place = Place::of(
             home.dir.path(),
             home.dir.path().join(".claude.json"),
-            &Environment::inherited(),
+            &Environment {
+                other_sign_in: false,
+                ..Environment::inherited()
+            },
         );
         assert!(matches!(
             read_whole(&place, Rule::Named, &[], || 0).expect("steady files"),
