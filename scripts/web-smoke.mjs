@@ -1056,7 +1056,10 @@ async function eventLines(tab, dir) {
     // Round here. DevTools omits the value for a result of negative zero.
     const room = Math.round(await evaluate(tab, `(() => { const line = document.getElementById(${last}); line.focus(); line.scrollIntoView({ block: "end" }); return innerHeight - line.getBoundingClientRect().bottom; })()`));
     let count = 4;
-    const newer = (/** @type {any} */ s) => s.events.unshift(...s.agents.slice(0, count).map((/** @type {any} */ agent) => ({ ...s.events[0], row_id: agent.row_id, at_ms: s.captured_at_ms - 1000 })));
+    const newer = (/** @type {any} */ s) => s.events.unshift(...s.agents.slice(0, count).map((/** @type {any} */ agent) => ({
+      at_ms: s.captured_at_ms - 1000, kind: "started", provider: agent.provider, home_id: agent.home_id,
+      row_id: agent.row_id, name: agent.name, model: agent.model, effort: agent.effort, waiting_for: null, failure: null,
+    })));
     await rewritten(tab, newer, async () => {
       check(room < 40 && (await evaluate(tab, stands)) === `${lines.at(-1)[0]} true`, `${width}px: newer events do not push the line that has the focus out of the window (${room} px above its end)`);
       const shown = await evaluate(tab, `document.querySelectorAll("#events li").length`);
@@ -1072,7 +1075,7 @@ async function eventLines(tab, dir) {
     await press(tab, "ArrowDown");
     check((await evaluate(tab, stands)) === `${second[0]} true`, `${width}px: the arrow keys go along the lines of EVENTS (${lines.length})`);
     if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x${height}-events-line.png`));
-    await rewritten(tab, (s) => s.events.forEach((/** @type {any} */ event) => (event.label += " anew")), async () => {
+    await rewritten(tab, (s) => s.events.forEach((/** @type {any} */ event) => (event.name += " anew")), async () => {
       const text = await evaluate(tab, "document.activeElement.textContent");
       check((await evaluate(tab, stands)) === `${second[0]} true` && text.includes(" anew"), `${width}px: a line of EVENTS that is written anew keeps the focus (${text})`);
     });
@@ -1335,7 +1338,7 @@ function longest(s) {
   for (const agent of s.agents) if (agent.home_id === work?.id) agent.profile = LONG_LABEL;
   for (const account of s.account_usage) if (account.home_id === work?.id) account.profile = LONG_LABEL;
   for (const account of s.account_usage) for (const window of account.windows) if (window.scope !== null) window.scope = long("A model family with a long name ", 90);
-  for (const event of s.events) event.message = long("Something happened to a session with a long name. ", 300);
+  for (const event of s.events) event.name = long("A session with a long name ", 300);
   for (const helper of s.helpers) {
     helper.label = long("A helper process with a long label ", 120);
     helper.detail = long("what the helper does, at length; ", 240);
