@@ -701,19 +701,33 @@ fn bootstrap_search_is_bounded_deferred_by_the_startup_budget_and_retried() {
     assert_eq!(again.bytes_read(), 0);
 }
 
-/// A large result, many small records, a reply or a compaction can stand
-/// between the latest tool and the end of the file, which is all that the
-/// first read takes. A tool that came before is not the latest.
+/// The first read takes the end of the file, and the search behind it finds
+/// the tool on its way to the last compaction. A call from before that, or one
+/// that the compaction wrote again, is not known to be the latest.
 #[test]
-fn the_latest_tool_is_found_behind_the_sample() {
+fn the_latest_tool_is_found_behind_the_sample_or_is_missing() {
     let reply = call("reply", 4000, "synthetic", 9);
     let compaction = boundary(3500, 9_000);
-    for after in [
-        filler(3300, 70_000),
-        filler(3300, 3000).repeat(30),
-        filler(3300, 70_000) + &reply,
-        filler(3300, 70_000) + &compaction + &reply,
-        filler(3300, 70_000) + &compaction + &filler(3600, 70_000) + &reply,
+    let replay = tool_call("a", 3100, "Read");
+    let old = compaction.clone() + &replay;
+    let long = filler(3600, 70_000);
+    for (after, latest) in [
+        (long.clone(), Some("Bash")),
+        (filler(3600, 3000).repeat(30), Some("Bash")),
+        (long.clone() + &reply, Some("Bash")),
+        (
+            compaction.clone() + &tool_call("c", 3550, "Grep") + &long,
+            Some("Grep"),
+        ),
+        (long.clone() + &compaction + &reply, None),
+        (compaction.clone() + &long + &reply, None),
+        (old.clone() + &long, None),
+        (old.clone() + &long + &reply, None),
+        (
+            compaction.clone() + &filler(3600, 40_000) + &replay + &filler(3600, 40_000),
+            None,
+        ),
+        (long.clone() + &old + &reply, None),
     ] {
         let f = Fixture::new();
         let path = transcript(
@@ -725,16 +739,53 @@ fn the_latest_tool_is_found_behind_the_sample() {
         let mut tool = || {
             let mut out = ProviderResult::default();
             stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-            stream.data().last_tool
+            let noted = out
+                .diagnostics
+                .iter()
+                .any(|note| note.message == TOOL_MISSING);
+            (stream.data().last_tool, noted)
         };
-        assert_eq!(tool().as_deref(), Some("Bash"), "{}", after.len());
-        append(&path, &tool_call("c", 4100, "Edit"));
-        assert_eq!(tool().as_deref(), Some("Edit"), "{}", after.len());
+        let place = after.len();
+        assert_eq!(
+            tool(),
+            (latest.map(str::to_owned), latest.is_none()),
+            "{place}"
+        );
+        append(&path, &tool_call("d", 4100, "Edit"));
+        assert_eq!(tool(), (Some("Edit".to_owned()), false), "{place}");
     }
 }
 
+/// Where only the tool is missing, no history is read for it.
+#[test]
+fn a_missing_tool_costs_no_reading() {
+    let f = Fixture::new();
+    let path = transcript(
+        &f,
+        &[
+            tool_call("a", 3200, "Bash"),
+            filler(3250, 180_000),
+            boundary(3300, 9_000),
+            call("reply", 3500, "synthetic", 9),
+        ],
+    );
+    let mut stream = Stream::new(StreamKind::RootTranscript);
+    let mut startup = roomy_startup();
+    let mut out = ProviderResult::default();
+    stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
+    assert_eq!(startup.bytes_read(), 0);
+    assert_eq!(stream.data().last_tool, None);
+    assert_eq!(stream.data().usage.context_tokens, Some(1119));
+    let notes: Vec<_> = out
+        .diagnostics
+        .iter()
+        .map(|note| &note.message[..])
+        .collect();
+    assert_eq!(notes, [TOOL_MISSING]);
+}
+
 /// So is one that a later scan leaves out. Where it leaves out none, the
-/// one shown before is still the latest.
+/// one known before is still the latest.
 #[test]
 fn a_burst_hides_no_newer_tool() {
     for (between, latest) in [

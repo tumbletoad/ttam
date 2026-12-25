@@ -466,8 +466,9 @@ pub(super) struct Stream {
     /// without it, or more than the whole header allowance. Appends do not
     /// change that, so the file is not probed again until it is replaced.
     identity_unknown: bool,
-    /// A tool was read since the latest skip, and a message of a turn.
-    sampled_tool: bool,
+    /// What was skipped can have a later tool than the one held.
+    tool_hidden: bool,
+    /// A message of a turn was read since the latest skip.
     sampled_turn: bool,
     /// Newest compaction boundary in the observed range.
     compaction: Option<Reading>,
@@ -519,11 +520,14 @@ struct Staged {
     last_at: Option<u64>,
     context: Option<Reading>,
     model: Option<StagedModel>,
+    /// The latest tool, first that of the sample.
     tool: Option<(String, Option<u64>)>,
+    /// A call that can have a later one was passed.
+    passed_call: bool,
     /// Of the newest message of a turn, where that is an error.
     failure: Option<Failure>,
-    /// Why a record that can be such a message, or have the latest tool, was
-    /// not read.
+    /// Why a record that can be such a message, or the latest call, was not
+    /// read.
     lost: Option<&'static str>,
 }
 
@@ -531,13 +535,12 @@ struct Staged {
 struct Need {
     context: bool,
     model: bool,
-    tool: bool,
     turn: bool,
 }
 
 impl Need {
     fn any(&self) -> bool {
-        self.context || self.model || self.tool || self.turn
+        self.context || self.model || self.turn
     }
 }
 
@@ -558,6 +561,8 @@ struct Reading {
 
 const RECORD_OVERSIZED: &str = "oversized stream record skipped; coverage is partial";
 const RECORD_INVALID: &str = "transcript record schema/JSON is invalid";
+const TOOL_MISSING: &str =
+    "The latest tool of a session can be missing: its call is not in the part that TTAM read.";
 
 const CONTEXT_COMPACTION: &str =
     "compact boundary postTokens (Claude Code's post-compaction count)";
@@ -590,7 +595,7 @@ impl Stream {
             message_order: 0,
             identity_unknown_len: None,
             identity_unknown: false,
-            sampled_tool: false,
+            tool_hidden: false,
             sampled_turn: false,
             compaction: None,
             bootstrap: None,
@@ -680,7 +685,7 @@ impl Stream {
         self.message_order = 0;
         self.identity_unknown_len = None;
         self.identity_unknown = false;
-        self.sampled_tool = false;
+        self.tool_hidden = false;
         self.sampled_turn = false;
         self.compaction = None;
         self.bootstrap = None;
@@ -714,7 +719,7 @@ impl Stream {
         self.message_order = self.message_order.saturating_add(1);
         self.search_order = self.message_order;
         self.bootstrap_from = Some(start);
-        self.sampled_tool = false;
+        self.tool_hidden = true;
         self.sampled_turn = false;
         self.state.failure = None;
     }
@@ -1044,11 +1049,7 @@ impl Stream {
                         // The cut fell inside this record. Let the backwards
                         // search read it whole instead of losing it. One that
                         // was done before the record had an end is due again.
-                        if self.bootstrap_from.is_some() {
-                            self.bootstrap_from = Some(newline + 1);
-                        } else {
-                            self.skip_history(cut, newline + 1);
-                        }
+                        self.skip_history(cut, newline + 1);
                     } else if !self.skipping && !self.partial.is_empty() {
                         let line = std::mem::take(&mut self.partial);
                         let is_new = self.baseline_end.is_some_and(|end| record_start >= end);
@@ -1087,18 +1088,19 @@ impl Stream {
     }
 
     /// Bounded backwards search from `before` for what the sample does not
-    /// tell. The latest tool and the error that ended the latest turn are of
-    /// the last records that can have them. The current context and the model
-    /// are each the newest reading by timestamp, then file order: preserved
-    /// history re-appended after a compaction keeps its old timestamps, so
-    /// the physically last call is not necessarily current. The
-    /// search for context ends at the first compaction boundary, because
-    /// everything before a boundary is older than it; the search for a model
-    /// ends at one newer than the marked model. In a child's transcript it
-    /// also finds when the child was last at work: the newest time of the
+    /// tell. The error that ended the latest turn is of the last message. The
+    /// current context and the model are each the newest reading by timestamp,
+    /// then file order: preserved history re-appended after a compaction keeps
+    /// its old timestamps, so the physically last call is not necessarily
+    /// current. The search for context ends at the first compaction boundary,
+    /// because everything before a boundary is older than it; the search for a
+    /// model ends at one newer than the marked model. In a child's transcript
+    /// it also finds when the child was last at work: the newest time of the
     /// first dated record it meets and of the calls and compactions behind
-    /// that. What it finds counts only once it completes. An interrupted or
-    /// deferred search retries from the start on the next cycle.
+    /// that. It reads no further for the latest tool, which stays unknown where
+    /// none of what it read is known to have it. What it finds counts only once
+    /// it completes. An interrupted or deferred search retries from the start
+    /// on the next cycle.
     fn bootstrap_search(
         &mut self,
         file: &mut (impl Read + Seek),
@@ -1110,10 +1112,12 @@ impl Stream {
         let mut need = Need {
             context: !(has_context && self.sampled_boundary()),
             model: !self.model_current(),
-            tool: !self.sampled_tool,
             turn: !self.sampled_turn && matches!(self.kind, StreamKind::RootTranscript),
         };
         if !need.any() {
+            if self.tool_hidden {
+                warn(out, TOOL_MISSING);
+            }
             return true;
         }
         let mut floor = before.saturating_sub(BOOTSTRAP_SEARCH_BYTES);
@@ -1138,6 +1142,10 @@ impl Stream {
         // complete sample has it.
         let dates = !boundary_only && matches!(self.kind, StreamKind::Transcript);
         let mut staged = Staged::default();
+        if !self.tool_hidden {
+            let tool = self.state.last_tool.clone();
+            staged.tool = tool.map(|tool| (tool, self.state.tool_at));
+        }
         // The start of the oldest line examined: every record from here to
         // `before` has been examined, but for one with no end yet.
         let mut examined = before;
@@ -1196,7 +1204,7 @@ impl Stream {
                 } else if need.turn || dates && staged.last_at.is_none() {
                     serde_json::from_slice(line).ok()
                 } else {
-                    TranscriptRecord::bootstrap(line, boundary_only, need.tool)
+                    TranscriptRecord::bootstrap(line, boundary_only, staged.tool.is_none())
                 };
                 if let Some(record) = record {
                     if !self.of_another(&record) {
@@ -1204,12 +1212,10 @@ impl Stream {
                     }
                     continue;
                 }
-                // One that is not read can have the latest tool or be the
-                // last message, and then none before it is.
-                let tool = need.tool && calls_tool(line);
-                if tool || need.turn {
-                    need.turn = false;
-                    need.tool &= !tool;
+                staged.passed_call |= has(line, TOOL_USE);
+                // It can be the last message, or the latest call.
+                let call = need.model && staged.model.is_none() && has(line, ASSISTANT);
+                if std::mem::take(&mut need.turn) || call {
                     staged.lost = Some(if long {
                         RECORD_OVERSIZED
                     } else {
@@ -1225,8 +1231,15 @@ impl Stream {
         if let Some(found) = staged.model {
             self.offer_model(found.model, found.effort, found.at, self.search_order);
         }
+        // Without one, the tool from before the skip is still the latest if no
+        // call was skipped.
+        self.tool_hidden =
+            staged.tool.is_none() && (staged.passed_call || examined > self.skip_covers);
         if let Some((tool, at)) = staged.tool {
             self.offer_tool(tool, at);
+        }
+        if self.tool_hidden {
+            warn(out, TOOL_MISSING);
         }
         if !self.sampled_turn {
             self.state.replied |= staged.failure.is_some();
@@ -1267,6 +1280,7 @@ impl Stream {
         }
         if need.turn && record.of_a_turn() {
             need.turn = false;
+            staged.last_at = staged.last_at.max(at);
             staged.failure = record.failure().map(|kind| Failure { kind, at });
         }
         if record.unrelated(self.kind) {
@@ -1284,6 +1298,11 @@ impl Stream {
                     },
                 );
                 need.context = false;
+                // A compaction writes old calls again behind it.
+                if staged.tool.as_ref().is_some_and(|tool| tool.1 < at) {
+                    staged.tool = None;
+                    staged.passed_call = true;
+                }
             }
             return;
         }
@@ -1293,11 +1312,16 @@ impl Stream {
         let Some(message) = record.message else {
             return;
         };
-        if need.tool
+        if staged.tool.is_none()
             && let Some(tool) = message.content.last_tool
         {
-            need.tool = false;
-            staged.tool = Some((tool, at));
+            // Only a compaction or the end of the search tells whether it is
+            // an old call.
+            if need.context && !staged.passed_call {
+                staged.tool = Some((tool, at));
+            } else {
+                staged.passed_call = true;
+            }
         }
         if let Some(model) = message.model {
             if staged.model.as_ref().is_none_or(|old| at > old.at) {
@@ -1552,8 +1576,11 @@ impl Stream {
                 if let Some(model) = message.model {
                     self.offer_model(model, message.effort.or(record.effort), at, order);
                 }
-                if let Some(tool) = message.content.last_tool {
-                    self.sampled_tool = true;
+                let compacted = self.compaction.as_ref().and_then(|c| c.at);
+                if let Some(tool) = message.content.last_tool
+                    && at >= compacted
+                {
+                    self.tool_hidden = false;
                     self.offer_tool(tool, at);
                 }
                 let (Some(id), Some(counts)) = (message.id, message.usage) else {
@@ -1664,6 +1691,10 @@ impl Stream {
             data.usage.context_observed_at_ms = reading.at;
             data.usage.context_source = Some(reading.source.into());
         }
+        if self.tool_hidden {
+            data.last_tool = None;
+            data.tool_at = None;
+        }
         if !self.model_current() {
             data.model = None;
             data.effort = None;
@@ -1717,9 +1748,13 @@ struct CompactMetadata {
     #[serde(rename = "postTokens")]
     post_tokens: Option<serde_json::Value>,
 }
-/// Whether the record of `line` can call a tool.
-fn calls_tool(line: &[u8]) -> bool {
-    std::str::from_utf8(line).is_ok_and(|line| line.contains("\"tool_use\""))
+
+/// What the record of a call has, and that of one that uses a tool.
+const ASSISTANT: &str = "\"assistant\"";
+const TOOL_USE: &str = "\"tool_use\"";
+
+fn has(line: &[u8], what: &str) -> bool {
+    std::str::from_utf8(line).is_ok_and(|line| line.contains(what))
 }
 
 impl TranscriptRecord {
@@ -1729,13 +1764,11 @@ impl TranscriptRecord {
     }
 
     fn bootstrap(line: &[u8], boundary_only: bool, need_tool: bool) -> Option<Self> {
-        let tool = need_tool && calls_tool(line);
-        let line = std::str::from_utf8(line).ok()?;
-        let call = tool || !boundary_only && line.contains("\"assistant\"");
-        if !call && !line.contains("compact_boundary") {
+        let call = need_tool && has(line, TOOL_USE) || !boundary_only && has(line, ASSISTANT);
+        if !call && !has(line, "compact_boundary") {
             return None;
         }
-        let record: Self = serde_json::from_str(line).ok()?;
+        let record: Self = serde_json::from_slice(line).ok()?;
         (call || record.kind == "system").then_some(record)
     }
 

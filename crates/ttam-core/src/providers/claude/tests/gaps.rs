@@ -181,30 +181,53 @@ fn a_record_that_is_not_read_leaves_a_gap_behind_the_sample_too() {
     }
 }
 
+/// The context and the model are then those of the call before it.
+#[test]
+fn a_call_that_is_not_read_leaves_a_gap_also_before_a_later_message() {
+    let f = registered(Some(4000));
+    let mut call: serde_json::Value = serde_json::from_str(&answer("b", 3200, 2)).unwrap();
+    call["message"]["content"] = json!([{"type":"text","text":"x".repeat(1024 * 1024)}]);
+    let prompt = json!({"type":"user","timestamp":3400,"message":{"content":"next"}});
+    let records = [
+        answer("a", 3100, 1),
+        format!("{call}\n"),
+        filler(3300, 92_000),
+        format!("{prompt}\n"),
+    ];
+    transcript(&f, &records);
+    let result = f.collect(&mut ClaudeCollector::new());
+    assert_eq!(result.agents[0].usage.context_tokens, Some(1111));
+    assert_eq!(
+        gaps(&result),
+        ["oversized stream record skipped; coverage is partial"]
+    );
+}
+
 /// The latest tool call can be one that TTAM cannot read, also where a reply
 /// came after it.
 #[test]
 fn a_tool_from_before_a_call_that_is_not_read_is_not_the_latest() {
     let write = tool_call("b", 3200, "Write");
-    let long = "x".repeat(1024 * 1024);
-    for (unread, gap) in [
-        (
-            write.replace("{}", &format!("{{\"content\":\"{long}\"}}")),
-            "oversized stream record skipped; coverage is partial",
-        ),
-        (
-            write.replace("{}", "{"),
-            "transcript record schema/JSON is invalid",
-        ),
+    let long = |size| write.replace("{}", &format!("{{\"content\":\"{}\"}}", "x".repeat(size)));
+    let missing =
+        "The latest tool of a session can be missing: its call is not in the part that TTAM read.";
+    for (latest, size, tool) in [
+        (long(900_000), 300, Some("Write")),
+        (long(900_000), 92_000, Some("Write")),
+        (long(1024 * 1024), 300, None),
+        (long(1024 * 1024), 92_000, None),
+        (write.replace("{}", "{"), 92_000, None),
     ] {
         let f = registered(Some(4000));
         let read = tool_call("a", 3100, "Read");
-        let records = [read, unread, answer("c", 3300, 1), filler(3400, 92_000)];
+        let records = [read, latest, answer("c", 3300, 1), filler(3400, size)];
         transcript(&f, &records);
         let result = f.collect(&mut ClaudeCollector::new());
-        assert_eq!(gaps(&result), [gap]);
-        assert_eq!(result.agents[0].last_tool, None, "{gap}");
-        assert_eq!(result.agents[0].usage.context_tokens, Some(1111));
+        let row = &result.agents[0];
+        assert_eq!(row.last_tool.as_deref(), tool, "{size}");
+        assert_eq!(row.usage.context_tokens, Some(1111));
+        let said = Vec::from_iter(tool.is_none().then_some(missing));
+        assert_eq!(gaps(&result), said, "{size}");
     }
 }
 
@@ -222,13 +245,19 @@ fn a_state_without_a_time_leaves_a_gap() {
         (error, Some(3300), "", ""),
     ] {
         let f = registered(None);
-        transcript(&f, &[answer("first", 3200, 1), last]);
+        let undated = filler(0, 92_000).replace("\"timestamp\":0,", "");
+        transcript(&f, &[answer("first", 3200, 1), last, undated]);
         let result = f.collect(&mut ClaudeCollector::new());
         let row = &result.agents[0];
         assert_eq!(row.activity_since_ms, since);
+        assert_eq!(row.last_activity_ms, since.or(Some(3200)));
         let said = |text: &'static str| Vec::from_iter((!text.is_empty()).then_some(text));
         assert_eq!(gaps(&result), said(gap));
-        assert_eq!(row.notes, said(note));
+        let notes = row
+            .notes
+            .iter()
+            .filter(|note| note.contains("registration"));
+        assert_eq!(Vec::from_iter(notes), said(note));
     }
 }
 

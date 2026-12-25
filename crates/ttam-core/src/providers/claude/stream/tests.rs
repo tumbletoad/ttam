@@ -576,8 +576,8 @@ fn a_small_first_read_can_defer_the_date_without_counting_a_copy() {
 }
 
 #[test]
-fn a_child_tool_is_found_in_and_behind_the_opening_sample_even_after_compaction() {
-    for tail in [43_000, 53_000] {
+fn child_tools_stay_inside_the_opening_sample_window_even_after_compaction() {
+    for (tail, expected) in [(43_000, Some("Read")), (53_000, None)] {
         let f = Fixture::new();
         f.native("child", None, 2000, false);
         let path = f.session.join("subagents/agent-child.jsonl");
@@ -595,7 +595,7 @@ fn a_child_tool_is_found_in_and_behind_the_opening_sample_even_after_compaction(
             ..Budget::default()
         };
         stream.update_scoped(&path, &mut budget, &mut roomy_startup(), &mut out);
-        assert_eq!(stream.data().last_tool.as_deref(), Some("Read"), "{tail}");
+        assert_eq!(stream.data().last_tool.as_deref(), expected, "tail {tail}");
         assert_eq!(stream.data().last_at, Some(7000));
         assert_eq!(stream.data().usage.context_tokens, Some(1410));
     }
