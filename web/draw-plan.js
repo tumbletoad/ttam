@@ -112,23 +112,35 @@ export function drawPlan({ focused, keeping, element, span, around, holding }, a
     }
     const focus = focused();
     fill(children);
-    if (focus !== focused()) {
-      // A new reading can join two homes into one block or split it in two.
-      // Keep the focus with a home, even when the block's key has changed.
-      const was = [...blocks].find(([, block]) => block.head === focus);
-      if (was) {
-        const [key, { homes }] = was;
-        const same = pane.blocks.find((block) => block.homes.some((id) => homes.includes(id)));
-        const target = same?.key ?? goOn(key, [...blocks.keys()], [...next.keys()]);
-        if (target !== null) next.get(target)?.head.focus({ preventScroll: true });
-      }
-    }
+    const back = focus === focused() ? null : remember(focus);
     blocks = next;
+    back?.()?.focus({ preventScroll: true });
   }
 
-  /** @param {Text["plan"]} pane @param {ReadonlySet<string>} open */
-  return (pane, open) => {
-    setHidden(at.planPane, pane === null);
-    if (pane !== null) writeBlocks(pane, open);
+  /** A reading can join two homes into one block or split it in two.
+   * Keep the keyboard with a home, even when the block's key has changed.
+   * @param {Element | null} focus
+   */
+  function remember(focus) {
+    const was = [...blocks].find(([, block]) => block.head === focus);
+    if (!was) return null;
+    const [key, { homes }] = was;
+    const before = [...blocks.keys()];
+    return () => {
+      for (const block of blocks.values()) {
+        if (block.homes.some((id) => homes.includes(id))) return block.head;
+      }
+      const target = goOn(key, before, [...blocks.keys()]);
+      return target === null ? null : blocks.get(target)?.head;
+    };
+  }
+
+  return {
+    remember,
+    /** @param {Text["plan"]} pane @param {ReadonlySet<string>} open */
+    show(pane, open) {
+      setHidden(at.planPane, pane === null);
+      if (pane !== null) writeBlocks(pane, open);
+    },
   };
 }

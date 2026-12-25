@@ -592,6 +592,15 @@ async function openBlock(tab, dir) {
   check((await evaluate(tab, `${tapped}.querySelector(".b-details") !== null`)) === true, "and a tap on its details leaves it open");
   await click(tab, "#plan .block:nth-child(2) .b-head");
   check((await evaluate(tab, `${tapped}.querySelector(".b-head").getAttribute("aria-expanded") + " " + (${tapped}.querySelector(".b-details") !== null)`)) === "false false", "and a tap on its head closes it");
+
+  const next = await evaluate(tab, `document.querySelectorAll("#plan .b-names")[2].textContent`);
+  await evaluate(tab, `${tapped}.querySelector(".b-head").focus()`);
+  await press(tab, "?");
+  await rewritten(tab, (s) => s.account_usage.splice(1, 1), async () => {
+    await press(tab, "?");
+    const back = await evaluate(tab, `document.activeElement.querySelector(".b-names")?.textContent ?? null`);
+    check(next && back === next, "HELP returns to the next PLAN account when the second one is gone");
+  });
   await tab.send("Emulation.clearDeviceMetricsOverride");
 }
 
@@ -1003,6 +1012,35 @@ async function linesByKey(tab, dir) {
   }, async () => {
     check(Math.abs((await evaluate(tab, title)) - top) <= 1, "a growing TIMELINE keeps its title in place");
   });
+
+  // While HELP is open the line below it may be replaced, removed or hidden.
+  await resize(tab, 320, 640);
+  await evaluate(tab, 'document.getElementById("timeline-head").focus()');
+  await press(tab, "End");
+  const [line, row] = await evaluate(tab, "[document.activeElement.id, document.activeElement.dataset.row]");
+  await press(tab, "?");
+  await rewritten(tab, (s) => s.agents.forEach((/** @type {any} */ a) => (a.name += " anew")), async () => {
+    await press(tab, "Escape");
+    check(row && same(await evaluate(tab, stands), [line, true]), "Escape returns from HELP to a renamed TIMELINE line");
+  });
+  await press(tab, "?");
+  await rewritten(tab, (s) => (s.agents = s.agents.filter((/** @type {any} */ a) => a.row_id !== row)), async () => {
+    await press(tab, "?");
+    check(same(await evaluate(tab, stands), ["timeline-head", true]), "? returns to the TIMELINE title when just that line is gone");
+  });
+  await evaluate(tab, 'document.getElementById("timeline-head").focus()');
+  await press(tab, "?");
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    await press(tab, "Escape");
+    check(same(await evaluate(tab, stands), ["filter", true]), "Escape returns from HELP to the filter when TIMELINE is gone");
+  });
+  await evaluate(tab, 'document.getElementById("timeline-head").focus(); window.scrollTo(0, 0)');
+  await press(tab, "?");
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    await press(tab, "?");
+    check(await evaluate(tab, 'document.activeElement.id === "filter" && scrollY === 0'), "? returns to the reader's place above the missing pane");
+  });
+  await resize(tab, 1440, 900);
   await evaluate(tab, 'document.getElementById("timeline-details").open = false');
 }
 
@@ -1052,10 +1090,24 @@ async function eventLines(tab, dir) {
     await press(tab, "Escape");
     const ended = await evaluate(tab, `[...document.querySelectorAll("#events li")].filter((line) => line.textContent.endsWith(" ended")).every((line) => line.querySelector("button") === null)`);
     check(ended, `${width}px: an event of a session that ended leads nowhere`);
+    if (width === 390) {
+      await evaluate(tab, `document.getElementById(${JSON.stringify(second[0])}).focus()`);
+      await press(tab, "?");
+      await rewritten(tab, gone, async () => {
+        await press(tab, "Escape");
+        check((await evaluate(tab, stands)) === `${next[0]} true`, "HELP returns to the next EVENTS link when just the focused link is gone");
+      });
+    }
   }
   await evaluate(tab, 'document.querySelector("#events .leads").focus()');
   await rewritten(tab, (s) => (s.agents = []), async () => {
     check((await evaluate(tab, stands)) === "filter true", "the filter takes the focus when the last link leaves EVENTS");
+  });
+  await evaluate(tab, 'document.querySelector("#events .leads").focus()');
+  await press(tab, "?");
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    await press(tab, "?");
+    check((await evaluate(tab, stands)) === "filter true", "HELP returns to the filter when no EVENTS link remains");
   });
 }
 
