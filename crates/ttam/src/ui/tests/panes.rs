@@ -504,6 +504,7 @@ fn the_process_graph_grows_only_after_every_process_fits() {
 fn timeline_preserves_plan_and_shows_overlap_above_an_open_panel() {
     let s = demo();
     let mut state = UiState::new();
+    state.timeline = Some(true);
     let dashboard = text(&render(&s, &mut state, 160, 40));
     assert!(
         dashboard.contains("╭ PLAN") && dashboard.contains("peak 5"),
@@ -719,6 +720,7 @@ fn pane_toggles_show_and_hide_each_pane_and_gaps_stay_marked() {
 fn hiding_a_pane_that_is_not_on_screen_says_so() {
     let s = demo();
     let mut state = UiState::new();
+    state.timeline = Some(true);
     // At 100x16 EVENTS is on but has no room.
     let t = text(&render(&s, &mut state, 100, 16));
     assert!(!t.contains("EVENTS"), "{t}");

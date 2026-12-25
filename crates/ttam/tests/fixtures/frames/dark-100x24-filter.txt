@@ -1,19 +1,19 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
  ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
- │ last hour · 5 sessions worked 53m · waited ? · wrote 8.7k                                      │ 
- │ 1+ working 41m · 2+ at once 12m · peak 2                    ▆▆▆▃▃▃▁▃▃▃▃▃▁▃▆▆                   │ 
- │ STATE           AGENT                   CONTEXT      LAST   60m          now   WORKED   WAITED │ 
- │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │ STATE           AGENT                       MODEL               CONTEXT      LAST ACTIVITY     │ 
+ │ filter "gpt" · 6 of 17 · Esc clears               t timeline   W pauses   P projects   U usage │ 
  │ ▍CODEX · codex-work   4 sessions        week  71% 4d     ○ cached 3h00   host 7700 · 3 threads │ 
- │ ? unknown       Old migration plan          —          1d   ????????????????        ?        ? │ 
- │ ○ idle          Debug Bluetooth pair…     50k  12%   3h57   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
- │ ⠹ working  9m   API documentation        121k  30%     2s   ▁▆▆▆▁▆▁▆▆▆▆▆▁▁▆▆      39m        0 │ 
- │ ⠦ working  5m   └─ explorer · Map en…     33k   8%     4s                 ▆▆       5m        0 │ 
- │ ❯ shell    3m   Release checklist        372k  93%     1s                 ▆❯       4m        0 │ 
- │                                                                                                │ 
+ │ ? unknown       Old migration plan          gpt-6.1-sol·high        —          1d              │ 
+ │ ○ idle          Debug Bluetooth pairing     gpt-6.1-sol·xhigh     50k  12%   3h57  shell       │ 
+ │ ⠹ working  9m   API documentation           gpt-6.1-sol·high     121k  30%     2s  edit        │ 
+ │ ⠦ working  5m   └─ explorer · Map endpoi…   gpt-6.1-sol·med       33k   8%     4s  shell       │ 
+ │ ❯ shell    3m   Release checklist           gpt-6.1-sol·med      372k  93%     1s  shell       │ 
  │ ▍CODEX · codex-personal   1 session   ✗ week 100% 5d15h  ● 1m                                  │ 
- │ ✗ failed        Garden planner            80k    ?    50m   ▆▆▆✗✗✗✗✗✗✗✗✗✗✗✗✗      10m        0 │ 
- │ filter "gpt" · 6 of 17 · Esc clears                       t hide timeline   W pauses   U usage │ 
+ │ ✗ failed        Garden planner              gpt-6.1·med           80k    ?    50m  usage limit │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │   3m  ▲  Antigravity  gemini-4-flash  Review the cache eviction started                        │ 
+ │   4m  ▲  Claude       haiku-5.5·low   scan fixtures             started              E 21 more │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ RESOURCES ─────────────────────────────────────────────────────────────────────────────────────╮ 
  │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G                            R open  1–2 of 15 ↓ │ 

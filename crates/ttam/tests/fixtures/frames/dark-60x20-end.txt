@@ -1,20 +1,20 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
  ╭ AGENTS ────────────────────────────────────────────────╮ 
- │ work 3h18 · wait 50m    ▁█▄▄█▄▄█▁▄▄▄                   │ 
- │ 2+ working 1h · peak 5  ████████████                   │ 
- │     AGENT               60m      now   WORKED   WAITED │ 
+ │ STATE           AGENT                CONTEXT      LAST │ 
+ │      t timeline   W pauses   P projects  15–21 of 21 ↑ │ 
+ │ ▍CODEX · codex-work           week  71%  ○ 3h00        │ 
+ │ ❯ shell    3m   Release checklist     372k  93%     1s │ 
  │ ▍CODEX · codex-personal     ✗ week 100%  ● 1m          │ 
- │ ✗   Garden planner      ▆▆✗✗✗✗✗✗✗✗✗✗      10m        0 │ 
+ │ ✗ failed        Garden planner         80k    ?    50m │ 
  │ ▍ANTIGRAVITY              wk·Gemi…  30%  ● 0m          │ 
- │ ○   Fix the flaky up…   ▁▆▆▆▆▁▆▆▁▆▆▁      37m        0 │ 
- │ ⠸   Port the tile ca…   ▁▆▆▁▆▆▆▆▁▆▁▆      38m        0 │ 
- │›⠧   └─ Reviewer · Re…              ▆       3m        0 │ 
- │                                                        │ 
- │    t hide timeline   W pauses   U usage  16–21 of 21 ↑ │ 
+ │ ○ idle          Fix the flaky upl…     58k    ?     6m │ 
+ │ ⠸ working  4m   Port the tile cac…     96k    ?    12s │ 
+ │›⠧ working  3m   └─ Review the cac…     32k    ?     2s │ 
  ╰────────────────────────────────────────────────────────╯ 
  ╭ RESOURCES ─────────────────────────────────────────────╮ 
- │ 10 hosts, 5 helpers · CPU 38.6% · MEM 3.1G   1 of 15 ↓ │ 
+ │ 10 hosts, 5 helpers                R open  1–2 of 15 ↓ │ 
  │   CPU↓ SHARE   MEM   RECENT CPU   PID PROCESS          │ 
  │  23.4%   61%  412M ▂▂▃▆▅▄▆█▆▅▄▅ 41230 ttam-ui          │ 
+ │   6.8%   18%  220M      ▁▂▃▂▂▂▂  7801 API documentat…  │ 
  ╰────────────────────────────────────────────────────────╯ 
    q  quit   ?  help  DETAILS does not fit · Enter opens it 

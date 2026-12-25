@@ -1,19 +1,19 @@
   ◆    agents 30    working 0    idle 30    subagents 0    │    cpu 6.0%    mem 3.5G    ● 08:30:00  
  ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
- │ last hour · 30 sessions worked 3h20 · waited 16m                      ▄██▃             U usage │ 
- │ 1+ working 29m · 2+ at once 25m30s · peak 14                ▁▁▁▁▁▁▁▁▂▆█████▄                   │ 
- │ STATE           AGENT                   CONTEXT      LAST   60m          now   WORKED   WAITED │ 
+ │ STATE           AGENT                    MODEL           CONTEXT            LAST               │ 
+ │                                    t timeline   W pauses   P projects   U usage  24–31 of 31 ↑ │ 
  │ ▍CLAUDE CODE   30 sessions   week  36% 2d18h  ● 0m                                             │ 
- │ ○ idle          session-21               646k  65%     4m                ▆▆▁    4m30s        0 │ 
- │ ○ idle          session-22               646k  65%     4m                ◆▆▁       3m       1m │ 
- │ ○ idle          session-23               646k  65%     3m                 ▆▁    3m30s        0 │ 
- │ ○ idle          session-24               646k  65%     3m                 ▆▁       3m        0 │ 
- │ ○ idle          session-25               646k  65%     2m                 ▆▁    2m30s        0 │ 
- │ ○ idle          session-26               646k  65%     2m                 ▆▁       2m        0 │ 
- │ ○ idle          session-27               646k  65%     1m                  ▁    1m30s        0 │ 
- │ ○ idle          session-28               646k  65%     1m                  ▁       1m        0 │ 
- │›○ idle          session-29               646k  65%    30s                  ▁      30s        0 │ 
- │ ▆ working   ◆ waiting   ▁ idle   blank: no history   t hide timeline   W pauses  23–31 of 31 ↑ │ 
+ │ ○ idle          session-22               opus-5.5·high   ━━━━━  646k  65%     4m  Bash         │ 
+ │ ○ idle          session-23               opus-5.5·high   ━━━━━  646k  65%     3m  Bash         │ 
+ │ ○ idle          session-24               opus-5.5·high   ━━━━━  646k  65%     3m  Bash         │ 
+ │ ○ idle          session-25               opus-5.5·high   ━━━━━  646k  65%     2m  Bash         │ 
+ │ ○ idle          session-26               opus-5.5·high   ━━━━━  646k  65%     2m  Bash         │ 
+ │ ○ idle          session-27               opus-5.5·high   ━━━━━  646k  65%     1m  Bash         │ 
+ │ ○ idle          session-28               opus-5.5·high   ━━━━━  646k  65%     1m  Bash         │ 
+ │›○ idle          session-29               opus-5.5·high   ━━━━━  646k  65%    30s  Bash         │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │   1m  ▲  Claude  opus-5.5·high  session-29 started                                   E 43 more │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ RESOURCES ─────────────────────────────────────────────────────────────────────────────────────╮ 
  │ all 30 hosts + 5 helpers · CPU 6.0% · MEM 4.1G                             R open  1–2 of 35 ↓ │ 

@@ -170,7 +170,7 @@ pub(super) fn draw_table(
     };
     let width = usize::from(inner.width);
     let spacing = state.layout.spacing.into();
-    let plan = if state.timeline && view.agent_rows > 0 {
+    let plan = if state.shows_timeline() && view.agent_rows > 0 {
         // The border's own two cells, and the two beside it.
         let borderless = if bordered { 0 } else { 4 };
         timeline::plan_with_hour(view, ctx, width, borderless, spacing)
@@ -414,7 +414,7 @@ impl Table<'_> {
             let keys = [
                 (
                     "t",
-                    if state.timeline && room >= width_of(&left) + tw("t hide timeline") {
+                    if state.shows_timeline() && room >= width_of(&left) + tw("t hide timeline") {
                         "hide timeline"
                     } else {
                         "timeline"
@@ -422,7 +422,7 @@ impl Table<'_> {
                     true,
                 ),
                 ("W", "pauses", true),
-                ("P", "projects", !state.timeline),
+                ("P", "projects", !state.shows_timeline()),
                 (
                     "U",
                     "usage",
@@ -786,7 +786,10 @@ pub(super) fn cell(
                 t.s(Role::Text)
             };
             let (kind, name) = kind_and_name(agent, row.depth);
-            if let Some(kind) = kind {
+            // Leave enough of a child's name to tell siblings apart.
+            if let Some(kind) = kind
+                && tw(&prefix) + tw(&kind) + 3 + tw(&name).min(8) <= width
+            {
                 segs.push(seg(kind, t.s(t.provider_detail(agent.provider))));
                 segs.push(seg(" · ", t.s(Role::Dim)));
             }
@@ -839,11 +842,17 @@ pub(super) fn cell(
                 let effort = short_effort(agent.effort.as_deref());
                 let role = if stopped { Role::Dim } else { Role::Accent };
                 let mut segs = vec![seg(short.clone(), t.s(role))];
-                if let Some(effort) = effort
-                    && tw(&short) + 1 + tw(&effort) <= width
-                {
-                    segs.push(seg("·", t.s(Role::Dim)));
-                    segs.push(seg(effort, t.s(role)));
+                if let Some(effort) = effort {
+                    let room = width.saturating_sub(tw(&short) + 1);
+                    let label = if effort == "persistent" && room < tw(&effort) {
+                        "pers."
+                    } else {
+                        &effort
+                    };
+                    if tw(label) <= room {
+                        segs.push(seg("·", t.s(Role::Dim)));
+                        segs.push(seg(label, t.s(role)));
+                    }
                 }
                 (segs, Align::Left)
             }

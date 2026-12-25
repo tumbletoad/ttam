@@ -115,10 +115,11 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
   usage and children. The other rows show `↳ shared PID`, then `↳ PID` as CONTEXT narrows.
   If the whole PID won't fit, they show `↳ shared`.
 
-On a narrow terminal columns go in this order: PID, UP, MEM, SURFACE, PROJECT, CPU and MODEL. Then
-CONTEXT drops its extra space for output and then its meter, and LAST ACTIVITY its tool or error. An
-output delta still fits beside `—`. AGENT narrows and finally CONTEXT, the state word with its time
-and LAST ACTIVITY go. Without CPU, MEM and PID a shared server's `host 7700 · 3 threads` stands only
+As the terminal narrows, AGENTS drops PID, UP, MEM, SURFACE, PROJECT and CPU first.
+CONTEXT loses the space for output and then its meter. LAST ACTIVITY loses its tool or error.
+An output delta still fits beside `—`. AGENT narrows before MODEL goes. Finally CONTEXT,
+the state word with its time and LAST ACTIVITY go. MODEL shows `pers.` for `persistent`
+when the full effort does not fit. Without CPU, MEM and PID a shared server's `host 7700 · 3 threads` stands only
 where the account's usage leaves room for it. What a column no longer shows stays in DETAILS. A long
 project path is cut in its middle and keeps its ends, as in `~/Projects/…/docs/reference`.
 
@@ -227,9 +228,10 @@ Missing data is unavailable, never zero.
 
 ### Timeline
 
-The session table starts with the timeline on. Each row shows the last hour of activity, time
-spent working and waiting for you, and output written. Press `t` to hide the timeline and make
-room for more columns. On the browser page the timeline is a pane of its own.
+The session table shows the timeline automatically from 180 columns. Narrower windows give
+that space to session details. Press `t` to show or hide the timeline at any width. Your choice
+lasts through resizes until you quit. Each row shows the last hour of activity, time spent
+working and waiting for you, and output written. On the browser page the timeline is a pane of its own.
 
 - **The strip** has the state that took most of each part. It begins where TTAM first saw the row,
   or where the provider dates the state it then had, and is blank before that. `?` counts as neither

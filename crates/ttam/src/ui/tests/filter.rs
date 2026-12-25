@@ -346,7 +346,7 @@ fn filtering_counts_and_selects_only_matches_while_showing_their_parents() {
         let buf = render(&s, &mut state, 100, 24);
         assert!(
             state.selected_id.as_deref() == Some("codex-work-api-explorer")
-                && selected_line(&buf).unwrap().contains("explorer"),
+                && selected_line(&buf).unwrap().contains("Map endpoints"),
             "{code:?}\n{}",
             text(&buf)
         );
@@ -386,7 +386,7 @@ fn filter_script_keeps_ancestors_and_escape_clears_without_quitting() {
     state.filter = "Map endpoints".into();
     let t = text(&render(&s, &mut state, 100, 40));
     assert!(
-        t.contains("API documentation") && t.contains("└─ explorer"),
+        t.contains("API documentation") && t.contains("└─ Map endpoints"),
         "{t}"
     );
     assert_eq!(key(&mut state, &s, KeyCode::Esc), InputResult::Changed);

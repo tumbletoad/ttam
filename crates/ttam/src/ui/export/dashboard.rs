@@ -22,6 +22,22 @@ pub(super) fn sizes_and_themes(out: &mut Vec<Scenario>, demo: &Snapshot) {
     ] {
         out.push(Scenario::new(format!("dark-{w}x{h}"), demo.clone(), w, h));
     }
+    let mut persistent = demo.clone();
+    let agent = persistent
+        .agents
+        .iter_mut()
+        .find(|a| a.name == "API documentation")
+        .unwrap();
+    agent.model = Some("gpt-6.3-astra".into());
+    agent.effort = Some("persistent".into());
+    for w in [80, 320] {
+        out.push(Scenario::new(
+            format!("dark-{w}x40-effort"),
+            persistent.clone(),
+            w,
+            40,
+        ));
+    }
     for palette in [Palette::Light, Palette::Ansi, Palette::Mono] {
         out.push(
             Scenario::new(

@@ -32,16 +32,71 @@ fn golden_frames_match() {
 }
 
 #[test]
-fn default_timeline_keeps_context_on_a_laptop_and_skips_empty_history() {
+fn automatic_timeline_yields_to_session_columns_until_the_user_chooses() {
+    let s = demo();
+    let mut state = UiState::new();
+    for width in [80, 100, 120, 160, 179, 180, 208, 100] {
+        let buf = render(&s, &mut state, width, 40);
+        let columns = header(&buf);
+        assert!(
+            columns.contains("MODEL") && columns.contains("CONTEXT"),
+            "{width}: {columns}"
+        );
+        assert_eq!(columns.contains("60m"), width >= 180, "{width}: {columns}");
+    }
+    for (enabled, widths) in [(true, [100, 200, 80]), (false, [80, 200, 100])] {
+        key(&mut state, &s, KeyCode::Char('t'));
+        for w in widths {
+            let frame = render(&s, &mut state, w, 30);
+            assert_eq!(header(&frame).contains("60m"), enabled, "{}", text(&frame));
+        }
+    }
+}
+
+#[test]
+fn model_effort_uses_spare_cells_without_costing_a_column() {
+    let mut s = demo();
+    for agent in &mut s.agents {
+        agent.model = Some("gpt-6.3-astra".into());
+        agent.effort = Some("persistent".into());
+    }
+    let mut short = s.clone();
+    for agent in &mut short.agents {
+        agent.effort = Some("xhigh".into());
+    }
+    for width in [80, 100, 120, 160, 180, 200, 240, 320] {
+        let frame = render(&s, &mut UiState::new(), width, 40);
+        let baseline = render(&short, &mut UiState::new(), width, 40);
+        let table = text(&frame);
+        assert_eq!(
+            header(&frame).split_whitespace().collect::<Vec<_>>(),
+            header(&baseline).split_whitespace().collect::<Vec<_>>(),
+            "{width}"
+        );
+        assert!(
+            table.contains("gpt-6.3-astra·pers.") || table.contains("gpt-6.3-astra·persistent"),
+            "{width}: {table}"
+        );
+        if width == 80 {
+            assert!(table.contains("gpt-6.3-astra·pers."), "{table}");
+        }
+        if width == 320 {
+            assert!(table.contains("gpt-6.3-astra·persistent"), "{table}");
+        }
+    }
+}
+
+#[test]
+fn default_table_keeps_model_and_context_on_a_laptop_and_skips_empty_history() {
     let frame = text(&render(&demo(), &mut UiState::new(), 100, 24));
     let header = frame.lines().find(|line| line.contains("STATE")).unwrap();
     assert!(
-        header.contains("CONTEXT") && header.contains("60m"),
+        header.contains("MODEL") && header.contains("CONTEXT") && !header.contains("60m"),
         "{frame}"
     );
     let mut empty = demo();
     empty.agents.clear();
-    let frame = text(&render(&empty, &mut UiState::new(), 100, 24));
+    let frame = text(&render(&empty, &mut UiState::new(), 200, 40));
     assert!(
         frame.contains("╭ AGENTS") && !frame.contains("WORKED"),
         "{frame}"
@@ -177,14 +232,14 @@ fn frame_matrix_meets_the_audit_row_and_column_targets() {
     let f = frame(100, 24);
     let t = text(&f);
     assert_eq!(visible_names(&f), 14, "100x24\n{t}");
-    for part in ["LAST", "CONTEXT", "Edit", "+12k", "week  36%"] {
+    for part in ["LAST", "CONTEXT", "Edit", "MODEL", "week  36%"] {
         assert!(t.contains(part), "100x24 lacks {part}\n{t}");
     }
 
     let f = frame(80, 24);
     let t = text(&f);
     assert_eq!(visible_names(&f), 14, "80x24\n{t}");
-    for part in ["Edit", "646k", "65%", "week  36%"] {
+    for part in ["MODEL", "646k", "65%", "week  36%"] {
         assert!(t.contains(part), "80x24 lacks {part}\n{t}");
     }
 
@@ -224,8 +279,8 @@ fn tree_connectors_reach_grandchildren_at_every_width() {
     for (w, h, grandchild) in [
         (200, 50, "│  └─ scout"),
         (120, 30, "   └─ scout"),
-        (60, 20, "   └─ scout"),
-        (40, 12, "   └─ scout"),
+        (60, 20, "   └─ scan"),
+        (40, 12, "   └─ scan"),
     ] {
         let mut state = UiState::without_timeline();
         state.shown.resources = false;
@@ -838,10 +893,10 @@ fn the_table_gives_up_width_in_shrink_order() {
                     ("SURFACE", has(Col::Surface)),
                     ("PROJECT", has(Col::Project)),
                     ("CPU", has(Col::Cpu)),
-                    ("MODEL", has(Col::Model)),
                     ("output delta", plan.ctx.delta),
                     ("context meter", plan.ctx.meter),
                     ("last tool", plan.tool),
+                    ("MODEL", has(Col::Model)),
                     ("CONTEXT", has(Col::Context)),
                     ("state word", plan.state != StateMode::Mark),
                     ("LAST", has(Col::Last)),
@@ -1043,8 +1098,8 @@ fn surface_is_dropped_after_pid_up_and_mem_and_before_project_and_agent() {
 }
 
 /// STATE's time costs no column its place, also with short tool names or
-/// none: each comes as soon as AGENT would have its 22 cells without the
-/// time, or beside UP and PID up to 28.
+/// none. MODEL can share a narrow table with a 16-cell name. Other
+/// columns wait for 22 cells, or beside UP and PID up to 28.
 #[test]
 fn a_states_time_takes_no_column_away() {
     let s = demo();
@@ -1072,7 +1127,8 @@ fn a_states_time_takes_no_column_away() {
                     22
                 };
                 assert!(
-                    plan.state.time() > 0 && (22..=most).contains(&names),
+                    plan.state.time() > 0
+                        && (if col == Col::Model { 16 } else { 22 }..=most).contains(&names),
                     "{filter:?} {col:?} at {inner}: {:?}",
                     plan.cols
                 );
@@ -1192,6 +1248,7 @@ fn open_lists_keep_the_agents_range_and_filter_beside_the_chart() {
     let s = demo();
     for key_code in ['E', 'W'] {
         let mut state = UiState::new();
+        state.timeline = Some(true);
         key(&mut state, &s, KeyCode::Char(key_code));
         for w in [80, 100, 120] {
             let frame = text(&render(&s, &mut state, w, 24));
@@ -1212,6 +1269,7 @@ fn open_lists_keep_the_agents_range_and_filter_beside_the_chart() {
 fn shortcuts_fit_beside_the_chart_when_the_legend_fills_up() {
     let s = demo();
     let mut state = UiState::new();
+    state.timeline = Some(true);
     for w in 80..=160 {
         let frame = text(&render(&s, &mut state, w, 24));
         assert!(
@@ -1220,7 +1278,7 @@ fn shortcuts_fit_beside_the_chart_when_the_legend_fills_up() {
         );
         assert!(frame.contains("W pauses"), "{frame}");
     }
-    state.timeline = false;
+    state.timeline = Some(false);
     let frame = text(&render(&s, &mut state, 160, 60));
     for hint in ["t timeline", "W pauses", "P projects"] {
         assert!(frame.contains(hint), "{frame}");
@@ -1684,7 +1742,7 @@ fn a_group_line_keeps_its_usage_in_a_wider_window() {
         let mut first = [None; 7];
         for width in 30..=130 {
             let mut state = UiState::new();
-            state.timeline = timeline;
+            state.timeline = Some(timeline);
             state.shown = crate::config::Panes {
                 plan: false,
                 resources: false,
@@ -1738,7 +1796,7 @@ fn a_groups_totals_take_nothing_from_its_line() {
         let mut first = None;
         for width in 110..=260 {
             let mut state = UiState::new();
-            state.timeline = true;
+            state.timeline = Some(true);
             state.filter = "codex".into();
             let frame = lines(&render(&s, &mut state, width, 40));
             let title = format!("CODEX · {}", &name[..10]);
@@ -1779,7 +1837,7 @@ fn a_groups_totals_leave_a_long_name_whole() {
         }
         let shown = (110..=180).filter(|&width| {
             let mut state = UiState::new();
-            state.timeline = true;
+            state.timeline = Some(true);
             state.filter = "garden".into();
             let frame = lines(&render(&s, &mut state, width, 30));
             let line = frame.iter().find(|line| line.contains("CODEX · codex-"));

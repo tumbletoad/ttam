@@ -240,11 +240,13 @@ pub fn scenarios() -> Vec<Scenario> {
     dashboard::providers(&mut out, now);
     dashboard::review_sizes(&mut out, &demo);
     dashboard::plan_limits(&mut out, &demo, now);
-    // Exercise the regular session columns alongside the default timeline.
+    // Exercise the regular session columns even on wide screens.
     let columns = out.len();
     dashboard::columns(&mut out, &demo, now);
     for scenario in &mut out[columns..] {
-        scenario.steps.insert(0, Step::Key(KeyCode::Char('t')));
+        if scenario.width >= UiState::TIMELINE_WIDTH {
+            scenario.steps.insert(0, Step::Key(KeyCode::Char('t')));
+        }
     }
     dashboard::spacing_and_panes(&mut out, &demo);
     dashboard::details_and_events(&mut out, &demo);

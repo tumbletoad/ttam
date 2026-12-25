@@ -13,13 +13,13 @@
  ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ last hour · 4 sessions worked 1h29 · waited 10m · wrote 25k                                  ▁▁                            │ 
  │ 1+ working 58m · 2+ at once 27m · peak 3                                  ▆▆▆▃▆▆▆▆▆▃▆▃▆▆▆▆▆▃▆██▆                           │ 
- │ STATE           AGENT                    CONTEXT            LAST          60m        30m     now   WORKED   WAITED   WROTE │ 
+ │ STATE           AGENT             MODEL               CONTEXT      LAST   60m        30m     now   WORKED   WAITED   WROTE │ 
  │ ▍CLAUDE CODE   1 session           week  36% 2d18h  ● 0m                                              46m      10m     16k │ 
- │›⠦ working 26m   ttam-ui                  ━━━━━  182k  18%     3s  Edit    ▆▆▆◆◆▆▁▆▆▆▆◆▆▆▆▆▆▆▆▆▆▆      46m      10m     16k │ 
+ │›⠦ working 26m   ttam-ui           opus-5.5·high        182k  18%     3s   ▆▆▆◆◆▆▁▆▆▆▆◆▆▆▆▆▆▆▆▆▆▆      46m      10m     16k │ 
  │ ▍CODEX · codex-work   3 sessions   week  71% 4d     ○ cached 3h00          host 7700 · 2 threads      43m        0    8.7k │ 
- │ ○ idle          Debug Bluetooth pairi…   ━━━━━   50k  12%   3h57  shell   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
- │ ⠹ working  9m   API documentation        ━━━━━  121k  30%     2s  edit    ▁▆▆▆▆▁▆▆▁▁▆▆▆▁▆▆▁▁▁▆▆▆      39m        0    8.7k │ 
- │ ❯ shell    3m   Release checklist        ━━━━━  372k  93%     1s  shell                      ▆▆❯       4m        0       — │ 
+ │ ○ idle          Debug Bluetoot…   gpt-6.1-sol·xhigh     50k  12%   3h57   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
+ │ ⠹ working  9m   API documentat…   gpt-6.1-sol·high     121k  30%     2s   ▁▆▆▆▆▁▆▆▁▁▆▆▆▁▆▆▁▁▁▆▆▆      39m        0    8.7k │ 
+ │ ❯ shell    3m   Release checkl…   gpt-6.1-sol·med      372k  93%     1s                      ▆▆❯       4m        0       — │ 
  │ ▆ working   ◆ waiting   ❯ shell   ▁ idle   blank: no history                                    t hide timeline   W pauses │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ DETAILS · ttam-ui ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 

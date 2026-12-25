@@ -767,6 +767,7 @@ fn a_long_pause_list_keeps_the_whole_screen_when_the_table_would_crowd_it_out() 
 fn a_wide_borderless_timeline_offers_pauses_beside_the_other_keys() {
     let s = demo();
     let mut state = UiState::new();
+    state.timeline = Some(true);
     // The extra shortcut must not cost the session count or another key.
     for width in [120, 160] {
         let frame = text(&render(&s, &mut state, width, 12));
@@ -783,6 +784,7 @@ fn a_wide_borderless_timeline_offers_pauses_beside_the_other_keys() {
 fn a_timeline_of_only_a_matching_child_still_offers_pauses() {
     let s = demo();
     let mut state = UiState::new();
+    state.timeline = Some(true);
     state.filter = "scout".into();
     for height in [12, 24] {
         let frame = text(&render(&s, &mut state, 160, height));
