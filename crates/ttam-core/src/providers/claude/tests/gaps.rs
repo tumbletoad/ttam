@@ -23,6 +23,15 @@ fn answer(id: &str, at: u64, input: u64) -> String {
     call(id, at, "synthetic-model", input)
 }
 
+fn prompt(at: u64) -> String {
+    let record = json!({"type":"user","timestamp":at,"message":{"content":"next"}});
+    format!("{record}\n")
+}
+
+const INVALID: &str = "transcript record schema/JSON is invalid";
+const OVERSIZED: &str = "oversized stream record skipped; coverage is partial";
+const TOOL_MISSING: &str = "The latest tool of a session can be missing.";
+
 /// It is idle since long ago, a process before it left a subagent at work, its
 /// transcript can be longer than TTAM reads at first, and it is read while
 /// half a record is written.
@@ -153,14 +162,8 @@ fn a_long_message_counts_once_it_is_whole() {
 fn a_record_that_is_not_read_leaves_a_gap_behind_the_sample_too() {
     let long = "x".repeat(1024 * 1024);
     for (unread, gap) in [
-        (
-            "{\"type\":\"user\",\"message\":7}\n".to_owned(),
-            "transcript record schema/JSON is invalid",
-        ),
-        (
-            filler(3350, long.len()),
-            "oversized stream record skipped; coverage is partial",
-        ),
+        ("{\"type\":\"user\",\"message\":7}\n".to_owned(), INVALID),
+        (filler(3350, long.len()), OVERSIZED),
     ] {
         let f = registered(Some(4000));
         let error = api_error(json!({"error":"server_error","timestamp":3300}));
@@ -184,23 +187,25 @@ fn a_record_that_is_not_read_leaves_a_gap_behind_the_sample_too() {
 /// The context and the model are then those of the call before it.
 #[test]
 fn a_call_that_is_not_read_leaves_a_gap_also_before_a_later_message() {
-    let f = registered(Some(4000));
-    let mut call: serde_json::Value = serde_json::from_str(&answer("b", 3200, 2)).unwrap();
-    call["message"]["content"] = json!([{"type":"text","text":"x".repeat(1024 * 1024)}]);
-    let prompt = json!({"type":"user","timestamp":3400,"message":{"content":"next"}});
-    let records = [
-        answer("a", 3100, 1),
-        format!("{call}\n"),
-        filler(3300, 92_000),
-        format!("{prompt}\n"),
-    ];
-    transcript(&f, &records);
-    let result = f.collect(&mut ClaudeCollector::new());
-    assert_eq!(result.agents[0].usage.context_tokens, Some(1111));
-    assert_eq!(
-        gaps(&result),
-        ["oversized stream record skipped; coverage is partial"]
-    );
+    let mut long: serde_json::Value = serde_json::from_str(&answer("b", 3200, 2)).unwrap();
+    long["message"]["content"] = json!([{"type":"text","text":"x".repeat(1024 * 1024)}]);
+    let cut_off = answer("b", 3200, 2)[..20].to_owned() + &prompt(3250);
+    for (call, said) in [
+        (format!("{long}\n"), vec![OVERSIZED]),
+        (cut_off, vec![TOOL_MISSING, INVALID]),
+    ] {
+        let f = registered(Some(4000));
+        let records = [
+            answer("a", 3100, 1),
+            call,
+            filler(3300, 92_000),
+            prompt(3400),
+        ];
+        transcript(&f, &records);
+        let result = f.collect(&mut ClaudeCollector::new());
+        assert_eq!(result.agents[0].usage.context_tokens, Some(1111));
+        assert_eq!(gaps(&result), said);
+    }
 }
 
 /// The latest tool call can be one that TTAM cannot read, also where a reply
@@ -209,10 +214,13 @@ fn a_call_that_is_not_read_leaves_a_gap_also_before_a_later_message() {
 fn a_tool_from_before_a_call_that_is_not_read_is_not_the_latest() {
     let write = tool_call("b", 3200, "Write");
     let long = |size| write.replace("{}", &format!("{{\"content\":\"{}\"}}", "x".repeat(size)));
-    let missing =
-        "The latest tool of a session can be missing: its call is not in the part that TTAM read.";
-    let invalid = "transcript record schema/JSON is invalid";
-    for (between, latest, after, tool, said) in [
+    // One that is cut off, with the next record on its line, may not even tell
+    // that it was a call.
+    let cut_off = |at| write[..at].to_owned() + &prompt(3250);
+    let marker = write.find("\"tool_use\"").unwrap();
+    let (missing, invalid) = (TOOL_MISSING, INVALID);
+    let other = "{\"type\":\"user\",\"message\":7}\n".to_owned();
+    let mut cases = vec![
         (300, long(900_000), 300, Some("Write"), vec![]),
         (300, long(900_000), 92_000, Some("Write"), vec![]),
         (300, long(1024 * 1024), 300, None, vec![missing]),
@@ -226,7 +234,15 @@ fn a_tool_from_before_a_call_that_is_not_read_is_not_the_latest() {
             None,
             vec![invalid, missing],
         ),
-    ] {
+        (300, other.clone(), 92_000, Some("Read"), vec![]),
+        (300, other, 300, Some("Read"), vec![invalid]),
+    ];
+    for at in [1, marker / 2, marker, marker + 10, write.len() - 1] {
+        cases.push((300, cut_off(at), 92_000, None, vec![missing]));
+        cases.push((300, cut_off(at), 300, None, vec![invalid]));
+        cases.push((92_000, cut_off(at), 300, None, vec![invalid, missing]));
+    }
+    for (between, latest, after, tool, said) in cases {
         let f = registered(Some(4000));
         let records = [
             tool_call("a", 3100, "Read"),
@@ -248,10 +264,12 @@ fn a_tool_from_before_a_call_that_is_not_read_is_not_the_latest() {
 }
 
 /// A call that does not name its tool, or say when it was, hides an older one
-/// too. What else it says counts.
+/// too. What else it says counts, also against a copy of the older one.
 #[test]
 fn a_call_without_a_name_or_a_time_leaves_the_tool_unknown() {
-    let write = tool_call("b", 3200, "Write");
+    let write = tool_call("b", 3200, "Write")
+        .replace("\"synthetic\"", "\"later\"")
+        .replace(":300,", ":301,");
     let block = |name| format!("{{\"input\":{{}},{name}\"type\":\"tool_use\"}}");
     let named = block("\"name\":\"Write\",");
     assert!(write.contains(&named));
@@ -263,6 +281,7 @@ fn a_call_without_a_name_or_a_time_leaves_the_tool_unknown() {
         write.replace("\"timestamp\":3200,", ""),
     ] {
         assert_ne!(latest, write);
+        let dated = latest.contains("3200");
         for (between, after) in [(300, 300), (300, 92_000), (92_000, 300)] {
             let f = registered(Some(4000));
             let records = [
@@ -278,8 +297,15 @@ fn a_call_without_a_name_or_a_time_leaves_the_tool_unknown() {
             for result in [first, f.collect(&mut collector)] {
                 let row = &result.agents[0];
                 assert_eq!(row.last_tool, None, "{between} {after} {latest}");
-                assert_eq!(row.usage.context_tokens, Some(1410));
-                assert_eq!(row.model.as_deref(), Some("synthetic"));
+                if dated {
+                    assert_eq!(row.usage.context_tokens, Some(1411));
+                    assert_eq!(row.model.as_deref(), Some("later"));
+                }
+            }
+            if dated {
+                append(&path, &tool_call("a", 3100, "Read"));
+                let row = f.collect(&mut collector).agents.remove(0);
+                assert_eq!(row.last_tool, None, "{between} {after} {latest}");
             }
             append(&path, &tool_call("c", 3500, "Edit"));
             let row = f.collect(&mut collector).agents.remove(0);

@@ -549,7 +549,8 @@ struct Staged {
     model: Option<StagedModel>,
     /// First that of the sample.
     tool: LatestTool,
-    compacted_at: Option<u64>,
+    /// When the newest compaction or tool call that it found was.
+    tool_floor: Option<u64>,
     /// Of the newest message of a turn, where that is an error.
     failure: Option<Failure>,
     /// Why a record that can be such a message, or the latest call, was not
@@ -589,8 +590,7 @@ struct Reading {
 
 const RECORD_OVERSIZED: &str = "oversized stream record skipped; coverage is partial";
 const RECORD_INVALID: &str = "transcript record schema/JSON is invalid";
-const TOOL_MISSING: &str =
-    "The latest tool of a session can be missing: its call is not in the part that TTAM read.";
+const TOOL_MISSING: &str = "The latest tool of a session can be missing.";
 
 const CONTEXT_COMPACTION: &str =
     "compact boundary postTokens (Claude Code's post-compaction count)";
@@ -757,11 +757,11 @@ impl Stream {
         self.state.failure = None;
     }
 
-    /// A record that is not read, but for `line` of it, can be the session's
-    /// next message.
-    fn record_lost(&mut self, line: &[u8], why: &str, out: &mut ProviderResult) {
+    /// A record that is not read can be the session's next message, and its
+    /// latest call if it `can_call`.
+    fn record_lost(&mut self, can_call: bool, why: &str, out: &mut ProviderResult) {
         self.state.invalid = true;
-        if calls_tool(&String::from_utf8_lossy(line)) {
+        if can_call {
             self.tool = LatestTool::Missed;
         }
         self.state.failure = None;
@@ -1101,7 +1101,7 @@ impl Stream {
                     } else {
                         self.skipping = true;
                         let line = std::mem::take(&mut self.partial);
-                        self.record_lost(&line, RECORD_OVERSIZED, out);
+                        self.record_lost(calls_tool(&line), RECORD_OVERSIZED, out);
                     }
                 }
             }
@@ -1222,10 +1222,10 @@ impl Stream {
                 }
                 let line = &window[line];
                 let text = String::from_utf8_lossy(line);
-                let call = !boundary_only && text.contains("\"assistant\"");
                 // `tool_before_skip` has it of the records before the skip.
                 need.tool = matches!(staged.tool, LatestTool::None) && examined >= self.skip_covers;
-                let tool = need.tool && calls_tool(&text);
+                let tool = need.tool && can_call_tool(line);
+                let call = !boundary_only && (tool || text.contains("\"assistant\""));
                 let date = dates && staged.last_at.is_none();
                 if !(need.turn || call || tool || date || text.contains("compact_boundary")) {
                     continue;
@@ -1261,11 +1261,9 @@ impl Stream {
             LatestTool::None => std::mem::take(&mut self.tool_before_skip),
             found => found,
         };
-        self.tool_floor = self.tool_floor.max(staged.compacted_at);
-        match &self.tool {
-            LatestTool::None => {}
-            LatestTool::Missed => warn(out, TOOL_MISSING),
-            LatestTool::Called(_, at) => self.tool_floor = self.tool_floor.max(Some(*at)),
+        self.tool_floor = self.tool_floor.max(staged.tool_floor);
+        if matches!(self.tool, LatestTool::Missed) {
+            warn(out, TOOL_MISSING);
         }
         if !self.sampled_turn {
             self.state.replied |= staged.failure.is_some();
@@ -1324,7 +1322,7 @@ impl Stream {
                     },
                 );
                 need.context = false;
-                staged.compacted_at = at;
+                staged.tool_floor = staged.tool_floor.max(at);
                 if matches!(staged.tool, LatestTool::Called(_, called) if Some(called) < at) {
                     staged.tool = LatestTool::Missed;
                 }
@@ -1345,6 +1343,7 @@ impl Stream {
                 staged.tool = LatestTool::Missed;
             } else if let Some(tool) = LatestTool::called(tool, at, self.tool_floor) {
                 staged.tool = tool;
+                staged.tool_floor = staged.tool_floor.max(at);
             }
         }
         if let Some(model) = message.model {
@@ -1557,7 +1556,7 @@ impl Stream {
                 let record = match serde_json::from_slice::<TranscriptRecord>(line) {
                     Ok(record) => record,
                     Err(_) => {
-                        self.record_lost(line, RECORD_INVALID, out);
+                        self.record_lost(can_call_tool(line), RECORD_INVALID, out);
                         return;
                     }
                 };
@@ -1777,9 +1776,15 @@ struct CompactMetadata {
     post_tokens: Option<serde_json::Value>,
 }
 
-/// Whether the record of `line` can call a tool.
-fn calls_tool(line: &str) -> bool {
-    line.contains("\"tool_use\"")
+/// Whether the record of `line`, or of its start, says that it calls a tool.
+fn calls_tool(line: &[u8]) -> bool {
+    String::from_utf8_lossy(line).contains("\"tool_use\"")
+}
+
+/// Whether the record of `line` can call a tool. One that is cut off can have
+/// lost the part that says so, also where the next record is on its line.
+fn can_call_tool(line: &[u8]) -> bool {
+    calls_tool(line) || serde_json::from_slice::<IgnoredAny>(line).is_err()
 }
 
 impl TranscriptRecord {
