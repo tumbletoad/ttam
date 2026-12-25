@@ -95,6 +95,21 @@ fn a_turn_that_failed_is_known_or_there_is_a_gap() {
     }
 }
 
+/// The error is in what TTAM reads at first, and only the rest is behind it.
+#[test]
+fn a_turn_that_failed_at_the_end_of_a_long_transcript_is_known() {
+    let f = registered(Some(4000));
+    let error = api_error(json!({"error":"server_error","timestamp":3300}));
+    let records = [tool_call("a", 3100, "Bash"), filler(3200, 92_000), error];
+    transcript(&f, &records);
+    let result = f.collect(&mut ClaudeCollector::new());
+    let row = &result.agents[0];
+    assert_eq!(row.activity, Activity::Failed);
+    assert_eq!(row.last_tool.as_deref(), Some("Bash"));
+    assert_eq!(row.usage.context_tokens, Some(1410));
+    assert_eq!(gaps(&result), [""; 0]);
+}
+
 /// One gap is enough where a scan did not come to the end of the file.
 #[test]
 fn a_scan_that_stops_early_says_only_that() {
