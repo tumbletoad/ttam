@@ -1,6 +1,5 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
-                                                                                                    
- ╭ filter "gpt" · 6 of 17 · Esc clears ──────────────────────────────────────────────── W pauses ─╮ 
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ last hour · 5 sessions worked 53m · waited ? · wrote 8.7k                                      │ 
  │ 1+ working 41m · 2+ at once 12m · peak 2                    ▆▆▆▃▃▃▁▃▃▃▃▃▁▃▆▆                   │ 
  │ STATE           AGENT                   CONTEXT      LAST   60m          now   WORKED   WAITED │ 
@@ -14,11 +13,12 @@
  │                                                                                                │ 
  │ ▍CODEX · codex-personal   1 session   ✗ week 100% 5d15h  ● 1m                                  │ 
  │ ✗ failed        Garden planner            80k    ?    50m   ▆▆▆✗✗✗✗✗✗✗✗✗✗✗✗✗      10m        0 │ 
- ╰ ▆ working   ❯ shell   ✗ failed   ▁ idle   ? unknown ─────────────── t hide timeline · U usage ─╯ 
- ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ───────────────────────────────────╮ 
+ │ filter "gpt" · 6 of 17 · Esc clears                       t hide timeline   W pauses   U usage │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ RESOURCES ─────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G                            R open  1–2 of 15 ↓ │ 
  │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                      │ 
  │  23.4% ━━━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code            │ 
  │   6.8% ━━━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation · T3 Code  │ 
- │   4.6% ━━━━━━  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Antigravity Port the tile cache to Rust  │ 
- ╰ R focus ───────────────────────────────────────────────────────────────────────── 1–3 of 15 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
   q quit  ↑↓ select  w failed  / filter  Esc clear  E events  s settings  ? help          C 2 gaps  

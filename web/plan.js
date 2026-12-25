@@ -517,7 +517,7 @@ function reasonOf(entry, state, atMs) {
   return said(entry.note);
 }
 
-/** The meter with `│` in the cell its window had reached when it was read. @param {Seg[]} meter @param {number | null} passed @returns {Seg[]} */
+/** The meter with `∣` in the cell its window had reached when it was read. @param {Seg[]} meter @param {number | null} passed @returns {Seg[]} */
 function tick(meter, passed) {
   if (passed === null) return meter;
   const at = Math.min(Math.floor(passed * METER), METER - 1);
@@ -526,7 +526,7 @@ function tick(meter, passed) {
     const start = x;
     x += text.length;
     if (at < start || at >= x) return [/** @type {Seg} */ ([text, ...style])];
-    return [/** @type {Seg} */ ([text.slice(0, at - start), ...style]), seg("│", "text", "drawn"), /** @type {Seg} */ ([text.slice(at - start + 1), ...style])];
+    return [/** @type {Seg} */ ([text.slice(0, at - start), ...style]), seg("∣", "text", "drawn"), /** @type {Seg} */ ([text.slice(at - start + 1), ...style])];
   });
 }
 

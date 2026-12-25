@@ -1,5 +1,6 @@
   ◆    agents 12    working 7    waiting 2    failed 1              ● 08:30:00  
- ╭ SETTINGS · auto-save ──────────────────────────────────────────────────────╮ 
+ ╭ SETTINGS ──────────────────────────────────────────────────────────────────╮ 
+ │ auto-save                                                   28–41 of 127 ↕ │ 
  │ File  /home/demo/.ttam/config.toml                                         │ 
  │       Edit it by hand or here. Saving keeps comments.                      │ 
  │                                                                            │ 
@@ -17,8 +18,7 @@
  │         7  coverage                                                        │ 
  │       Panes kept longest first when the terminal is too short.             │ 
  │     layout.two_columns_width       110                                     │ 
- │       Terminal columns from which EVENTS, RESOURCES, HELPERS and COVERAGE  │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
  │ ↑↓ pick  K J  Shift+↑↓ move  Enter accept  Esc cancel                      │ 
- ╰─────────────────────────────────────────────────────────── 28–42 of 127 ↕ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    Esc  cancel                       ◐ 2 coverage gaps · scan 38 ms  

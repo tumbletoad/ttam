@@ -1,5 +1,6 @@
   ◆    agents 12    working 7    waiting 2    failed 1              ● 08:30:00  
- ╭ SETTINGS · auto-save ──────────────────────────────────────────────────────╮ 
+ ╭ SETTINGS ──────────────────────────────────────────────────────────────────╮ 
+ │ auto-save                                                   10–23 of 121 ↕ │ 
  │ File  /home/demo/.ttam/config.toml                                         │ 
  │       Edit it by hand or here. Saving keeps comments.                      │ 
  │                                                                            │ 
@@ -17,8 +18,7 @@
  │       RESOURCES, the processes using the most CPU.                         │ 
  │   ● panes.helpers    true                                                  │ 
  │       default: false                                                       │ 
- │       HELPERS, the helper processes.                                       │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
  │ Enter toggle  r reset to default  ↑↓ select                                │ 
- ╰─────────────────────────────────────────────────────────── 10–24 of 121 ↕ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  

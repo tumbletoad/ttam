@@ -104,9 +104,9 @@ pub(super) fn draw(
         state.placed = None;
         if state.settings.open {
             settings_action = settings::draw_settings(buf, body, state, ctx);
-        } else if compact && state.panel.resource_order().is_some() {
+        } else if state.panel.resource_order().is_some() {
             resources::draw_card(buf, body, &view, state, ctx);
-        } else if state.panel != Panel::None && state.panel.resource_order().is_none() {
+        } else if state.panel != Panel::None {
             draw_panel(buf, body, &view, state, ctx, at_ms, compact);
         } else if compact {
             // No panes here, and a selection here is the whole point:
@@ -299,37 +299,26 @@ fn draw_dashboard(
     let details_full = details.as_ref().map_or(0, |card| card.height() as u16 + 2);
     let rows = view.rows.len() as u16;
     let header = if state.timeline { 6 } else { 4 };
-    let focus = state.panel.resource_order().is_some();
-    let processes = if focus {
-        state.resources.row_count(view).clamp(1, body.height.into()) as u16
-    } else {
-        (s.resources.len() + s.helpers.len()).clamp(1, 3) as u16
-    };
-    let agent_rows = if !focus && state.layout.priority[0] == Pane::Agents {
+    let processes = (s.resources.len() + s.helpers.len()).clamp(1, 2) as u16;
+    let agent_rows = if state.layout.priority[0] == Pane::Agents {
         ((u32::from(body.height) * 2 / 5) as u16).max(6)
     } else {
         6
-    };
-    let agent_limit = if focus {
-        body.height.saturating_sub(4)
-    } else {
-        body.height
     };
     let events = s.events.len().clamp(1, EVENTS_DEFAULT) as u16;
     // A pane with nothing to show takes no room.
     let ranges = Pane::ALL.map(|pane| match pane {
         Pane::Plan => plan.as_ref().map(|_| (plan_height, plan_height)),
         Pane::Agents if view.agent_rows > 0 => Some((
-            (header + rows.min(agent_rows)).min(agent_limit),
+            (header + rows.min(agent_rows)).min(body.height),
             header + rows,
         )),
         Pane::Agents => Some((5, 5)),
         Pane::Details => details
             .is_some()
             .then_some((details_full.min(4), details_full)),
-        Pane::Resources => (focus
-            || (shown.resources && (!s.resources.is_empty() || !s.helpers.is_empty())))
-        .then_some((1, processes)),
+        Pane::Resources => (shown.resources && (!s.resources.is_empty() || !s.helpers.is_empty()))
+            .then_some((1, processes)),
         Pane::Events => shown.events.then_some((1, events)),
         Pane::Helpers => (shown.helpers && !s.helpers.is_empty()).then_some((0, 0)),
         Pane::Coverage => shown.coverage.then_some((0, 0)),
@@ -341,7 +330,7 @@ fn draw_dashboard(
         ranges,
         timeline: state.timeline,
     };
-    let sizes = room.sizes(focus);
+    let sizes = room.sizes();
     state.placed = Some(sizes.map(|size| size.is_some()));
     if let Some(pane) = fit_check
         && sizes[pane as usize].is_none()
@@ -360,8 +349,11 @@ fn draw_dashboard(
         match *slot {
             Slot::Plan(h) => {
                 if let Some(pane) = &plan {
-                    let more = state.pane_key(t, "U", "details", w);
-                    pane.draw(buf, Rect::new(x, y, w, h), rules, more, t);
+                    let area = Rect::new(x, y, w, h);
+                    pane.draw(buf, area, rules, t);
+                    if state.on_dashboard() {
+                        corner_hint(buf, area, t, "U", "all details");
+                    }
                     state.usage_drawn = true;
                 }
                 y += h;
@@ -373,7 +365,11 @@ fn draw_dashboard(
             }
             Slot::Details(h) => {
                 if let Some(card) = &details {
-                    card.draw(buf, Rect::new(x, y, w, h), t, h < details_full);
+                    let area = Rect::new(x, y, w, h);
+                    card.draw(buf, area, t);
+                    if h < details_full && state.on_dashboard() {
+                        corner_hint(buf, area, t, "Enter", "full view");
+                    }
                 }
                 y += h;
             }
@@ -414,7 +410,9 @@ fn draw_card_row(
         let mut spare = rect.height as usize;
         for &kind in column {
             let height = match kind {
-                CardKind::Resources(_) => state.resources.row_count(view).max(1) + 3,
+                CardKind::Resources(_) => {
+                    (view.s.resources.len() + view.s.helpers.len()).max(1) + 4
+                }
                 _ => card_height(view, kind) as usize,
             };
             spare = spare.saturating_sub(height);
@@ -444,7 +442,7 @@ fn draw_card_row(
                 CardKind::Helpers => {
                     draw_helpers_card(buf, card, view, ctx, state.layout.spacing.into())
                 }
-                CardKind::Coverage => draw_coverage_card(buf, card, view, state, ctx, &notes),
+                CardKind::Coverage => draw_coverage_card(buf, card, state, ctx, &notes),
             }
             cy += ch;
         }
@@ -473,52 +471,22 @@ pub(super) fn card_title(t: Theme, title: &str, extra: Option<String>) -> Vec<Se
     segs
 }
 
-pub(super) fn bottom_note<'a>(t: Theme, text: String) -> Line<'a> {
-    Line::from(vec![
-        Span::styled(format!(" {text} "), t.s(Role::Dim)),
-        Span::styled("─", t.s(Role::Track)),
-    ])
-    .right_aligned()
-}
-
-/// The keys that show more of what a pane holds, each with what it opens, and
-/// then `rest`, for its lower border.
-pub(super) fn key_note<'a>(
-    t: Theme,
-    keys: &[(&str, impl std::fmt::Display)],
-    rest: Option<&str>,
-) -> Line<'a> {
-    let dim = |text: String| Span::styled(text, t.s(Role::Dim));
-    let mut parts: Vec<Vec<Span>> = Vec::new();
-    for (key, opens) in keys {
-        let key = Span::styled((*key).to_owned(), t.bold(Role::Bright));
-        parts.push(vec![key, dim(format!(" {opens}"))]);
+/// Use only a blank corner of the pane. Leave a gap
+/// even after a double-width glyph whose second cell looks empty.
+pub(super) fn corner_hint(buf: &mut Buffer, rect: Rect, t: Theme, key: &str, action: &str) {
+    let area = card_inner(rect);
+    let width = tw(key) + 1 + tw(action);
+    if area.height == 0 || width + 3 > usize::from(area.width) {
+        return;
     }
-    parts.extend(rest.map(|rest| vec![dim(rest.to_owned())]));
-    let mut line = vec![dim(" ".into())];
-    line.extend(parts.join(&dim(" · ".into())));
-    line.push(dim(" ".into()));
-    line.push(Span::styled("─", t.s(Role::Track)));
-    Line::from(line).right_aligned()
-}
-
-/// The table's frame with what its right says in at most `room` cells: the
-/// `keys` that fit beside the `place` in the list, on the lower border or,
-/// without one, on the rule under the header.
-pub(super) fn noted<'a>(
-    block: Block<'a>,
-    t: Theme,
-    keys: &[(&str, String)],
-    place: Option<&str>,
-    room: usize,
-    bordered: bool,
-) -> Block<'a> {
-    let fits = |shown: &usize| key_note(t, &keys[..*shown], place).width() <= room;
-    let shown = (0..=keys.len()).rev().find(fits);
-    match shown.filter(|&shown| shown > 0 || place.is_some()) {
-        Some(shown) if bordered => block.title_bottom(key_note(t, &keys[..shown], place)),
-        Some(shown) => block.title_top(key_note(t, &keys[..shown], place)),
-        None => block,
+    let x = area.right() - width as u16;
+    for y in [area.bottom() - 1, area.y] {
+        if !(x - 3..area.right()).all(|i| buf[(i, y)].symbol() == " ") {
+            continue;
+        }
+        buf.set_string(x, y, key, t.bold(Role::Bright));
+        buf.set_string(x + tw(key) as u16 + 1, y, action, t.s(Role::Dim));
+        break;
     }
 }
 

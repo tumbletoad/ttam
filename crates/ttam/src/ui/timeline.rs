@@ -507,10 +507,8 @@ impl Timeline {
         Some(line)
     }
 
-    /// What the table's sessions did together, in at most `width` cells: only
-    /// how long they worked and waited where more does not leave `spare` cells,
-    /// and what they wrote only after all the rest.
-    pub(super) fn summary(&self, width: usize, spare: usize, pauses: bool, t: Theme) -> Vec<Seg> {
+    /// Show work and wait times first, then the session count and output.
+    pub(super) fn summary(&self, width: usize, t: Theme) -> Vec<Seg> {
         let dim = |text: &str| seg(text, t.s(Role::Dim));
         let Some((sessions, total)) = &self.total else {
             return vec![];
@@ -522,25 +520,20 @@ impl Timeline {
             let mut all = long.clone();
             all.extend([dim(" · wrote "), wrote]);
             all.extend(total.counted().map(|age| dim(&format!(" in {age}"))));
-            let mut hinted = long.clone();
-            if pauses {
-                let hint = [dim(" · "), seg("W", t.bold(Role::Bright)), dim(" pauses")];
-                all.extend(hint.clone());
-                hinted.extend(hint);
-            }
-            [(all, spare), (hinted, spare), (long, spare), (short, 0)]
+            [all, long, short]
         };
-        let fits = |(form, spare): &(Vec<Seg>, usize)| width_of(form) + spare <= width;
         let [full, ..] = forms(total.segs(t));
-        if fits(&full) {
-            return full.0;
+        if width_of(&full) <= width {
+            return full;
         }
-        let fits = forms(total.compact(t)).into_iter().find(fits);
-        fits.map(|(form, _)| form).unwrap_or_default()
+        forms(total.compact(t))
+            .into_iter()
+            .find(|line| width_of(line) <= width)
+            .unwrap_or_default()
     }
 
     pub(super) fn beside_chart(&self, width: usize, t: Theme) -> Vec<Seg> {
-        let summary = self.summary(width, 0, false, t);
+        let summary = self.summary(width, t);
         if summary.is_empty()
             && let Some((_, total)) = &self.total
         {
@@ -558,17 +551,18 @@ impl Timeline {
         summary
     }
 
-    /// The legend in one line of at most `width` cells, or nothing. What a
-    /// blank means is said only within `whole` cells.
-    pub(super) fn legend_line(&self, width: usize, whole: usize) -> Vec<Seg> {
-        let gap = seg(" ".repeat(LEGEND_GAP), Style::default());
+    /// Tighten gaps before dropping the key to the symbols.
+    pub(super) fn legend_line(&self, room: usize) -> Vec<Seg> {
         let marks = &self.legend[..self.legend.len() - usize::from(self.blank)];
-        let forms = [(&self.legend[..], whole), (marks, width)];
-        let mut lines = forms
-            .map(|(items, room)| (items.join(&gap), room))
-            .into_iter();
-        let fits = lines.find(|(line, room)| width_of(line) <= *room);
-        fits.map(|(line, _)| line).unwrap_or_default()
+        for items in [&self.legend[..], marks] {
+            for gap in (1..=LEGEND_GAP).rev() {
+                let line = items.join(&seg(" ".repeat(gap), Style::default()));
+                if width_of(&line) <= room {
+                    return line;
+                }
+            }
+        }
+        vec![]
     }
 }
 
@@ -891,11 +885,11 @@ mod tests {
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
         let lines = drawn(&s, &mut UiState::new(), MINUTE_WIDTH, 10);
         let summary = "│ last hour · 1 session worked 24m · waited 15m · wrote 1.9k in 23m";
-        assert!(lines[0].contains("W pauses"));
+        assert!(lines[8].contains("W pauses"));
         assert!(lines[1].starts_with(summary), "{}", lines[1]);
         let heads = "60m            45m            30m            15m         now   WORKED   WAITED   WROTE │";
         assert!(lines[3].ends_with(heads), "{}", lines[3]);
-        assert!(lines[9].starts_with("╰ ▆ working   ◆ waiting   ▁ idle   ? unknown ─"));
+        assert!(lines[8].starts_with("│ ▆ working   ◆ waiting   ▁ idle   ? unknown "));
     }
 
     /// Also where the hour does not divide by the cells: each millisecond is
@@ -933,7 +927,7 @@ mod tests {
             state.layout.spacing = spacing;
             let mut shown = [false; 3];
             for width in 41..=160 {
-                let lines = drawn(&s, &mut state, width, 16);
+                let lines = drawn(&s, &mut state, width, 32);
                 let chart = &lines[2];
                 let labels = ["peak 5", "2+", "1+"].map(|name| chart.contains(name));
                 assert!(
@@ -975,7 +969,7 @@ mod tests {
         );
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
         let lines = drawn(&s, &mut UiState::new(), MINUTE_WIDTH, 10);
-        assert!(lines[9].contains("▆ working   blank: no history ─"));
+        assert!(lines[8].contains("▆ working   blank: no history "));
     }
 
     #[test]
@@ -1187,8 +1181,8 @@ mod tests {
         state.filter = "ttam-ui".into();
         state.selected_id = Some(s.agents[0].id.clone());
         let lines = drawn(&s, &mut state, 160, 12);
-        assert!(lines[0].contains("filter \"ttam-ui\" · "), "{}", lines[0]);
-        assert!(lines[0].contains(" · Esc clears"));
+        assert!(lines[10].contains("filter \"ttam-ui\" · "), "{}", lines[10]);
+        assert!(lines[10].contains(" · Esc clears"));
         assert!(lines[1].contains("last hour · 1 session worked "));
         assert!(
             lines
@@ -1198,16 +1192,16 @@ mod tests {
         // The parent of a subagent that matches is no match.
         state.filter = "Map endpoints".into();
         let lines = drawn(&s, &mut state, 160, 12);
-        assert!(lines[0].contains("1 of 17 + 1 parent"), "{}", lines[0]);
-        assert!(!lines[0].contains("last hour"), "{}", lines[0]);
+        assert!(lines[10].contains("1 of 17 + 1 parent"), "{}", lines[10]);
+        assert!(!lines[10].contains("last hour"), "{}", lines[10]);
         assert!(lines.iter().any(|line| line.contains("▆")), "{lines:?}");
         let mut state = UiState::new();
         let short = drawn(&s, &mut state, 100, 10);
         assert!(
-            short[9].contains(" of ") && short[9].ends_with("↓ ─╯"),
+            short[8].contains(" of ") && short[8].ends_with("↓ │"),
             "{}",
-            short[9]
+            short[8]
         );
-        assert!(!short[9].contains("working"), "no room for the legend");
+        assert!(short[8].contains("▆ working"), "{}", short[8]);
     }
 }

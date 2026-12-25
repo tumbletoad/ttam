@@ -253,10 +253,7 @@ fn events_are_newest_first_labelled_and_expand_to_two_hundred() {
         "{scan}"
     );
     let shown = event_lines(&t);
-    assert!(
-        t.contains(&format!("EVENTS · {} more", s.events.len() - shown)),
-        "{t}"
-    );
+    assert!(shown < s.events.len() && t.contains("E  events"), "{t}");
     let once = format_once(&s);
     assert!(
         once.find("3m ago").unwrap() < once.find("2h18 ago").unwrap(),
@@ -731,7 +728,7 @@ fn pauses_keep_the_dashboard_beside_the_wait_totals() {
         assert!(frame.contains("W pauses"), "{frame}");
     }
     key(&mut state, &s, KeyCode::Char('W'));
-    let frame = text(&render(&s, &mut state, 60, 21));
+    let frame = text(&render(&s, &mut state, 60, 22));
     let (table, pauses) = frame.split_once("PAUSES").expect(&frame);
     assert!(
         table.contains("STATE") && table.contains("ttam-ui"),
@@ -759,7 +756,7 @@ fn a_long_pause_list_keeps_the_whole_screen_when_the_table_would_crowd_it_out() 
         }
         let mut state = UiState::new();
         key(&mut state, &s, KeyCode::Char('W'));
-        for (height, rows) in [(19, 14), (20, 15)] {
+        for (height, rows) in [(19, 13), (20, 14)] {
             let frame = text(&render(&s, &mut state, 80, height));
             assert_eq!(frame.matches(label).count(), rows - heading, "{frame}");
         }
@@ -1129,7 +1126,7 @@ fn pause_paging_uses_the_visible_rows_including_before_the_first_panel_draw() {
             NOW - (11 - i as u64) * 60_000,
         )];
     }
-    for (w, h, last, next) in [(20, 5, 0, 1), (40, 10, 3, 3), (80, 24, 6, 6)] {
+    for (w, h, last, next) in [(20, 5, 0, 1), (40, 10, 2, 2), (80, 24, 6, 6)] {
         for (step, index) in [(Down, 0), (Up, last), (PageDown, next)] {
             for draw in [false, true] {
                 let mut state = UiState::new();
@@ -1285,7 +1282,7 @@ fn pauses_stop_at_the_snapshot_and_do_not_join_across_unknowns() {
         NOW + 700_000,
     ));
     let (_, panel) = frame.split_once("PAUSES").expect(&frame);
-    let (_, body) = panel.split_once('\n').expect(&frame);
+    let (_, body) = panel.split_once("TIME↓").expect(&frame);
     let rows: Vec<_> = body.lines().filter(|l| l.contains("boundary")).collect();
     assert_eq!(rows.len(), 4, "{frame}");
     assert!(
@@ -1407,7 +1404,7 @@ fn a_picked_event_stays_picked_as_others_come_in() {
     let place = |s: &Snapshot, state: &mut UiState| {
         let frame = text(&render(s, state, 100, 30));
         let panel = frame.split_once("EVENTS").unwrap().1.to_owned();
-        panel.lines().position(|l| l.contains('›'))
+        panel.lines().skip(1).position(|l| l.contains('›'))
     };
     assert_eq!(place(&s, &mut state), Some(2));
     let mut newer = s.events[0].clone();
@@ -1453,7 +1450,7 @@ fn event_paging_uses_the_visible_rows_including_before_the_first_draw() {
             event
         })
         .collect();
-    for (w, h, rows) in [(20, 5, 2), (40, 10, 6), (100, 24, 9)] {
+    for (w, h, rows) in [(20, 5, 2), (40, 10, 5), (100, 24, 9)] {
         for (step, index) in [(Down, 0), (Up, rows - 1), (PageDown, rows - 1), (End, 29)] {
             for draw in [false, true] {
                 let mut state = UiState::new();
@@ -1510,7 +1507,7 @@ fn filtered_pauses_keep_the_scope_beside_tab_and_the_page() {
         let frame = text(&render(&s, &mut state, width, height));
         let title = frame.lines().find(|l| l.contains("PAUSES")).expect(&frame);
         assert!(
-            title.contains("filtered") || title.contains(" /"),
+            frame.contains("filtered") || frame.contains("/t"),
             "{title}"
         );
         assert!(frame.contains("Tab"), "{frame}");
@@ -1571,7 +1568,7 @@ fn pauses_keep_the_tally_as_the_title_grows() {
     key(&mut state, &s, KeyCode::Char('E'));
     key(&mut state, &s, KeyCode::Tab);
     for width in [50, 60, 100] {
-        let frame = text(&render(&s, &mut state, width, 12));
+        let frame = text(&render(&s, &mut state, width, 14));
         assert!(
             frame.contains("4 waits, 1 failed period, 1 stop"),
             "{frame}"
@@ -1579,21 +1576,18 @@ fn pauses_keep_the_tally_as_the_title_grows() {
     }
     s.agents.retain(|a| a.activity != Activity::Failed);
     for width in [31, 37, 38, 40, 42, 60, 100] {
-        let frame = text(&render(&s, &mut state, width, 12));
+        let frame = text(&render(&s, &mut state, width, 14));
         assert!(frame.contains("4 waits, 1 stop"), "{frame}");
     }
     state.filter = "notes".into();
     let one = text(&render(&s, &mut state, 100, 24));
-    let title = one
-        .lines()
-        .find(|line| line.contains("PAUSES"))
-        .expect(&one);
+    let title = one.split_once("PAUSES").unwrap().1.lines().nth(1).unwrap();
     assert!(title.contains("1 stop") && !title.contains("wait"), "{one}");
     assert!(!one.contains("any session waiting"), "{one}");
 }
 
 #[test]
-fn events_keep_both_shortcuts_when_the_whole_list_fits() {
+fn events_keep_the_switch_and_add_the_close_hint_when_it_fits() {
     for (count, height) in [(0, 12), (1, 12), (3, 12), (8, 24), (23, 41)] {
         let mut s = demo();
         s.events.truncate(count);
@@ -1602,7 +1596,7 @@ fn events_keep_both_shortcuts_when_the_whole_list_fits() {
         for width in [24, 26, 27, 28, 32, 35, 36, 37, 40, 60] {
             let frame = text(&render(&s, &mut state, width, height));
             assert!(
-                frame.contains("Tab pauses") && frame.contains("E closes"),
+                frame.contains("Tab pauses") && (width < 44 || frame.contains("E closes")),
                 "{frame}"
             );
             if width == 60 {
@@ -1619,19 +1613,17 @@ fn events_keep_the_switch_clear_of_counts_and_page_ranges() {
     key(&mut state, &s, KeyCode::Char('E'));
     for width in 37..=41 {
         let frame = text(&render(&s, &mut state, width, 12));
-        let title = frame.lines().find(|l| l.contains("EVENTS")).expect(&frame);
-        assert!(title.contains("E closes"), "{frame}");
+        assert!(frame.contains("Tab") && frame.contains("of 23"), "{frame}");
     }
     for width in [30, 40, 60] {
         for position in [KeyCode::Home, KeyCode::PageDown, KeyCode::End] {
             key(&mut state, &s, position);
             let frame = text(&render(&s, &mut state, width, 8));
-            assert!(frame.contains("23 newest first"), "{frame}");
             assert!(
-                frame.contains("Tab pauses") && frame.contains("of 23"),
+                frame.contains("│ 23 ") && frame.contains("Tab") && frame.contains("of 23"),
                 "{frame}"
             );
-            if width >= 40 {
+            if width >= 60 {
                 assert!(frame.contains("E closes"), "{frame}");
             }
         }
@@ -1706,10 +1698,10 @@ fn paging_keeps_one_line_of_context_in_short_panels() {
         select(&mut state, &s, "API documentation");
         key(&mut state, &s, open);
         let top = text(&render(&s, &mut state, 80, 8));
-        assert!(top.contains("1–4 of "), "{open:?}\n{top}");
+        assert!(top.contains("1–3 of "), "{open:?}\n{top}");
         key(&mut state, &s, KeyCode::PageDown);
         let next = text(&render(&s, &mut state, 80, 8));
-        assert!(next.contains("4–7 of "), "{open:?}\n{next}");
+        assert!(next.contains("3–5 of "), "{open:?}\n{next}");
         key(&mut state, &s, KeyCode::PageUp);
         assert_eq!(text(&render(&s, &mut state, 80, 8)), top, "{open:?}");
     }
@@ -1722,7 +1714,7 @@ fn paging_before_the_first_frame_uses_the_opening_height() {
     key(&mut state, &s, KeyCode::Char('U'));
     key(&mut state, &s, KeyCode::PageDown);
     let usage = text(&render(&s, &mut state, 80, 10));
-    assert!(usage.contains("6–11 of "), "{usage}");
+    assert!(usage.contains("5–9 of "), "{usage}");
 }
 
 #[test]
@@ -1732,7 +1724,7 @@ fn paging_help_leaves_a_panel_at_the_same_position() {
     key(&mut state, &s, KeyCode::Char('U'));
     key(&mut state, &s, KeyCode::PageDown);
     let usage = text(&render(&s, &mut state, 80, 10));
-    assert!(usage.contains("6–11 of "), "{usage}");
+    assert!(usage.contains("5–9 of "), "{usage}");
     key(&mut state, &s, KeyCode::Char('?'));
     render(&s, &mut state, 80, 10);
     key(&mut state, &s, KeyCode::PageDown);
@@ -1741,7 +1733,7 @@ fn paging_help_leaves_a_panel_at_the_same_position() {
     assert_eq!(text(&render(&s, &mut state, 80, 10)), usage);
     key(&mut state, &s, KeyCode::PageDown);
     let next = text(&render(&s, &mut state, 80, 10));
-    assert!(next.contains("11–16 of "), "{next}");
+    assert!(next.contains("9–13 of "), "{next}");
 }
 
 #[test]
@@ -1752,13 +1744,13 @@ fn paging_through_a_resize_keeps_the_edge_line_visible() {
     render(&s, &mut state, 80, 10);
     key(&mut state, &s, KeyCode::PageDown);
     let help = text(&render(&s, &mut state, 80, 20));
-    assert!(help.contains("6–21 of "), "{help}");
+    assert!(help.contains("5–19 of "), "{help}");
     key(&mut state, &s, KeyCode::PageDown);
     let help = text(&render(&s, &mut state, 80, 20));
-    assert!(help.contains("21–36 of "), "{help}");
+    assert!(help.contains("19–33 of "), "{help}");
     key(&mut state, &s, KeyCode::PageUp);
     let help = text(&render(&s, &mut state, 80, 10));
-    assert!(help.contains("16–21 of "), "{help}");
+    assert!(help.contains("15–19 of "), "{help}");
 }
 
 #[test]
@@ -1767,14 +1759,14 @@ fn paging_after_help_uses_the_last_range_the_reader_saw() {
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('U'));
     let usage = text(&render(&s, &mut state, 80, 14));
-    assert!(usage.contains("1–10 of "), "{usage}");
+    assert!(usage.contains("1–9 of "), "{usage}");
     key(&mut state, &s, KeyCode::Char('?'));
     let help = text(&render(&s, &mut state, 80, 20));
     assert!(help.contains("HELP"), "{help}");
     key(&mut state, &s, KeyCode::Esc);
     key(&mut state, &s, KeyCode::PageDown);
     let next = text(&render(&s, &mut state, 80, 20));
-    assert!(next.contains("10–25 of "), "{next}");
+    assert!(next.contains("9–23 of "), "{next}");
 }
 
 #[test]
@@ -1860,7 +1852,7 @@ fn paging_back_from_end_keeps_fast_keys_in_order() {
     key(&mut state, &s, KeyCode::End);
     key(&mut state, &s, KeyCode::PageUp);
     let t = text(&render(&s, &mut state, 80, 8));
-    assert!(t.contains("3–6 of 9"), "{t}");
+    assert!(t.contains("5–7 of 9"), "{t}");
 }
 
 #[test]

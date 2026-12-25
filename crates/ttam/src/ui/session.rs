@@ -2,7 +2,7 @@
 
 use super::{
     ViewContext,
-    dashboard::{bottom_note, card_block, card_inner, card_title},
+    dashboard::{card_block, card_inner, card_title},
     plain::{lasted, state_text},
     state::UiState,
     text::{
@@ -409,11 +409,8 @@ impl DetailsCard {
             .unwrap_or(0)
     }
 
-    pub(super) fn draw(&self, buf: &mut Buffer, rect: Rect, t: Theme, clipped: bool) {
-        let mut block = card_block(t, self.title.clone(), Role::Track);
-        if clipped {
-            block = block.title_bottom(bottom_note(t, "Enter: full view ↓".into()));
-        }
+    pub(super) fn draw(&self, buf: &mut Buffer, rect: Rect, t: Theme) {
+        let block = card_block(t, self.title.clone(), Role::Track);
         let inner = card_inner(rect);
         let mut x = inner.x;
         for (column, col_w) in &self.columns {
@@ -468,9 +465,9 @@ pub(super) fn panel_split(
         5
     };
     // Let the list decide whether to share the screen. Only then can a
-    // summary borrow one table row, still within the same half-screen cap.
-    let want = |lines: usize| lines.saturating_add(2).clamp(6, u16::MAX as usize) as u16;
-    let cap = (body.height / 2).max(6);
+    // summary borrow one table row. Allow half the body plus the context line.
+    let want = |lines: usize| lines.saturating_add(3).clamp(6, u16::MAX as usize) as u16;
+    let cap = (body.height / 2 + 1).max(6);
     if body.height.saturating_sub(want(panel_lines).min(cap)) < keep {
         return (None, body);
     }

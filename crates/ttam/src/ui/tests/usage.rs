@@ -355,7 +355,7 @@ fn plan_buffer(s: &Snapshot, w: u16) -> Buffer {
     let pane = blocks::PlanPane::of(&accounts, w.saturating_sub(4).into(), NOW, t);
     let area = Rect::new(0, 0, w, pane.height(true) as u16);
     let mut buf = Buffer::empty(area);
-    pane.draw(&mut buf, area, true, Line::default(), t);
+    pane.draw(&mut buf, area, true, t);
     buf
 }
 

@@ -868,8 +868,8 @@ fn a_failed_save_never_redirects_a_key_to_the_restored_editor() {
 #[test]
 fn short_pages_keep_the_choice_and_the_keys_that_change_it() {
     let mut state = opened();
-    assert!(render(&mut state, 60, 20).contains("SETTINGS · demo, not saved"));
-    assert!(render(&mut state, 24, 12).contains("SETTINGS · demo ─"));
+    assert!(render(&mut state, 60, 20).contains("demo, not saved"));
+    assert!(render(&mut state, 24, 12).contains("│ demo "));
     for (w, h) in [(20, 5), (24, 7), (40, 6), (40, 7)] {
         let frame = render(&mut state, w, h);
         assert!(frame.contains("theme") && frame.contains("auto"), "{frame}");

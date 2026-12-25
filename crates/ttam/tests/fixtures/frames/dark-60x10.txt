@@ -1,6 +1,6 @@
  ◆    agents 12    working 7    waiting 2        ● 08:30:00 
      AGENT                   60m      now   WORKED   WAITED 
-  worked 3h18 · waited 50m  t hide timeline · 1–6 of 21 ↓ ─ 
+          t hide timeline   W pauses   U usage  1–6 of 21 ↓ 
  ▍CLAUDE CODE                  week  36%  ● 0m              
  ○   dev-72                  ▁▁▁▁▁▁▁▁▁▁▁▁        0        0 
  ‖   notes                   ║║║║║║║║║║║║        0        0 

@@ -14,7 +14,7 @@ use super::{
     text::{Align, Seg, age, put, said, seg, truncate, tw, width_of, wrap},
     theme::{Palette, Role, Theme},
 };
-use ratatui::{buffer::Buffer, layout::Rect, style::Style, text::Line, widgets::Widget};
+use ratatui::{buffer::Buffer, layout::Rect, style::Style, widgets::Widget};
 use std::cmp::Reverse;
 use ttam_core::model::{AccountUsage, HomeInfo, Provider, UsageWindow};
 
@@ -376,7 +376,7 @@ pub(super) fn once_usage(entries: &[AccountUsage], homes: &[HomeInfo], at_ms: u6
     lines
 }
 
-/// The meter with `│` in the cell its window had reached when it was read: a
+/// The meter with `∣` in the cell its window had reached when it was read: a
 /// share filled beyond it is used faster than the time passes.
 fn tick(meter: Vec<Seg>, passed: Option<f64>, t: Theme) -> Vec<Seg> {
     let Some(passed) = passed else { return meter };
@@ -389,7 +389,7 @@ fn tick(meter: Vec<Seg>, passed: Option<f64>, t: Theme) -> Vec<Seg> {
         if (x..end).contains(&at) {
             let run = |cells: &[char]| seg(cells.iter().collect::<String>(), part.style);
             let (before, after) = (&cells[..at - x], &cells[at - x + 1..]);
-            segs.extend([run(before), seg("│", t.s(Role::Text)), run(after)]);
+            segs.extend([run(before), seg("∣", t.s(Role::Text)), run(after)]);
         } else {
             segs.push(part);
         }
@@ -552,12 +552,10 @@ impl PlanPane {
     }
 
     /// Draw the pane in `rect`, with a rule between two columns and, while
-    /// `rules`, between two blocks of one. `more` goes on the lower border.
-    pub(super) fn draw(&self, buf: &mut Buffer, rect: Rect, rules: bool, more: Line<'_>, t: Theme) {
+    /// `rules`, between two blocks of one.
+    pub(super) fn draw(&self, buf: &mut Buffer, rect: Rect, rules: bool, t: Theme) {
         let inner = card_inner(rect);
-        card_block(t, card_title(t, "PLAN", None), Role::Track)
-            .title_bottom(more)
-            .render(rect, buf);
+        card_block(t, card_title(t, "PLAN", None), Role::Track).render(rect, buf);
         let step = self.width + GAP;
         let [bottom, right] = [
             inner.y + inner.height,
@@ -731,7 +729,7 @@ mod tests {
                 let pane = PlanPane::of(&accounts, inner, NOW, t());
                 let area = Rect::new(0, 0, terminal as u16 - 2, pane.height(true) as u16);
                 let mut buf = Buffer::empty(area);
-                pane.draw(&mut buf, area, true, Line::default(), t());
+                pane.draw(&mut buf, area, true, t());
                 let (columns, width) = (pane.columns.len(), pane.width);
                 let (_, widest) = widths(&pane.blocks);
                 let used = columns * width + GAP * (columns - 1);
@@ -881,9 +879,9 @@ mod tests {
                 let meter = 2 + slot(width) + 1;
                 for line in &all[1..=block.limits.len()] {
                     let cells: Vec<char> = line.chars().collect();
-                    assert!(matches!(cells[meter], '━' | '╌' | '│'), "{line}");
+                    assert!(matches!(cells[meter], '━' | '╌' | '∣'), "{line}");
                     assert!(
-                        matches!(cells[meter + METER - 1], '━' | '╌' | '│'),
+                        matches!(cells[meter + METER - 1], '━' | '╌' | '∣'),
                         "{line}"
                     );
                     assert_eq!(cells[meter + METER], ' ', "{line}");
@@ -987,9 +985,9 @@ mod tests {
             let line = &lines(&block(entry), 44)[2];
             line.chars().skip(2 + 20 + 1).take(METER).collect()
         };
-        assert_eq!(meter(&week(20.0, 0)), "│━━━━━━━━━");
-        assert_eq!(meter(&week(20.0, 59)), "━━━━━│━━━━");
-        assert_eq!(meter(&week(20.0, 99)), "━━━━━━━━━│");
+        assert_eq!(meter(&week(20.0, 0)), "∣━━━━━━━━━");
+        assert_eq!(meter(&week(20.0, 59)), "━━━━━∣━━━━");
+        assert_eq!(meter(&week(20.0, 99)), "━━━━━━━━━∣");
         // A reached limit and one of unknown length or reset show no time.
         let plain = "━".repeat(METER);
         let mut entry = week(100.0, 59);
@@ -1012,7 +1010,7 @@ mod tests {
         let line = |entry: &AccountUsage, width: usize| {
             let block = block(entry);
             let line = &lines(&block, width)[block.limits.len()];
-            line.split(['━', '│']).next().unwrap().to_owned()
+            line.split(['━', '∣']).next().unwrap().to_owned()
         };
         assert_eq!(line(&fast, 44), "  week      out in 21h ");
         // Beside a longer label or in a narrower block, in short.

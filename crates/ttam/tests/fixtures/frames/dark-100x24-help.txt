@@ -1,5 +1,6 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
- ╭ HELP · TTAM ───────────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ HELP ──────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ TTAM                                                                              1–19 of 90 ↓ │ 
  │ TTAM shows the coding agent sessions on this machine at a glance: Claude Code, Codex,          │ 
  │ Antigravity, the Cursor CLI and the Grok CLI, with what each is doing, its context and its CPU │ 
  │ and memory, and how much of each account's plan is left. It reads what the agents record,      │ 
@@ -19,6 +20,5 @@
  │ Esc          clear the filter, close a panel, or clear the selection, which hides DETAILS      │ 
  │ Enter        full details for the selected session. End shows its last hour                    │ 
  │ ← →          in full DETAILS, compare the previous or next matching session                    │ 
- │ R            focus RESOURCES. Tab switches between CPU and memory. ↑↓ then Enter for a host’s  │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 90 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  

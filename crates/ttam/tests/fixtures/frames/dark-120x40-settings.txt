@@ -1,5 +1,6 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    │    cpu 38.6%      ● 08:30:00  
- ╭ SETTINGS · auto-save ──────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ SETTINGS ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ auto-save                                                                                             1–30 of 99 ↓ │ 
  │ File  /home/demo/.ttam/config.toml                                                                                 │ 
  │       Edit it by hand or here. Saving keeps comments.                                                              │ 
  │                                                                                                                    │ 
@@ -33,8 +34,7 @@
  │     layout.priority                agents, resources, plan, events, details, helpers, coverage                     │ 
  │       Panes kept longest first when the terminal is too short.                                                     │ 
  │     layout.two_columns_width       110                                                                             │ 
- │       Terminal columns from which EVENTS, RESOURCES, HELPERS and COVERAGE share a row in two columns, 40 to 1000.  │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ Enter next: light  r reset to default  ↑↓ select                                                                   │ 
- ╰───────────────────────────────────────────────────────────────────────────────────────────────────── 1–31 of 99 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    s Esc  close    ?  help                                                   ◐ 2 coverage gaps · scan 38 ms  

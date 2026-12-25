@@ -2,20 +2,18 @@
 //! keys that change them.
 
 use super::{
-    ViewContext,
-    dashboard::key_note,
-    details, events, pauses, projects, resources,
+    ViewContext, details, events, pauses, projects, resources,
     settings::SettingsPage,
     start_kill,
     table::Window,
     text::{Spinner, erase_last, line_of},
-    theme::{Role, Theme},
+    theme::Role,
     view::{View, matching_agent},
 };
 use crate::config::{LayoutSettings, Pane, Panes};
 use anyhow::Result;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::{Terminal, backend::Backend, layout::Size, text::Line};
+use ratatui::{Terminal, backend::Backend, layout::Size};
 use std::{
     io::{self, Write},
     sync::{
@@ -588,20 +586,6 @@ impl UiState {
     pub(super) fn on_dashboard(&self) -> bool {
         let covered = self.help || self.settings.open || self.kill.is_some();
         !covered && !self.searching && self.panel == Panel::None
-    }
-
-    /// The key that shows all of a pane `width` wide, for its lower border,
-    /// while a press does so.
-    pub(super) fn pane_key<'a>(&self, t: Theme, key: &str, what: &str, width: u16) -> Line<'a> {
-        if !self.on_dashboard() {
-            return Line::default();
-        }
-        let whole = key_note(t, &[(key, format!("all {what}"))], None);
-        if whole.width() + 2 <= width.into() {
-            whole
-        } else {
-            key_note(t, &[(key, "all")], None)
-        }
     }
 
     pub(super) fn taking_text(&self) -> bool {

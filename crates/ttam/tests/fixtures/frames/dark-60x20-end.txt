@@ -1,9 +1,8 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
- ╭ AGENTS ───────────────────────────────────── W pauses ─╮ 
+ ╭ AGENTS ────────────────────────────────────────────────╮ 
  │ work 3h18 · wait 50m    ▁█▄▄█▄▄█▁▄▄▄                   │ 
  │ 2+ working 1h · peak 5  ████████████                   │ 
  │     AGENT               60m      now   WORKED   WAITED │ 
- │ ────────────────────────────────────────────────────── │ 
  │ ▍CODEX · codex-personal     ✗ week 100%  ● 1m          │ 
  │ ✗   Garden planner      ▆▆✗✗✗✗✗✗✗✗✗✗      10m        0 │ 
  │ ▍ANTIGRAVITY              wk·Gemi…  30%  ● 0m          │ 
@@ -11,10 +10,11 @@
  │ ⠸   Port the tile ca…   ▁▆▆▁▆▆▆▆▁▆▁▆      38m        0 │ 
  │›⠧   └─ Reviewer · Re…              ▆       3m        0 │ 
  │                                                        │ 
- ╰──────────── t hide timeline · U usage · 16–21 of 21 ↑ ─╯ 
- ╭ RESOURCES · 10 hosts, 5 helpers ───────────────────────╮ 
+ │    t hide timeline   W pauses   U usage  16–21 of 21 ↑ │ 
+ ╰────────────────────────────────────────────────────────╯ 
+ ╭ RESOURCES ─────────────────────────────────────────────╮ 
+ │ 10 hosts, 5 helpers · CPU 38.6% · MEM 3.1G   1 of 15 ↓ │ 
  │   CPU↓ SHARE   MEM   RECENT CPU   PID PROCESS          │ 
  │  23.4%   61%  412M ▂▂▃▆▅▄▆█▆▅▄▅ 41230 ttam-ui          │ 
- │   6.8%   18%  220M      ▁▂▃▂▂▂▂  7801 API documentat…  │ 
- ╰ R focus ───────────────────────────────── 1–2 of 15 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────╯ 
    q  quit   ?  help  DETAILS does not fit · Enter opens it 

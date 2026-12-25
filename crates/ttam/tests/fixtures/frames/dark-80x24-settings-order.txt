@@ -1,5 +1,6 @@
   ◆    agents 12    working 7    waiting 2    failed 1              ● 08:30:00  
- ╭ SETTINGS · demo, not saved ────────────────────────────────────────────────╮ 
+ ╭ SETTINGS ──────────────────────────────────────────────────────────────────╮ 
+ │ demo, not saved                                             17–30 of 120 ↕ │ 
  │ File  none                                                                 │ 
  │       Demo: changes apply to this session and are never saved.             │ 
  │                                                                            │ 
@@ -17,8 +18,7 @@
  │ ›   layout.order                                                           │ 
  │       plan, agents, details, events, resources, helpers, coverage          │ 
  │       Panes from top to bottom.                                            │ 
- │     layout.priority                                                        │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
  │ Enter reorder  r reset to default  ↑↓ select                               │ 
- ╰─────────────────────────────────────────────────────────── 17–31 of 120 ↕ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  

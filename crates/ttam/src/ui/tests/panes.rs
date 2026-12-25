@@ -79,7 +79,7 @@ fn even_one_extra_line_shows_an_older_event() {
             ranges,
             timeline: false,
         };
-        let slots = room.arrange(&room.sizes(false), 0).slots;
+        let slots = room.arrange(&room.sizes(), 0).slots;
         let [Slot::Cards(rows), Slot::Agents(height)] = &slots[..] else {
             panic!("{} panes", slots.len());
         };
@@ -159,7 +159,7 @@ fn short_bodies_keep_agents_visible_and_admit_other_panes_by_priority() {
             t.contains("EVENTS"),
             t.contains("DETAILS ·"),
             t.contains("HELPERS"),
-            t.contains("COVERAGE ·"),
+            t.contains("╭ COVERAGE"),
         ]
     };
     // The key that hides each pane of `shown`.
@@ -555,7 +555,7 @@ fn events_fill_the_left_column_and_keep_names_and_actions_aligned() {
     let (_, top) = find(&buf, "╭ EVENTS").unwrap();
     let shown = event_lines(&frame);
     assert_eq!(shown, 78 - top - 3, "{frame}");
-    assert!(shown > 30 && frame.contains(&format!("EVENTS · {} more", 100 - shown)));
+    assert!(shown > 30 && shown < 100 && frame.contains("E  events"));
     let entries: Vec<_> = frame
         .lines()
         .skip(top + 1)
@@ -614,11 +614,12 @@ fn the_process_graph_grows_only_after_every_process_fits() {
     let buf = render_layout(&s, LayoutSettings::default(), &HC, 208, 90);
     let frame = text(&buf);
     let (x, y) = find(&buf, "RECENT CPU").unwrap();
-    assert!(lines(&buf)[y + 4].contains("23.4%"), "{frame}");
-    // The highest reading fills all four lines of the first graph.
+    assert!(lines(&buf)[y + 1].contains("23.4%"), "{frame}");
+    assert!(lines(&buf)[y + 3].contains("──────"), "{frame}");
+    // The highest reading fills both lines of the first graph.
     assert!(
         (x - 2..x + 10)
-            .any(|x| (1..=4).all(|offset| buf[(x as u16, (y + offset) as u16)].symbol() == "█")),
+            .any(|x| (1..=2).all(|offset| buf[(x as u16, (y + offset) as u16)].symbol() == "█")),
         "{frame}"
     );
     assert!(
@@ -643,7 +644,7 @@ fn timeline_preserves_plan_and_shows_overlap_above_an_open_panel() {
             && compact.lines().nth(3).unwrap().contains("STATE"),
         "{compact}"
     );
-    key(&mut state, &s, KeyCode::Char('R'));
+    key(&mut state, &s, KeyCode::Char('E'));
     let panel = text(&render(&s, &mut state, 160, 50));
     let chart = panel.lines().find(|line| line.contains("peak 5")).unwrap();
     assert!(
@@ -727,7 +728,7 @@ fn helpers_and_coverage_stack_next_to_events_when_there_is_room() {
         36,
     );
     let t = text(&buf);
-    assert!(t.contains("HELPERS") && !t.contains("COVERAGE ·"), "{t}");
+    assert!(t.contains("HELPERS") && !t.contains("╭ COVERAGE"), "{t}");
     assert_eq!(
         find(&buf, "EVENTS").unwrap().1,
         find(&buf, "HELPERS").unwrap().1
@@ -856,7 +857,10 @@ fn pane_toggles_show_and_hide_each_pane_and_gaps_stay_marked() {
     );
     key(&mut state, &s, KeyCode::Char('c'));
     let t = render_text(&mut state, &s);
-    assert!(t.contains("COVERAGE · 2 gaps"), "{t}");
+    assert!(
+        t.contains("╭ COVERAGE") && t.contains("2 coverage gaps"),
+        "{t}"
+    );
     key(&mut state, &s, KeyCode::Char('h'));
     key(&mut state, &s, KeyCode::Char('c'));
     let t = render_text(&mut state, &s);
@@ -894,10 +898,7 @@ fn pane_toggles_show_and_hide_each_pane_and_gaps_stay_marked() {
     key(&mut state, &s, KeyCode::Char('c'));
     let t = render_text(&mut state, &s);
     assert!(
-        t.contains("COVERAGE ─")
-            && !t.contains("COVERAGE ·")
-            && t.contains("Synthetic data")
-            && t.contains("✓ coverage"),
+        t.contains("╭ COVERAGE ─") && t.contains("Synthetic data") && t.contains("✓ coverage"),
         "{t}"
     );
     // There is no key for DETAILS: it follows the selection.

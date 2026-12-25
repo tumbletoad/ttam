@@ -2,7 +2,7 @@
  worked 3h18 · waited 50m                        ▁█▄▄█▄▄█▁▄▄▄                   
  1+ working 1h · 2+ at once 1h · peak 5          ████████████                   
  STATE           AGENT                    LAST   60m      now   WORKED   WAITED 
- ─────────── t hide timeline · U usage · R resources · W pauses · 1–6 of 21 ↓ ─ 
+                t hide timeline   W pauses   U usage   R resources  1–6 of 21 ↓ 
  ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m           
  ○ idle          dev-72                    12h   ▁▁▁▁▁▁▁▁▁▁▁▁        0        0 
  ‖ suspended     notes                    2h00   ║║║║║║║║║║║║        0        0 

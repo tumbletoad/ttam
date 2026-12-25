@@ -678,7 +678,7 @@ test("PLAN shows a block per account, each closed until it is opened", () => {
     "✗ week ━━━━━━━━━━ 100% 5d15h",
     "credits 1,200",
   ]);
-  assert.equal(blocksOf(at.plan)[1]?.[2], "  week out in 1d1h ━━━━│━━━━━  71% 4d   ");
+  assert.equal(blocksOf(at.plan)[1]?.[2], "  week out in 1d1h ━━━━∣━━━━━  71% 4d   ");
   // Each block's head is its button, which names its account and state in
   // words and says that it is closed; each mark says what it means.
   const heads = at.plan.children.map((block) => block.children[0]);

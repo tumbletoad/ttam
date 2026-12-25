@@ -8,8 +8,8 @@ use super::{
 use crate::config::{ConfigOrigin, FileSettings, SettingValue};
 use crate::ui::{
     ViewContext,
-    dashboard::{bottom_note, card_block, card_title},
-    panels::panel_rects,
+    dashboard::card_title,
+    panels::{panel_heading, panel_rects},
     state::UiState,
     table::{Window, scroll_note},
     text::{
@@ -18,7 +18,7 @@ use crate::ui::{
     },
     theme::{Role, Theme},
 };
-use ratatui::{buffer::Buffer, layout::Rect, style::Style, text::Line, widgets::Widget};
+use ratatui::{buffer::Buffer, layout::Rect, style::Style, text::Line};
 use unicode_segmentation::UnicodeSegmentation;
 
 const INDENT: usize = 6;
@@ -477,6 +477,9 @@ impl SettingsPage {
         }
         if matches!(self.edit, Edit::Path(_)) && around.len() + list.field.len() > height {
             around.path.clear();
+            if list.field.len() <= height && list.field.len() + around.hints.len() > height {
+                around.hints.truncate(height - list.field.len());
+            }
         }
         around
     }
@@ -640,16 +643,20 @@ pub(in crate::ui) fn draw_settings(
         put(buf, body.x, body.y, width, title, Align::Left);
         return action;
     };
-    let mut block = card_block(t, title, Role::Track);
     let total = list.lines.len();
     let win = Window {
         sticky: None,
         start: page.scroll,
         end: (page.scroll + list_h).min(total),
     };
-    if let Some(note) = scroll_note(&win, total) {
-        block = block.title_bottom(bottom_note(t, note));
-    }
-    block.render(outer, buf);
+    panel_heading(
+        buf,
+        outer,
+        title,
+        scroll_note(&win, total),
+        None,
+        Role::Track,
+        t,
+    );
     action
 }

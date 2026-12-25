@@ -1,9 +1,8 @@
   ◆    agents 30    working 0    idle 30    subagents 0    │    cpu 6.0%    mem 3.5G    ● 08:30:00  
- ╭ AGENTS ───────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ last hour · 30 sessions worked 3h20 · waited 16m                      ▄██▃                     │ 
  │ 1+ working 29m · 2+ at once 25m30s · peak 14                ▁▁▁▁▁▁▁▁▂▆█████▄                   │ 
  │ STATE           AGENT                   CONTEXT      LAST   60m          now   WORKED   WAITED │ 
- │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   30 sessions   week  36% 2d18h  ● 0m                                             │ 
  │ ○ idle          session-21               646k  65%     4m                ▆▆▁    4m30s        0 │ 
  │ ○ idle          session-22               646k  65%     4m                ◆▆▁       3m       1m │ 
@@ -14,11 +13,12 @@
  │ ○ idle          session-27               646k  65%     1m                  ▁    1m30s        0 │ 
  │ ○ idle          session-28               646k  65%     1m                  ▁       1m        0 │ 
  │›○ idle          session-29               646k  65%    30s                  ▁      30s        0 │ 
- ╰ ▆ working   ◆ waiting   ▁ idle ──────────────────── t hide timeline · U usage · 23–31 of 31 ↑ ─╯ 
- ╭ RESOURCES · all 30 hosts + 5 helpers · CPU 6.0% · MEM 4.1G ────────────────────────────────────╮ 
+ │ ▆ working   ◆ waiting   ▁ idle   blank: no history   t hide timeline   W pauses  23–31 of 31 ↑ │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ RESOURCES ─────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ all 30 hosts + 5 helpers · CPU 6.0% · MEM 4.1G                             R open  1–2 of 35 ↓ │ 
  │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER PROCESS                         │ 
  │   0.2% ━━━━━━   3%  120M           ▁▁      0.2% 20000 Claude   session-00 · CLI                │ 
  │   0.2% ━━━━━━   3%  120M           ▁▁      0.2% 20001 Claude   session-01 · CLI                │ 
- │   0.2% ━━━━━━   3%  120M           ▁▁      0.2% 20002 Claude   session-02 · CLI                │ 
- ╰ R focus ───────────────────────────────────────────────────────────────────────── 1–3 of 35 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  select   ?  help   DETAILS does not fit at this height · Enter opens the full view 

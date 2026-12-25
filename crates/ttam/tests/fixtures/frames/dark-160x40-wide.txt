@@ -1,16 +1,16 @@
   ◆    agents 14    working 7    waiting 2    shell 1    failed 1    idle 5    suspended 1    subagents 5    │    cpu 39.2%    mem 2.8G             ● 08:30:00  
  ╭ PLAN ─────────────────────────────────────────────┬───────────────────────────────────────────────────┬────────────────────────────────────────────────────╮ 
  │ ▍Claude Code  Max 20x                        ● 0m │ ▍codex-work  Business               ○ cached 3h00 │ ▍Antigravity                                 ● 0m  │ 
- │   5h                        ━━━━━│━━━━   6% 2h26  │   5h                        ━━━━━━━━━━    – reset │   5h · Gemini   out in 2h04 ━━━│━━━━━━  40% 3h10   │ 
- │   week                      ━━━━━━│━━━  36% 2d18h │   week          out in 1d1h ━━━━│━━━━━  71% 4d    │   5h · Claude               ━━━━━━━━━━   0%        │ 
- │   week · Fable              ━━━━━━│━━━  58% 2d18h │ ▍codex-personal  Plus                        ● 1m │   week · Gemini out in 2d7h ━│━━━━━━━━  30% 6d     │ 
+ │   5h                        ━━━━━∣━━━━   6% 2h26  │   5h                        ━━━━━━━━━━    – reset │   5h · Gemini   out in 2h04 ━━━∣━━━━━━  40% 3h10   │ 
+ │   week                      ━━━━━━∣━━━  36% 2d18h │   week          out in 1d1h ━━━━∣━━━━━  71% 4d    │   5h · Claude               ━━━━━━━━━━   0%        │ 
+ │   week · Fable              ━━━━━━∣━━━  58% 2d18h │ ▍codex-personal  Plus                        ● 1m │   week · Gemini out in 2d7h ━∣━━━━━━━━  30% 6d     │ 
  │   resets 2 · 4d6h   extra 12%                     │   5h                        ╌╌╌╌╌╌╌╌╌╌    —       │   week · Claude             ━━━━━━━━━━   0%        │ 
  │                                                   │ ✗ week                      ━━━━━━━━━━ 100% 5d15h │   week · Argon              ━━━━━━━━━━   0%        │ 
- │                                                   │   credits 53,137                                  │                                                    │ 
- ╰───────────────────────────────────────────────────┴───────────────────────────────────────────────────┴──────────────────────────────────── U all details ─╯ 
- ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ │                                                   │   credits 53,137                                  │                                      U all details │ 
+ ╰───────────────────────────────────────────────────┴───────────────────────────────────────────────────┴────────────────────────────────────────────────────╯ 
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ STATE           SURFACE      AGENT                     PROJECT               MODEL               CONTEXT                  LAST ACTIVITY       CPU          │ 
- │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │                                                                                                           t timeline   W pauses   P projects  1–19 of 24 ↓ │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                             │ 
  │ ○ idle          CLI          dev-72                    ~/Dev                 opus-5.5·high       ━━━━━  646k  65%          12h  Bash          ▁▁▁▁▁▁▁  0.0 │ 
  │ ‖ suspended     CLI          notes                     ~/notes               haiku-5.5·low       ━━━━━   12k   6%         2h00  Write             ▁▁▁  0.0 │ 
@@ -30,11 +30,11 @@
  │ ○ idle          app-server   Draft release notes       release/notes …/1.4   gpt-6.1-sol·med     ━━━━━  372k  93%          10m  shell         ↳ 7900       │ 
  │ ❯ shell    3m   exec         Release checklist         release release/1.4   gpt-6.1-sol·med     ━━━━━  372k  93%           1s  shell         ↳ 7700       │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                                             │ 
- ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · P projects · 1–19 of 24 ↓ ─╯ 
- ╭ EVENTS · 21 more ─────────────────────────────────────────────╮ ╭ RESOURCES · all 11 hosts + 5 helpers · CPU 39.2% · MEM 3.4G ─────────────────────────────╮ 
- │   3m  ▲  Antigravity  Review the cache eviction       started │ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                │ 
- │   4m  ▲  Claude       scan fixtures                   started │ │  23.4% ━━━━━━  60%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code      │ 
- │   5m  ▲  Codex        Map endpoints                   started │ │   6.8% ━━━━━━  17%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation      │ 
- │   7m  ▲  Codex        Release checklist               started │ │   4.6% ━━━━━━  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Antigravity Port the tile cache…   │ 
- ╰──────────────────────────────────────────────── E all events ─╯ ╰ R focus ─────────────────────────────────────────────────────────────────── 1–3 of 16 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS ───────────────────────────────────────────────────────╮ ╭ RESOURCES ───────────────────────────────────────────────────────────────────────────────╮ 
+ │   3m  ▲  Antigravity  Review the cache eviction       started │ │ all 11 hosts + 5 helpers · CPU 39.2% · MEM 3.4G                      R open  1–2 of 16 ↓ │ 
+ │   4m  ▲  Claude       scan fixtures                   started │ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                │ 
+ │   5m  ▲  Codex        Map endpoints                   started │ │  23.4% ━━━━━━  60%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code      │ 
+ │   7m  ▲  Codex        Release checklist               started │ │   6.8% ━━━━━━  17%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation      │ 
+ ╰───────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    ↑↓  select    w  waiting    /  filter    p e r h c  panes    E  events    s  settings    ?  help                  C 2 coverage gaps · scan 38 ms  

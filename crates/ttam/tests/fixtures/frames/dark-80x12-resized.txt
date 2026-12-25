@@ -2,7 +2,7 @@
  worked 3h18 · waited 50m                        ▁█▄▄█▄▄█▁▄▄▄                   
  1+ working 1h · 2+ at once 1h · peak 5          ████████████                   
  STATE           AGENT                    LAST   60m      now   WORKED   WAITED 
- ───────── t hide timeline · U usage · R resources · W pauses · 13–17 of 21 ↕ ─ 
+              t hide timeline   W pauses   U usage   R resources  13–17 of 21 ↕ 
  ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ cached 3h00  
  ⠹ working  9m   API documentation          2s   ▆▆▆▆▁▁▆▁▆▁▆▆      39m        0 
  ⠦ working  5m   └─ explorer · Map end…     4s              ▆       5m        0 

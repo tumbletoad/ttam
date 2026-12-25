@@ -2,36 +2,36 @@
                                                                                                               
  ╭ PLAN ──────────────────────────────────────────────┬─────────────────────────────────────────────────────╮ 
  │ ▍Claude Code  Max 20x                         ● 0m │ ▍codex-work + codex-personal  Plus            ● 1m  │ 
- │   5h                         ━━━━━│━━━━   6% 2h26  │   5h                         ╌╌╌╌╌╌╌╌╌╌    —        │ 
- │   week                       ━━━━━━│━━━  36% 2d18h │ ✗ week                       ━━━━━━━━━━ 100% 5d15h  │ 
- │ ○ week · Fable               ━━━━━│━━━━  58% 2d18h │   credits 1,200                                     │ 
+ │   5h                         ━━━━━∣━━━━   6% 2h26  │   5h                         ╌╌╌╌╌╌╌╌╌╌    —        │ 
+ │   week                       ━━━━━━∣━━━  36% 2d18h │ ✗ week                       ━━━━━━━━━━ 100% 5d15h  │ 
+ │ ○ week · Fable               ━━━━━∣━━━━  58% 2d18h │   credits 1,200                                     │ 
  │   resets 2 · 4d6h   extra 12%                      ├─────────────────────────────────────────────────────┤ 
  ├────────────────────────────────────────────────────┤ ▍Antigravity                                  ● 0m  │ 
- │ ▍codex-old                 ⊘ expired · cached 3h00 │   5h · Gemini    out in 2h04 ━━━│━━━━━━  40% 3h10   │ 
+ │ ▍codex-old                 ⊘ expired · cached 3h00 │   5h · Gemini    out in 2h04 ━━━∣━━━━━━  40% 3h10   │ 
  │   5h                         ━━━━━━━━━━  22% 3h00  │   5h · Claude                ━━━━━━━━━━   0%        │ 
- │   week                       ━━━━━━│━━━  64% 2d    │   week · Gemini  out in 2d7h ━│━━━━━━━━  30% 6d     │ 
+ │   week                       ━━━━━━∣━━━  64% 2d    │   week · Gemini  out in 2d7h ━∣━━━━━━━━  30% 6d     │ 
  │   sign-in expired                                  │   week · Claude              ━━━━━━━━━━   0%        │ 
  ├────────────────────────────────────────────────────┤   week · Argon               ━━━━━━━━━━   0%        │ 
  │ ▍codex-shared                         ⊘ no account ├─────────────────────────────────────────────────────┤ 
  │   sign-in names no account, so it is not asked     │ ▍codex-team  Team             ! failed · cached 9m  │ 
- ├────────────────────────────────────────────────────┤   5h                         ━━━│━━━━━━  22% 3h00   │ 
- │ ▍codex-key                         ⊘ no plan usage │   week                       ━━━━━━━│━━  64% 2d     │ 
+ ├────────────────────────────────────────────────────┤   5h                         ━━━∣━━━━━━  22% 3h00   │ 
+ │ ▍codex-key                         ⊘ no plan usage │   week                       ━━━━━━━∣━━  64% 2d     │ 
  │   An API key sign-in has no plan usage.            │ ✗ account · spend cap                               │ 
  ├────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┤ 
  │ ▍codex-asking                             ◌ asking │ ▍codex-held                              ! refused  │ 
  ├────────────────────────────────────────────────────┤   May ask again in 9m · The usage service turned    │ 
  │ ▍codex-share                ! unseen · cached 2h00 │   the request away.                                 │ 
- │   5h                         │━━━━━━━━━  22% 3h00  ├─────────────────────────────────────────────────────┤ 
- │   week                       ━━━━━━━│━━  64% 2d    │ ▍codex-new                              — not read  │ 
+ │   5h                         ∣━━━━━━━━━  22% 3h00  ├─────────────────────────────────────────────────────┤ 
+ │   week                       ━━━━━━━∣━━  64% 2d    │ ▍codex-new                              — not read  │ 
  │   Home directory could not be looked at: its       │   No cached usage reading available.                │ 
  │   account is not read this time.                   ├─────────────────────────────────────────────────────┤ 
  ├────────────────────────────────────────────────────┤ ▍Antigravity                    ⊘ sign-in not read  │ 
  │ ▍claude-hub                    ⊘ account not shown │   No token file here: Antigravity keeps its         │ 
  │   Its settings.json sets ANTHROPIC_AUTH_TOKEN:     │   sign-in in the system keyring, which TTAM does    │ 
  │   Claude Code here may not use the home's saved    │   not read.                                         │ 
- │   sign-in.                                         │                                                     │ 
- ╰────────────────────────────────────────────────────┴───────────────────────────────────── U all details ─╯ 
- ╭ AGENTS ─────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ │   sign-in.                                         │                                       U all details │ 
+ ╰────────────────────────────────────────────────────┴─────────────────────────────────────────────────────╯ 
+ ╭ AGENTS ──────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k         ▁██▄▄█▄▄▄▄▄█▄▄▄▄▄                   │ 
  │ 1+ working 1h · 2+ at once 1h · peak 5                               █████████████████                   │ 
  │ STATE           AGENT                            CONTEXT      LAST   60m           now   WORKED   WAITED │ 
@@ -60,31 +60,31 @@
  │ ○ idle          Fix the flaky upload test          58k    ?     6m   ▆▆▆▆▆▁▆▆▁▆▆▁▆▆▆▁▁      37m        0 │ 
  │ ⠸ working  4m   Port the tile cache to Rust        96k    ?    12s   ▁▁▆▆▆▆▆▁▆▆▆▁▁▆▆▁▆      38m        0 │ 
  │ ⠧ working  3m   └─ Reviewer · Review the cach…     32k    ?     2s                   ▆       3m        0 │ 
- ╰──────────────────────────────────────────────────────────────────────────────────────── t hide timeline ─╯ 
- ╭ EVENTS ──────────────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ────╮ 
- │   3m ▲ Review the cache eviction     │ │   CPU↓ SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS         │ 
- │   4m ▲ scan fixtures started         │ │  23.4%   61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui         │ 
- │   5m ▲ Codex · Map endpoints started │ │   6.8%   18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documenta…  │ 
- │   7m ▲ Release checklist started     │ │   4.6%   12%  270M       ▁▂▂▂▂▂      6.2%  8810 Port the tile…  │ 
- │   9m ▼ Draft the tile format notes   │ │   2.1%    5%  290M      ▁▂▁▁▂▁▁      4.0%  5520 sdk-docs-6f     │ 
- │  10m ▲ Audit renderer parity started │ │   1.2%    3%  340M        ▁▁▂▁▁      3.9%  7700 3 threads       │ 
- │  12m ◆ Claude · sdk-docs-6f waiting  │ │   0.4%    1%  170M          ▁▁▁      1.0%  9001 Garden planner  │ 
- │  15m ▼ Lint the workspace ended      │ │   0.1%   <1%  210M           ▁▁      0.1%  6001 dev-72 · CLI    │ 
- │  25m ▲ Check resize behaviour        │ │   0.0%    0%  380M ▁▁▁▁▁▁▁▁▁▁▁▁      0.0%  3812 dev-72 · CLI    │ 
- │  28m ◆ Claude · dev-72 waiting       │ │   0.0%    0%  260M            —         —  7802 helper · Code…  │ 
- │  30m ▲ Claude · dev-72 started       │ │   0.0%    0%  188M            —         —  4420 helper · Clau…  │ 
- │  31m ◆ Claude · ttam-ui waiting      │ │   0.0%    0%  160M         ▁▁▁▁      0.3%  8420 Fix the flaky…  │ 
- │  45m ▲ Claude · sdk-docs-6f started  │ │   0.0%    0%  150M          ▁▁▁      0.4%  5120 notes · CLI     │ 
- │  50m ✗ Codex · Garden planner failed │ │   0.0%    0%   96M            —         —  4410 helper · Clau…  │ 
- │  52m ◆ Claude · ttam-ui waiting      │ │   0.0%    0%   52M            —         —  7740 helper · Code…  │ 
- │ 1h12 ▲ Claude · ttam-ui started      │ │   0.0%    0%   24M            —         —  7690 helper · Code…  │ 
- │ 1h20 ▲ Garden planner started        │ │                                                                 │ 
+ │ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown  t hide timeline │ 
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS ──────────────────────────────╮ ╭ RESOURCES ──────────────────────────────────────────────────────╮ 
+ │   3m ▲ Review the cache eviction     │ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G          R open │ 
+ │   4m ▲ scan fixtures started         │ │   CPU↓ SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS         │ 
+ │   5m ▲ Codex · Map endpoints started │ │  23.4%   61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui         │ 
+ │   7m ▲ Release checklist started     │ │   6.8%   18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documenta…  │ 
+ │   9m ▼ Draft the tile format notes   │ │   4.6%   12%  270M       ▁▂▂▂▂▂      6.2%  8810 Port the tile…  │ 
+ │  10m ▲ Audit renderer parity started │ │   2.1%    5%  290M      ▁▂▁▁▂▁▁      4.0%  5520 sdk-docs-6f     │ 
+ │  12m ◆ Claude · sdk-docs-6f waiting  │ │   1.2%    3%  340M        ▁▁▂▁▁      3.9%  7700 3 threads       │ 
+ │  15m ▼ Lint the workspace ended      │ │   0.4%    1%  170M          ▁▁▁      1.0%  9001 Garden planner  │ 
+ │  25m ▲ Check resize behaviour        │ │   0.1%   <1%  210M           ▁▁      0.1%  6001 dev-72 · CLI    │ 
+ │  28m ◆ Claude · dev-72 waiting       │ │   0.0%    0%  380M ▁▁▁▁▁▁▁▁▁▁▁▁      0.0%  3812 dev-72 · CLI    │ 
+ │  30m ▲ Claude · dev-72 started       │ │   0.0%    0%  260M            —         —  7802 helper · Code…  │ 
+ │  31m ◆ Claude · ttam-ui waiting      │ │   0.0%    0%  188M            —         —  4420 helper · Clau…  │ 
+ │  45m ▲ Claude · sdk-docs-6f started  │ │   0.0%    0%  160M         ▁▁▁▁      0.3%  8420 Fix the flaky…  │ 
+ │  50m ✗ Codex · Garden planner failed │ │   0.0%    0%  150M          ▁▁▁      0.4%  5120 notes · CLI     │ 
+ │  52m ◆ Claude · ttam-ui waiting      │ │   0.0%    0%   96M            —         —  4410 helper · Clau…  │ 
+ │ 1h12 ▲ Claude · ttam-ui started      │ │   0.0%    0%   52M            —         —  7740 helper · Code…  │ 
+ │ 1h20 ▲ Garden planner started        │ │   0.0%    0%   24M            —         —  7690 helper · Code…  │ 
  │ 1h30 ▲ API documentation started     │ │                                                                 │ 
  │ 2h00 ‖ Claude · notes suspended      │ │                                                                 │ 
  │ 2h18 ▼ Codex · Nightly import ended  │ │                                                                 │ 
  │ 2h30 ▲ Claude · notes started        │ │                                                                 │ 
  │ 2h40 ▲ Fix the flaky upload test     │ │                                                                 │ 
  │ 4h10 ▲ Debug Bluetooth pairing       │ │                                                                 │ 
- │                                      │ │                                                                 │ 
- ╰──────────────────────────────────────╯ ╰ R focus ────────────────────────────────────────────────────────╯ 
+ ╰──────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────╯ 
   q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help             C 2 gaps  

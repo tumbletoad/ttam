@@ -1187,99 +1187,49 @@ fn narrow_summary_bars_keep_long_counts_whole() {
     assert_eq!(words(20), ["123", "⠹45", "◆12", "●"]);
 }
 
-/// At every size, with and without a border, and also where no session
-/// matches. A window that grows loses none of the keys, except `R` to the
-/// timeline's legend, and all to its totals on the one rule of a low
-/// window.
 #[test]
-fn agents_names_its_readers_in_its_frame() {
+fn dashboard_hints_only_occupy_free_space_inside_the_panes() {
     let s = demo();
-    let mut helpers = demo();
-    helpers.agents.clear();
-    helpers.resources.clear();
-    let mut plain = demo();
-    plain.resources.clear();
-    plain.helpers.clear();
-    for (s, filter, timeline, from) in [
-        // The columns from which a border names `t` and `R`.
-        (&s, "", false, [41, 60]),
-        (&s, "", true, [41, 151]),
-        (&s, "zz", false, [usize::MAX, 41]),
-        (&helpers, "", false, [usize::MAX, 41]),
-        (&plain, "", false, [41, usize::MAX]),
-    ] {
-        let mut state = UiState::new();
-        state.filter = filter.into();
-        state.timeline = timeline;
-        let t = if timeline {
-            " t hide timeline "
-        } else {
-            " t timeline "
-        };
-        for h in [12, 13, 40] {
-            let mut named = [false; 3];
-            for w in 41..=200 {
-                let all = lines(&render(s, &mut state, w, h));
-                let shown = [
-                    all.iter().any(|l| l.contains(t)),
-                    all.iter()
-                        .any(|l| l.contains(" R resources ") || l.contains(" R focus ")),
-                ];
-                let case = format!("{filter:?} {timeline} {w}x{h}\n{}", all.join("\n"));
-                // The way to all usage is before R, or in PLAN's frame.
-                let usage = [" U usage ", " U all details "];
-                let usage = usage.map(|key| all.iter().any(|l| l.contains(key)));
-                assert!(usage != [true; 2], "{case}");
-                assert!(!shown[1] || usage != [false; 2], "{case}");
-                let shown = [shown[0], shown[1], usage != [false; 2]];
-                assert!(shown[2] || !named[2] || (timeline && h == 12), "{case}");
-                for (key, from) in from.into_iter().enumerate() {
-                    let gives = timeline && (h == 12 || key == 1);
-                    assert!(shown[key] || !named[key] || gives, "{case}");
-                    // Beside its title the one rule has less room.
-                    let from = from.saturating_add(if h == 12 { 40 } else { 0 });
-                    assert!(shown[key] || usize::from(w) < from, "{case}");
-                    assert!(!shown[key] || from < usize::MAX, "{case}");
-                }
-                named = shown;
+    let mut state = UiState::new();
+    for c in "hc".chars() {
+        key(&mut state, &s, KeyCode::Char(c));
+    }
+    for (w, h) in [(42, 13), (80, 24), (120, 40), (208, 78)] {
+        let frame = render(&s, &mut state, w, h);
+        assert_complete_cards(&frame, "pane hints");
+        for line in lines(&frame) {
+            for part in line.split('╰').skip(1) {
+                let rule = part.split_once('╯').unwrap().0;
+                assert!(rule.chars().all(|c| matches!(c, '─' | '┴')), "{line}");
+            }
+            for part in line.split('╭').skip(1) {
+                let title = part
+                    .split_once('╮')
+                    .unwrap()
+                    .0
+                    .trim_matches(['─', ' ', '┬', '┴']);
+                assert!(
+                    [
+                        "PLAN",
+                        "AGENTS",
+                        "RESOURCES",
+                        "EVENTS",
+                        "HELPERS",
+                        "COVERAGE"
+                    ]
+                    .contains(&title),
+                    "{line}"
+                );
             }
         }
     }
-    // Where something else has the keys, no border names one.
-    let keys = |s: &Snapshot, state: &mut UiState| {
-        let shown = text(&render(s, state, 160, 60));
-        let named = [
-            "t hide timeline",
-            "U all details",
-            "E all events",
-            "C all notes",
-        ];
-        named.map(|key| shown.contains(key))
-    };
-    for opens in ["", "/", "?", "s"] {
-        let mut state = UiState::new();
-        for c in "hc".chars().chain(opens.chars()) {
-            key(&mut state, &s, KeyCode::Char(c));
-        }
-        assert_eq!(keys(&s, &mut state), [opens.is_empty(); 4], "{opens}");
+    let frame = text(&render(&s, &mut state, 208, 78));
+    for hint in ["t hide timeline", "W pauses", "R open", "C all notes"] {
+        assert!(frame.contains(hint), "{frame}");
+        key(&mut state, &s, KeyCode::Char('/'));
+        assert!(!text(&render(&s, &mut state, 208, 78)).contains(hint));
+        key(&mut state, &s, KeyCode::Esc);
     }
-    let mut state = UiState::new();
-    key(&mut state, &s, KeyCode::Char('U'));
-    let shown = text(&render(&s, &mut state, 100, 24));
-    assert!(!shown.contains("t timeline"), "{shown}");
-    // A card too narrow for the words keeps the key.
-    let mut state = UiState::new();
-    state.layout.two_columns_width = 40;
-    state.layout.three_columns_width = 40;
-    state.shown.resources = false;
-    state.layout.stack_helpers_coverage = false;
-    key(&mut state, &s, KeyCode::Char('h'));
-    key(&mut state, &s, KeyCode::Char('c'));
-    let shown = text(&render(&s, &mut state, 41, 72));
-    assert!(
-        shown.contains(" E all ─╯") && shown.contains(" C all ─╯"),
-        "{shown}"
-    );
 }
 
 #[test]
@@ -1392,12 +1342,12 @@ fn coverage_hint_leads_to_the_reader_and_disappears_on_entry() {
     key(&mut state, &s, KeyCode::Char('C'));
     let t = text(&render(&s, &mut state, 40, 12));
     assert!(
-        t.contains("COVERAGE · 2 gaps") && !t.contains("C for all notes"),
+        t.contains("╭ COVERAGE") && t.contains("2 gaps") && !t.contains("C for all notes"),
         "{t}"
     );
     let t = text(&render(&s, &mut state, 100, 24));
     assert!(
-        t.contains("STATE") && t.contains("COVERAGE · 2 gaps"),
+        t.contains("STATE") && t.contains("╭ COVERAGE") && t.contains("2 gaps"),
         "{t}"
     );
     // The footer names no key there that would not open the notes.
@@ -1431,7 +1381,7 @@ fn coverage_reader_wraps_the_whole_source_and_message_and_puts_gaps_first() {
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('C'));
     let t = text(&render(&s, &mut state, 40, 12));
-    assert!(t.contains("COVERAGE · 1 gap ·"), "{t}");
+    assert!(t.contains("╭ COVERAGE") && t.contains("1 gap ·"), "{t}");
     let joined = t.replace(['│', ' ', '\n'], "");
     assert!(joined.contains("a-source-longer-than-the-line-東京"), "{t}");
     assert!(joined.contains("Anunverifiedowner.Donotact."), "{t}");

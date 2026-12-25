@@ -1,17 +1,16 @@
   ◆   agents 12   working 7   waiting 2   shell 1   failed 1   idle 3   suspended 1   quiet 1   unknown 1   subagents 5   │   cpu 38.6%   mem 2.5G   load 1.34 2.31 6.54        demo-host   ● 08:30:00  
  ╭ PLAN ──────────────────────────────────────────┬────────────────────────────────────────────────┬────────────────────────────────────────────────┬─────────────────────────────────────────────────╮ 
  │ ▍Claude Code  Max 20x                     ● 0m │ ▍codex-work  Business            ○ cached 3h00 │ ▍codex-personal  Plus                     ● 1m │ ▍Antigravity                              ● 0m  │ 
- │   5h                     ━━━━━│━━━━   6% 2h26  │   5h                     ━━━━━━━━━━    – reset │   5h                     ╌╌╌╌╌╌╌╌╌╌    —       │   5h · Gemini      ~2h04 ━━━│━━━━━━  40% 3h10   │ 
- │   week                   ━━━━━━│━━━  36% 2d18h │   week       out in 1d1h ━━━━│━━━━━  71% 4d    │ ✗ week                   ━━━━━━━━━━ 100% 5d15h │   5h · Claude            ━━━━━━━━━━   0%        │ 
- │   week · Fable           ━━━━━━│━━━  58% 2d18h │                                                │   credits 1,200                                │   week · Gemini    ~2d7h ━│━━━━━━━━  30% 6d     │ 
+ │   5h                     ━━━━━∣━━━━   6% 2h26  │   5h                     ━━━━━━━━━━    – reset │   5h                     ╌╌╌╌╌╌╌╌╌╌    —       │   5h · Gemini      ~2h04 ━━━∣━━━━━━  40% 3h10   │ 
+ │   week                   ━━━━━━∣━━━  36% 2d18h │   week       out in 1d1h ━━━━∣━━━━━  71% 4d    │ ✗ week                   ━━━━━━━━━━ 100% 5d15h │   5h · Claude            ━━━━━━━━━━   0%        │ 
+ │   week · Fable           ━━━━━━∣━━━  58% 2d18h │                                                │   credits 1,200                                │   week · Gemini    ~2d7h ━∣━━━━━━━━  30% 6d     │ 
  │   resets 2 · 4d6h   extra 12%                  │                                                │                                                │   week · Claude          ━━━━━━━━━━   0%        │ 
  │                                                │                                                │                                                │   week · Argon           ━━━━━━━━━━   0%        │ 
- ╰────────────────────────────────────────────────┴────────────────────────────────────────────────┴────────────────────────────────────────────────┴───────────────────────────────── U all details ─╯ 
- ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ ╰────────────────────────────────────────────────┴────────────────────────────────────────────────┴────────────────────────────────────────────────┴─────────────────────────────────────────────────╯ 
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k                                                 ▁▁▁▁▁▄███▄▄▁▁▄▄▄▄▁▁▄██▄▄▁▁▁▁▄▄▁▁▁▁▁▄▄▁▄▄██  ▁▁▄▄▄▄▁▁▄▄▄▄▁▄▄▁▁▁                        │ 
  │ 1+ working 1h · 2+ at once 1h · peak 5                                                                       ██████████████████████████████████████████▆▆██████████████████                        │ 
  │ STATE          AGENT                           MODEL              CONTEXT                 LAST ACTIVITY      60m            45m            30m            15m           now  WORKED  WAITED  WROTE │ 
- │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                                                 1h10     50m    19k │ 
  │ ○ idle         dev-72                          opus-5.5·high      ━━━━━  646k  65%         12h  Bash         ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁       0       0      0 │ 
  │ ‖ suspended    notes                           haiku-5.5·low      ━━━━━   12k   6%        2h00  Write        ║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║       0       0      0 │ 
@@ -33,18 +32,19 @@
  │ ○ idle         Fix the flaky upload test       gemini-4-pro       ╌╌╌╌╌   58k    ? +2.6k    6m  run_command  ▆▆▁▁▁▆▆▆▆▆▁▆▆▆▆▆▆▆▆▁▁▆▆▆▆▆▆▆▁▁▁▁▁▆▆▆▁▁▆▆▆▁▁▁▁▆▆▆▆▆▆▆▆▆▆▆▁▁▁▁▁▁     37m       0   2.6k │ 
  │ ⠸ working  4m  Port the tile cache to Rust     gemini-4-pro       ╌╌╌╌╌   96k    ? +4.3k   12s  run_command  ▁▁▁▁▁▁▆▆▆▆▆▆▆▆▆▆▆▁▁▁▆▆▆▆▁▁▁▁▆▆▆▆▆▆▆▆▆▆▆▆▆▁▁▁▁▁▆▆▆▆▆▆▆▆▁▁▁▁▆▆▆▆     38m       0   5.5k │ 
  │ ⠧ working  3m  └─ Reviewer · Review the cach…  gemini-4-flash     ╌╌╌╌╌   32k    ? +1.2k    2s  run_command                                                            ▆▆▆▆      3m       0   1.2k │ 
- ╰ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ───────────────────────────────────────────────────────────────────── t hide timeline ─╯ 
- ╭ EVENTS · 12 more ──────────────────────────────────────────────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G · agents idle over 1h: 1 host, 380M ────────────────╮ 
- │   3m ▲ Antigravity gemini-4-flash  Review the cache eviction           started │ │   CPU↓    CPU SHARE    MEM    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                │ 
- │   4m ▲ Claude      haiku-5.5·low   scan fixtures                       started │ │  23.4%  ━━━━━━  61%   412M  ▂▂▃▆▅▄▆█▆▅▄▅      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code      │ 
- │   5m ▲ Codex       gpt-6.1-sol·med Map endpoints                       started │ │   6.8%  ━━━━━━  18%   220M       ▁▂▃▂▂▂▂       9.0%   7801  ⠹ working   9m  Codex        API documentation      │ 
- │   7m ▲ Codex       gpt-6.1-sol·med Release checklist                   started │ │   4.6%  ━━━━━━  12%   270M        ▁▂▂▂▂▂       6.2%   8810  ⠹ working   4m  Antigravity  Port the tile cache…   │ 
- │   9m ▼ Antigravity                 Draft the tile format notes           ended │ ╰ R focus ────────────────────────────────────────────────────────────────────────────────────────── 1–3 of 15 ↓ ─╯ 
- │  10m ▲ Claude      opus-5.5·high   Audit renderer parity               started │ ╭ HELPERS · not counted as agents ────────────────────────────────────────────────────────────────────────────────╮ 
+ │ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history                                                             t hide timeline   W pauses │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS ────────────────────────────────────────────────────────────────────────╮ ╭ RESOURCES ──────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │   3m ▲ Antigravity gemini-4-flash  Review the cache eviction           started │ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G · agents idle over 1h: 1 host, 380M         R open  1–2 of 15 ↓ │ 
+ │   4m ▲ Claude      haiku-5.5·low   scan fixtures                       started │ │   CPU↓    CPU SHARE    MEM    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                │ 
+ │   5m ▲ Codex       gpt-6.1-sol·med Map endpoints                       started │ │  23.4%  ━━━━━━  61%   412M  ▂▂▃▆▅▄▆█▆▅▄▅      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code      │ 
+ │   7m ▲ Codex       gpt-6.1-sol·med Release checklist                   started │ │   6.8%  ━━━━━━  18%   220M       ▁▂▃▂▂▂▂       9.0%   7801  ⠹ working   9m  Codex        API documentation      │ 
+ │   9m ▼ Antigravity                 Draft the tile format notes           ended │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ │  10m ▲ Claude      opus-5.5·high   Audit renderer parity               started │ ╭ HELPERS ────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │  12m ◆ Claude      sonnet-5.5·med  sdk-docs-6f                         waiting │ │ ■ Codex app server         VS Code · no loaded threads                                              260M   7802 │ 
  │  15m ▼ Claude      sonnet-5.5·med  Lint the workspace                    ended │ │ ■ Codex daemon supervisor                                                                            24M   7690 │ 
  │  25m ▲ Claude      opus-5.5·high   Check resize behaviour              started │ │ ■ Codex node launcher                                                                                52M   7740 │ 
  │  28m ◆ Claude      opus-5.5·high   dev-72                              waiting │ │ ■ Claude CLI               no session registration                                                   96M   4410 │ 
  │  30m ▲ Claude      opus-5.5·high   dev-72                              started │ │ ■ Claude CLI               no prompt seen, sdk-cli session                                          188M   4420 │ 
- ╰───────────────────────────────────────────────────────────────── E all events ─╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    ↑↓  select    w  waiting    /  filter    p e r h c  panes    E  events    s  settings    ?  help                                                          C 2 coverage gaps · scan 38 ms  

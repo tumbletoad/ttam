@@ -1,5 +1,6 @@
   ◆  agents 12  working 7  waiting 2  failed 1  suspended 1         ● 08:30:00  
- ╭ SETTINGS · demo, not saved ────────────────────────────────────────────────╮ 
+ ╭ SETTINGS ──────────────────────────────────────────────────────────────────╮ 
+ │ demo, not saved                                             33–45 of 120 ↕ │ 
  │ File  none                                                                 │ 
  │       Demo: changes apply to this session and are never saved.             │ 
  │                                                                            │ 
@@ -16,9 +17,8 @@
  │       Extra spaces between the columns of AGENTS, HELPERS and DETAILS and  │ 
  │       between the items of the top bar.                                    │ 
  │                                                                            │ 
- │ USAGE                                                                      │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
  │ layout.spacing changed for this session. The demo saves nothing.           │ 
  │ Enter next: +1  r reset to default  ↑↓ select                              │ 
- ╰─────────────────────────────────────────────────────────── 33–46 of 120 ↕ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  

@@ -1,9 +1,8 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    │    cpu 38.6%      ● 08:30:00  
- ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k          ▁██▄▄▄█▁▄▁▄█▁▄▄▄▄▄                           │ 
  │ 1+ working 1h · 2+ at once 1h · peak 5                                ██████████████████                           │ 
  │ STATE           AGENT                             CONTEXT      LAST   60m            now   WORKED   WAITED   WROTE │ 
- │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                     │ 
  │ ○ idle          dev-72                             646k  65%    12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
  │ ‖ suspended     notes                               12k   6%   2h00   ║║║║║║║║║║║║║║║║║║        0        0       0 │ 
@@ -25,12 +24,13 @@
  │ ○ idle          Fix the flaky upload test           58k    ?     6m   ▆▁▆▆▆▁▆▆▁▁▁▆▁▆▆▆▁▁      37m        0    2.6k │ 
  │ ⠸ working  4m   Port the tile cache to Rust         96k    ?    12s   ▁▁▆▆▆▁▆▁▆▆▆▆▁▁▆▆▁▆      38m        0    5.5k │ 
  │ ⠧ working  3m   └─ Reviewer · Review the cache…     32k    ?     2s                    ▆       3m        0    1.2k │ 
- ╰──────────────────────────────────────────────────────────────────────────────────────── t hide timeline · U usage ─╯ 
- ╭ EVENTS · 18 more ────────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ──────────╮ 
- │   3m ▲ Review the cache eviction started │ │   CPU↓ CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS           │ 
- │   4m ▲ Claude · scan fixtures started    │ │  23.4% ━━──  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui           │ 
- │   5m ▲ Codex · Map endpoints started     │ │   6.8% ━───  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentati…  │ 
- │   7m ▲ Codex · Release checklist started │ │   4.6% ━───  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Port the tile c…  │ 
- │   9m ▼ Draft the tile format notes ended │ │   2.1% ━───   5%  290M      ▁▂▁▁▂▁▁      4.0%  5520 sdk-docs-6f       │ 
- ╰─────────────────────────── E all events ─╯ ╰ R focus ──────────────────────────────────────────────── 1–4 of 15 ↓ ─╯ 
+ │ ▆ working ◆ waiting ❯ shell ✗ failed ▁ idle ║ suspended … quiet ? unknown blank: no history        t hide timeline │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS ──────────────────────────────────╮ ╭ RESOURCES ────────────────────────────────────────────────────────────╮ 
+ │   3m ▲ Review the cache eviction started │ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G   R open  1–3 of 15 ↓ │ 
+ │   4m ▲ Claude · scan fixtures started    │ │   CPU↓ CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS           │ 
+ │   5m ▲ Codex · Map endpoints started     │ │  23.4% ━━──  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui           │ 
+ │   7m ▲ Codex · Release checklist started │ │   6.8% ━───  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentati…  │ 
+ │   9m ▼ Draft the tile format notes ended │ │   4.6% ━───  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Port the tile c…  │ 
+ ╰──────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────╯ 
   q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help                       C 2 gaps  

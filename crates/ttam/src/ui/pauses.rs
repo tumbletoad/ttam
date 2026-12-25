@@ -11,9 +11,7 @@ use super::{
     },
     project::Folders,
     state::{PanelScroll, Scroll, UiState},
-    text::{
-        Align, Seg, clean, cut_middle, fit, line_of, plural, put_line, seg, state_age, tw, width_of,
-    },
+    text::{Align, Seg, clean, fit, line_of, plural, put_line, seg, state_age, tw},
     theme::{Role, Theme},
     timeline,
     view::{Shown, View, matching_agent},
@@ -445,110 +443,81 @@ pub(super) enum Heading {
 }
 
 impl Heading {
-    /// Move Tab to the lower border before shortening the label or
-    /// dropping hints from the right. Keep the two shortcuts together
-    /// when the entire list fits and needs no page range.
-    pub(super) fn fit(
-        self,
-        room: usize,
-        below: usize,
-        t: Theme,
-    ) -> (Vec<Seg>, Option<Line<'static>>) {
+    /// Keep a filter and the way back to the other list ahead of totals.
+    /// A framed list has its own context line, a short one shares the title.
+    pub(super) fn fit(self, width: usize, context: Option<usize>, t: Theme) -> Vec<Seg> {
         let dim = t.s(Role::Dim);
-        let accent = t.s(Role::Accent);
-        let mut bottom = None;
-        let mut switch = |target: &'static str, minimum: usize, full: usize| {
-            let wide = full + tw(" · Tab") + tw(target) <= room;
-            let mut tab = Vec::new();
-            if !wide && below > tw(" Tab") + tw(target) {
-                bottom = Some(Line::from(vec![
-                    Span::styled(" Tab", accent),
-                    Span::styled(format!("{target} "), dim),
-                ]));
-            } else {
-                tab.push(seg(if wide { " · Tab" } else { " Tab" }, accent));
-                if minimum + width_of(&tab) + tw(target) <= room {
-                    tab.push(seg(target, dim));
+        let ordered = matches!(self, Self::Events(n) if n > 1);
+        let events = matches!(self, Self::Events(_));
+        let name = if events { "EVENTS" } else { "PAUSES" };
+        let mut title = card_title(t, name, None);
+        let room = context.unwrap_or_else(|| width.saturating_sub(tw(name)));
+        let gap = if context.is_some() { "" } else { " " };
+        let mut info = String::new();
+        let mut hints = Vec::new();
+        let switch = match self {
+            Self::Events(count) => {
+                let count = format!("{gap}{count}");
+                if tw(&count) + tw(" Tab") <= room {
+                    info = count;
                 }
+                "pauses"
             }
-            tab
-        };
-        let (mut title, hints) = match self {
-            Self::Events(n) => {
-                let mut title = card_title(t, "EVENTS", None);
-                let count = format!(" {n}");
-                let order = if n > 1 { " newest first" } else { "" };
-                let close = " · E closes";
-                let minimum = width_of(&title) + tw(&count);
-                let full = minimum + 2 + tw(order) + tw(close);
-                let tab = switch(" pauses", minimum, full);
-                if full + width_of(&tab) <= room {
-                    title.extend(tab);
-                    title.push(seg(format!(" ·{count}{order}"), dim));
-                    title.push(seg(close, dim));
-                    return (title, bottom);
+            Self::Pauses {
+                filter,
+                hints: totals,
+            } => {
+                hints = totals;
+                let spare = room.saturating_sub(tw(" Tab") + tw(gap));
+                if filter.is_empty() {
+                    if spare >= 2 {
+                        info = format!("{gap}1h");
+                    }
+                } else if spare >= 2 {
+                    let cue = if tw(&filter) > 9 && spare >= 8 {
+                        "filtered".to_owned()
+                    } else {
+                        format!("/{}", super::text::cut_middle(&filter, spare - 1))
+                    };
+                    info = format!("{gap}{cue}");
                 }
-                if minimum + width_of(&tab) <= room {
-                    title.push(seg(count, dim));
-                }
-                title.extend(tab);
-                let mut hints = Vec::new();
-                if bottom.is_some() && !order.is_empty() {
-                    hints.push(seg(order, dim));
-                }
-                if let Some(line) = &mut bottom
-                    && width_of(&title) + width_of(&hints) + tw(close) > room
-                    && line.width() + tw(" E closes ") <= below
-                {
-                    line.push_span(Span::styled(" E closes ", dim));
-                } else {
-                    hints.push(seg(close, dim));
-                }
-                (title, hints)
-            }
-            Self::Pauses { filter, hints } => {
-                let filtered = !filter.is_empty();
-                let short = "PAUSES 1h";
-                let wide = "PAUSES · last hour";
-                // Keep a short query intact before expanding Tab to Tab events.
-                let marker = " · filtered";
-                let cue = if !filtered {
-                    String::new()
-                } else if tw(&filter) + 2 <= tw(marker) {
-                    format!(" /{filter}")
-                } else {
-                    marker.to_owned()
-                };
-                let minimum = tw(short) + tw(&cue);
-                let full = if filtered { minimum } else { tw(wide) } + width_of(&hints);
-                let tab = switch(" events", minimum, full);
-                let width = room.saturating_sub(width_of(&tab));
-                let name = if !filtered && width >= full {
-                    wide
-                } else if width >= minimum {
-                    short
-                } else {
-                    "PAUSES"
-                };
-                let mut title = card_title(t, name, None);
-                let spare = width.saturating_sub(tw(name));
-                if filtered && spare >= tw(&cue) {
-                    title.push(seg(cue, t.s(Role::Subtle)));
-                } else if filtered && spare >= 3 {
-                    let query = cut_middle(&filter, spare - 2);
-                    title.push(seg(format!(" /{query}"), t.s(Role::Subtle)));
-                }
-                title.extend(tab);
-                (title, hints)
+                "events"
             }
         };
+        let mut left = room.saturating_sub(tw(&info));
+        let full = format!(" Tab {switch}");
+        let mut tab = if tw(&full) <= left {
+            full
+        } else {
+            " Tab".into()
+        };
+        let close = " · E closes";
+        if ordered && !info.is_empty() && tw(" newest first") + tw(&tab) + tw(close) <= left {
+            info.push_str(" newest first");
+            left -= tw(" newest first");
+        }
+        if !info.is_empty() {
+            title.push(seg(info, dim));
+        }
+        if events && tw(&tab) + tw(close) <= left {
+            hints.push(seg(close, dim));
+        }
         for hint in hints {
-            if width_of(&title) + tw(&hint.text) > room {
+            // Keep the tally before spelling out what Tab opens.
+            let cells = tw(&hint.text);
+            if cells + tw(" Tab") > left {
                 break;
             }
+            if cells + tw(&tab) > left {
+                tab = " Tab".into();
+            }
+            left -= cells;
             title.push(hint);
         }
-        (title, bottom)
+        if tw(&tab) <= left {
+            title.push(seg(tab, t.s(Role::Accent)));
+        }
+        title
     }
 }
 
