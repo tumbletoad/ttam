@@ -18,13 +18,13 @@ own, and how each provider behaves, as observed, is in the [design notes](design
 
 ### Panes
 
-From top to bottom: PLAN (account usage), AGENTS (the session table), DETAILS, EVENTS, HELPERS and
-COVERAGE. PLAN, AGENTS and EVENTS show at start. DETAILS shows the selected session and is there
-exactly while one is selected; nothing is selected at start. HELPERS lists processes that are not
-sessions, such as servers, TTAM's own usage queries and the [T3 Code threads](#t3-code-threads)
-that wait for their delegates. COVERAGE lists what TTAM could not read or check. The footer marks
-gaps even when the pane is hidden. Press `C` to read every note in full, with gaps first. The list
-updates with each collection. Use the arrow keys to scroll and `C` or Esc to return.
+The dashboard starts with PLAN (account usage), AGENTS (the session table), EVENTS and RESOURCES.
+DETAILS appears when you select a session. Nothing is selected at start. HELPERS lists processes
+that are not sessions, such as servers, TTAM's own usage queries and the [T3 Code
+threads](#t3-code-threads) that wait for their delegates. COVERAGE lists what TTAM could not read
+or check. The footer marks gaps even when the pane is hidden. Press `C` to read every note in
+full, with gaps first. The list updates with each collection. Use the arrow keys to scroll and
+`C` or Esc to return.
 
 The top bar marks old counts with `stale` once the last scan is more than three collection
 intervals and more than three seconds old. In very little space it can use `!` instead.
@@ -306,12 +306,13 @@ terminal. Errors and suspensions add nothing here.
 
 ### Events
 
-`E` lists the latest 30 events, newest first. `▲` marks a start, `▼` an end, `◆` a wait for you, `✗`
-a turn that failed and `‖` a suspension. A session that was open before TTAM has no line until
-something changes. One that TTAM first sees later, and that already waits, failed or is suspended,
-has at most its start. A narrow line can leave out the provider and, if space is tighter, show just
-the mark and the session name. A short provider label stays when it helps tell similar names apart.
-Models appear when every line fits with them at your chosen spacing.
+The live terminal keeps the latest 200 events in memory. Press `E` to browse them, newest first.
+`▲` marks a start, `▼` an end, `◆` a wait for you, `✗` a turn that failed and `‖` a suspension. A
+session that was open before TTAM has no line until something changes. One that TTAM first sees
+later, and that already waits, failed or is suspended, has at most its start. A narrow line can
+leave out the provider and, if space is tighter, show just the mark and the session name. A short
+provider label stays when it helps tell similar names apart. Models appear when every line fits
+with them at your chosen spacing.
 
 ### Resources
 
@@ -332,7 +333,8 @@ the previous layout.
   whose agents have all been idle for an hour or more.
 - CPU is a percentage of one core and can exceed 100%. A small positive rate that would round to
   zero reads `<0.1%`. RECENT CPU and PEAK CPU cover up to 12 known readings of a host since the last
-  collection gap, on one scale for all hosts, the newest reading on the right.
+  collection gap, on one scale for all hosts, the newest reading on the right. Once all processes
+  fit, the graphs can grow to four lines each.
 - SHARE counts helpers as well, while the top bar adds up the hosts alone. `—` means that the total
   is zero or a rate is missing.
 
@@ -359,8 +361,10 @@ more panes join it. Press `R` to expand the list while keeping AGENTS in view. P
 to restore the layout.
 
 Adjacent EVENTS, RESOURCES, HELPERS and COVERAGE panes can share a row, with two columns from
-110 terminal columns and three from 240. RESOURCES gets the widest column for its graphs.
-It takes its own row if sharing would leave too little room for names.
+110 terminal columns and three from 240. In two columns EVENTS runs down the left. RESOURCES,
+HELPERS and COVERAGE share the wider right column. Long coverage notes wrap when space allows.
+In three columns RESOURCES gets its own column. It takes its own row if sharing would leave too
+little room for names. Set `stack_helpers_coverage = false` to place each card separately.
 
 Below 20 columns or five lines, TTAM shows a summary. After a resize, wait for the controls
 to reappear before typing. TTAM ignores edits read while the screen was being restored.

@@ -1,6 +1,6 @@
 //! Which panes the dashboard has room for, and how tall each of them is.
 
-use super::{COVERAGE_MAX, EVENTS_MAX, HELPERS_MAX, view::View};
+use super::{COVERAGE_MAX, HELPERS_MAX, view::View};
 use crate::config::{LayoutSettings, Pane};
 use ratatui::layout::Size;
 
@@ -175,14 +175,26 @@ impl Room<'_> {
         }
     }
 
-    /// Give the `spare` lines, where there are more than two, to older events,
-    /// and what is left to the bottom pane, so that no blank lines stand above
-    /// the footer, unless the bottom pane is PLAN, which does not grow.
+    /// Fill the space beside a taller stack before spending extra lines on events.
     fn fill(&self, slots: &mut [Slot], mut spare: u16) {
-        let available = self.view.s.events.len().min(EVENTS_MAX);
-        if spare > 2 {
-            for row in card_rows_of(slots) {
-                grow_events(self.view, row, &mut spare, available);
+        let available = self
+            .view
+            .s
+            .events
+            .len()
+            .min(ttam_core::collector::TERMINAL_EVENTS);
+        for slot in slots.iter_mut() {
+            let Slot::Cards(rows) = slot else { continue };
+            for row in rows {
+                for column in &mut row.columns {
+                    if let [CardKind::Events(shown)] = column.as_mut_slice() {
+                        let height = row.height + spare;
+                        *shown = available.min(height.saturating_sub(2) as usize);
+                        let extra = (*shown as u16 + 2).saturating_sub(row.height);
+                        row.height += extra;
+                        spare -= extra;
+                    }
+                }
             }
         }
         match slots.last_mut() {
@@ -194,27 +206,7 @@ impl Room<'_> {
             Some(Slot::Agents(h) | Slot::Details(h)) => *h += spare,
             Some(Slot::Plan(_)) | None => {}
         }
-        // An EVENTS card taller than its events, next to a taller card or at
-        // the bottom, fills its lines with older events.
-        for row in card_rows_of(slots) {
-            let lines = (row.height as usize).saturating_sub(2);
-            for column in &mut row.columns {
-                if let [CardKind::Events(shown)] = column.as_mut_slice() {
-                    *shown = available.min(lines).max(*shown);
-                }
-            }
-        }
     }
-}
-
-fn card_rows_of(slots: &mut [Slot]) -> impl Iterator<Item = &mut CardRow> {
-    slots
-        .iter_mut()
-        .filter_map(|slot| match slot {
-            Slot::Cards(rows) => Some(rows),
-            _ => None,
-        })
-        .flatten()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,8 +217,7 @@ pub(super) enum CardKind {
     Coverage,
 }
 
-/// One row of cards. Each column holds one card, or HELPERS over COVERAGE
-/// when they are stacked.
+/// One row of cards. Each column is a vertical stack in configured order.
 #[derive(Clone, Debug)]
 pub(super) struct CardRow {
     pub(super) columns: Vec<Vec<CardKind>>,
@@ -236,18 +227,36 @@ pub(super) struct CardRow {
 impl CardRow {
     /// Resource graphs need more space than prose. When RESOURCES is
     /// absent, keep the wider column for EVENTS.
-    pub(super) fn weights(&self) -> Vec<u16> {
-        let resources = self
+    pub(super) fn weights(&self, free: u16) -> Vec<u16> {
+        let processes = self
             .columns
             .iter()
-            .any(|c| matches!(c[..], [CardKind::Resources(_)]));
+            .position(|column| column.iter().any(|k| matches!(k, CardKind::Resources(_))));
+        if self.columns.len() == 2
+            && let Some(i) = processes
+        {
+            // Aim for 7/12, keeping room for CPU SHARE on laptop screens
+            // without taking more than 5/8 from the other card.
+            let cells = u32::from(free);
+            let width = (cells * 7)
+                .div_ceil(12)
+                .max(73)
+                .min((cells * 5).div_ceil(8)) as u16;
+            let mut pair = vec![free - width; 2];
+            pair[i] = width;
+            return pair;
+        }
         self.columns
             .iter()
-            .map(|column| match column[..] {
-                [CardKind::Resources(_)] => 5,
-                [CardKind::Events(_)] => 3,
-                _ if resources && self.columns.len() == 2 => 3,
-                _ => 2,
+            .enumerate()
+            .map(|(i, column)| {
+                if Some(i) == processes {
+                    5
+                } else if matches!(column[..], [CardKind::Events(_)]) {
+                    3
+                } else {
+                    2
+                }
             })
             .collect()
     }
@@ -287,9 +296,15 @@ fn row_height(view: &View<'_>, columns: &[Vec<CardKind>]) -> u16 {
 /// Rows for a run of adjacent card panes. With `stack`, HELPERS and COVERAGE
 /// share one column, next to EVENTS when there is room for two columns.
 fn card_rows(view: &View<'_>, kinds: &[CardKind], columns: usize, stack: bool) -> Vec<CardRow> {
-    let is_side = |kind: &CardKind| matches!(kind, CardKind::Helpers | CardKind::Coverage);
+    // Give EVENTS its own column opposite the stack. In three columns
+    // RESOURCES can stand on its own as well.
+    let beside_events = columns == 2 && kinds.iter().any(|k| matches!(k, CardKind::Events(_)));
+    let is_side = |kind: &CardKind| {
+        matches!(kind, CardKind::Helpers | CardKind::Coverage)
+            || (beside_events && matches!(kind, CardKind::Resources(_)))
+    };
     let side: Vec<CardKind> = kinds.iter().copied().filter(is_side).collect();
-    let stack = stack && side.len() == 2 && (columns >= 2 || kinds.len() == 2);
+    let stack = stack && side.len() >= 2 && (columns >= 2 || kinds.len() == 2);
     let mut groups = Vec::new();
     let mut grouped = false;
     for kind in kinds {
@@ -340,29 +355,6 @@ fn largest(least: u16, full: u16, over: impl Fn(u16) -> u16) -> Option<u16> {
         match over(size) {
             0 => return Some(size),
             lines => size = size.checked_sub(lines).filter(|&size| size >= least)?,
-        }
-    }
-}
-
-/// Show more events in a row's EVENTS card while `spare` lines allow.
-fn grow_events(view: &View<'_>, row: &mut CardRow, spare: &mut u16, available: usize) {
-    for column in 0..row.columns.len() {
-        let [CardKind::Events(shown)] = row.columns[column][..] else {
-            continue;
-        };
-        let mut more = available.saturating_sub(shown);
-        while more > 0 {
-            let mut columns = row.columns.clone();
-            columns[column] = vec![CardKind::Events(shown + more)];
-            let new_height = row_height(view, &columns);
-            let extra = new_height.saturating_sub(row.height);
-            if extra <= *spare {
-                *spare -= extra;
-                row.height = row.height.max(new_height);
-                row.columns = columns;
-                break;
-            }
-            more -= 1;
         }
     }
 }

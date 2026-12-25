@@ -19,7 +19,7 @@
  │ ⠦ working  5m   └─ explorer · Map endpoints         ━━━━━   33k   8%           4s  shell       │ 
  ╰───────────────────────────────────────────── t timeline · U usage · P projects · 1–15 of 24 ↓ ─╯ 
  ╭ EVENTS · 24 more ──────────────────────────────────────────────────────────────────────────────╮ 
- │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
+ │   3m  ▲  Antigravity  gemini-4-flash  Review the cache eviction                        started │ 
  ╰───────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
  ╭ RESOURCES · all 11 hosts + 5 helpers · CPU 39.2% · MEM 3.4G ───────────────────────────────────╮ 
  │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                      │ 

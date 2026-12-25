@@ -377,7 +377,7 @@ fn event_lines(frame: &str) -> usize {
             cell.starts_with(|c: char| c.is_ascii_digit())
                 && matches!(
                     cell.split_whitespace().nth(1),
-                    Some("▲" | "◆" | "▼" | "‖" | "◇")
+                    Some("▲" | "◆" | "▼" | "‖" | "◇" | "✗")
                 )
         })
         .count()

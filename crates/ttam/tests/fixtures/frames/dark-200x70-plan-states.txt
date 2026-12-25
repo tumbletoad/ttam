@@ -47,24 +47,24 @@
  │ ⠸ working  4m   Port the tile cache to Ru…   gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command   ▁▁▁▁▁▁▆▆▆▆▆▆▆▆▆▁▁▁▆▆▆▆▁▁▁▁▆▆▆▆▆▆▆▆▆▆▆▆▆▁▁▁▁▆▆▆▆▆▆▆▁▁▁▁▆▆▆▆      38m        0    5.5k │ 
  │ ⠧ working  3m   └─ Reviewer · Review the…    gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                                                          ▆▆▆       3m        0    1.2k │ 
  ╰ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ───────────────────────────────────────────────────────────────────── t hide timeline ─╯ 
- ╭ EVENTS · 5 more ──────────────────────────────────────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G · agents idle over 1h: 1 host, 380M ─────────────────────────╮ 
- │   3m  ▲  Antigravity · Review the cache eviction started              │ │   CPU↓        CPU SHARE    MEM    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                     │ 
- │   4m  ▲  Claude · scan fixtures started                               │ │  23.4%  ━━━━━━━━━━  61%   412M  ▂▂▃▆▅▄▆█▆▅▄▅      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code           │ 
- │   5m  ▲  Codex · Map endpoints started                                │ │   6.8%  ━━━━━━━━━━  18%   220M       ▁▂▃▂▂▂▂       9.0%   7801  ⠹ working   9m  Codex        API documentation           │ 
- │   7m  ▲  Codex · Release checklist started                            │ │   4.6%  ━━━━━━━━━━  12%   270M        ▁▂▂▂▂▂       6.2%   8810  ⠹ working   4m  Antigravity  Port the tile cache to Ru…  │ 
- │   9m  ▼  Antigravity · Draft the tile format notes ended              │ │   2.1%  ━━━━━━━━━━   5%   290M       ▁▂▁▁▂▁▁       4.0%   5520  ◆ waiting  12m  Claude       sdk-docs-6f · SDK           │ 
- │  10m  ▲  Claude · Audit renderer parity started                       │ │   1.2%  ━━━━━━━━━━   3%   340M         ▁▁▂▁▁       3.9%   7700  ❯ shell     3m  Codex        3 threads · shared host     │ 
- │  12m  ◆  Claude · sdk-docs-6f waiting                                 │ │   0.4%  ━━━━━━━━━━   1%   170M           ▁▁▁       1.0%   9001  ✗ failed   50m  Codex        Garden planner · CLI        │ 
- │  15m  ▼  Claude · Lint the workspace ended                            │ │   0.1%  ━━━━━━━━━━  <1%   210M            ▁▁       0.1%   6001  ◆ waiting  28m  Claude       dev-72 · CLI                │ 
- │  25m  ▲  Claude · Check resize behaviour started                      │ │   0.0%  ━━━━━━━━━━   0%   380M  ▁▁▁▁▁▁▁▁▁▁▁▁       0.0%   3812  ○ idle     12h  Claude       dev-72 · CLI                │ 
- │  28m  ◆  Claude · dev-72 waiting                                      │ │   0.0%  ━━━━━━━━━━   0%   260M             —          —   7802                  Codex        helper · Codex app server   │ 
- │  30m  ▲  Claude · dev-72 started                                      │ │   0.0%  ━━━━━━━━━━   0%   188M             —          —   4420                  Claude       helper · Claude CLI         │ 
- │  31m  ◆  Claude · ttam-ui waiting                                     │ │   0.0%  ━━━━━━━━━━   0%   160M          ▁▁▁▁       0.3%   8420  ○ idle      6m  Antigravity  Fix the flaky upload test   │ 
- │  45m  ▲  Claude · sdk-docs-6f started                                 │ │   0.0%  ━━━━━━━━━━   0%   150M           ▁▁▁       0.4%   5120  ‖ suspended     Claude       notes · CLI · ~/notes       │ 
- │  50m  ✗  Codex · Garden planner failed                                │ │   0.0%  ━━━━━━━━━━   0%    96M             —          —   4410                  Claude       helper · Claude CLI         │ 
- │  52m  ◆  Claude · ttam-ui waiting                                     │ │   0.0%  ━━━━━━━━━━   0%    52M             —          —   7740                  Codex        helper · Codex node launc…  │ 
- │ 1h12  ▲  Claude · ttam-ui started                                     │ │   0.0%  ━━━━━━━━━━   0%    24M             —          —   7690                  Codex        helper · Codex daemon sup…  │ 
- │ 1h20  ▲  Codex · Garden planner started                               │ │                                                                                                                          │ 
- │ 1h30  ▲  Codex · API documentation started                            │ │                                                                                                                          │ 
- ╰──────────────────────────────────────────────────────── E all events ─╯ ╰ R focus ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS · 5 more ───────────────────────────────────────────────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G · agents idle over 1h: 1 host, 380M ────────────────╮ 
+ │   3m  ▲  Antigravity  gemini-4-flash    Review the cache eviction      started │ │   CPU↓    CPU SHARE    MEM    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                │ 
+ │   4m  ▲  Claude       haiku-5.5·low     scan fixtures                  started │ │  23.4%  ━━━━━━  61%   412M  ▂▂▃▆▅▄▆█▆▅▄▅      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code      │ 
+ │   5m  ▲  Codex        gpt-6.1-sol·med   Map endpoints                  started │ │   6.8%  ━━━━━━  18%   220M       ▁▂▃▂▂▂▂       9.0%   7801  ⠹ working   9m  Codex        API documentation      │ 
+ │   7m  ▲  Codex        gpt-6.1-sol·med   Release checklist              started │ │   4.6%  ━━━━━━  12%   270M        ▁▂▂▂▂▂       6.2%   8810  ⠹ working   4m  Antigravity  Port the tile cache…   │ 
+ │   9m  ▼  Antigravity                    Draft the tile format notes      ended │ │   2.1%  ━━━━━━   5%   290M       ▁▂▁▁▂▁▁       4.0%   5520  ◆ waiting  12m  Claude       sdk-docs-6f · SDK      │ 
+ │  10m  ▲  Claude       opus-5.5·high     Audit renderer parity          started │ │   1.2%  ━━━━━━   3%   340M         ▁▁▂▁▁       3.9%   7700  ❯ shell     3m  Codex        3 threads              │ 
+ │  12m  ◆  Claude       sonnet-5.5·med    sdk-docs-6f                    waiting │ │   0.4%  ━━━━━━   1%   170M           ▁▁▁       1.0%   9001  ✗ failed   50m  Codex        Garden planner · CLI   │ 
+ │  15m  ▼  Claude       sonnet-5.5·med    Lint the workspace               ended │ │   0.1%  ━━━━━━  <1%   210M            ▁▁       0.1%   6001  ◆ waiting  28m  Claude       dev-72 · CLI           │ 
+ │  25m  ▲  Claude       opus-5.5·high     Check resize behaviour         started │ │   0.0%  ━━━━━━   0%   380M  ▁▁▁▁▁▁▁▁▁▁▁▁       0.0%   3812  ○ idle     12h  Claude       dev-72 · CLI           │ 
+ │  28m  ◆  Claude       opus-5.5·high     dev-72                         waiting │ │   0.0%  ━━━━━━   0%   260M             —          —   7802                  Codex        helper · Codex app s…  │ 
+ │  30m  ▲  Claude       opus-5.5·high     dev-72                         started │ │   0.0%  ━━━━━━   0%   188M             —          —   4420                  Claude       helper · Claude CLI    │ 
+ │  31m  ◆  Claude       opus-5.5·high     ttam-ui                        waiting │ │   0.0%  ━━━━━━   0%   160M          ▁▁▁▁       0.3%   8420  ○ idle      6m  Antigravity  Fix the flaky upload…  │ 
+ │  45m  ▲  Claude       sonnet-5.5·med    sdk-docs-6f                    started │ │   0.0%  ━━━━━━   0%   150M           ▁▁▁       0.4%   5120  ‖ suspended     Claude       notes · CLI            │ 
+ │  50m  ✗  Codex        gpt-6.1·med       Garden planner                  failed │ │   0.0%  ━━━━━━   0%    96M             —          —   4410                  Claude       helper · Claude CLI    │ 
+ │  52m  ◆  Claude       opus-5.5·high     ttam-ui                        waiting │ │   0.0%  ━━━━━━   0%    52M             —          —   7740                  Codex        helper · Codex node…   │ 
+ │ 1h12  ▲  Claude       opus-5.5·high     ttam-ui                        started │ │   0.0%  ━━━━━━   0%    24M             —          —   7690                  Codex        helper · Codex daemo…  │ 
+ │ 1h20  ▲  Codex        gpt-6.1·med       Garden planner                 started │ │                                                                                                                 │ 
+ │ 1h30  ▲  Codex        gpt-6.1-sol·high  API documentation              started │ │                                                                                                                 │ 
+ ╰───────────────────────────────────────────────────────────────── E all events ─╯ ╰ R focus ────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    ↑↓  select    w  waiting    /  filter    p e r h c  panes    E  events    s  settings    ?  help                                                          C 2 coverage gaps · scan 38 ms  

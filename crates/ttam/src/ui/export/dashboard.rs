@@ -202,8 +202,29 @@ pub(super) fn spacing_and_panes(out: &mut Vec<Scenario>, demo: &Snapshot) {
             .with(steps),
         );
     }
-    // HELPERS over COVERAGE next to EVENTS, and side by side in three
-    // columns when stacking is off.
+    let mut busy = demo.clone();
+    busy.resources.truncate(4);
+    busy.helpers.truncate(3);
+    busy.agents
+        .retain(|a| busy.resources.iter().any(|r| r.owner == a.owner));
+    busy.diagnostics.truncate(1);
+    busy.diagnostics[0].message = "A session was unavailable during the last scan. Its last known activity is shown until the next successful collection.".into();
+    busy.events = demo
+        .events
+        .iter()
+        .cycle()
+        .take(80)
+        .enumerate()
+        .map(|(i, e)| {
+            let mut event = e.clone();
+            event.at_ms = demo.events[0].at_ms - i as u64 * 60_000;
+            event
+        })
+        .collect();
+    out.push(
+        Scenario::new("dark-208x78-events", busy, 208, 78)
+            .with(vec![Step::Key(Char('h')), Step::Key(Char('c'))]),
+    );
     out.push(
         Scenario::new("dark-200x52-panes", demo.clone(), 200, 52)
             .with(vec![Step::Key(Char('h')), Step::Key(Char('c'))]),

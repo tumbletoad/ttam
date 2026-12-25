@@ -13,7 +13,7 @@
  │ ◆ answer  28m   dev-72                              ↳ shared 3812               —              │ 
  ╰────────────────────────────────────────────── t timeline · U usage · P projects · 1–9 of 21 ↓ ─╯ 
  ╭ EVENTS · 22 more ──────────────────────────────────────────────────────────────────────────────╮ 
- │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
+ │   3m  ▲  Antigravity  gemini-4-flash  Review the cache eviction                        started │ 
  ╰───────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
  ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ───────────────────────────────────╮ 
  │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                      │ 

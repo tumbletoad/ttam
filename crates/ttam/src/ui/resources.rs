@@ -11,7 +11,7 @@ use super::{
     table::{agent_name_text, cpu_role, meter_in},
     text::{
         Align, Seg, bytes, clean, cpu_text, fit, line_of, plural, put_line, scaled_sparkline, seg,
-        state_age, surface_text, total_cpu, tw, whole_percent, width_of,
+        sparkline_row, state_age, surface_text, total_cpu, tw, whole_percent, width_of,
     },
     theme::{Role, Theme},
     view::{Host, Shown, View},
@@ -811,7 +811,8 @@ pub(super) fn draw_card(
     }
     let host = cursor.open_host(view);
     if let (Some((usage, rows)), Some(agents)) = (host, &mut cursor.agents) {
-        return agents.draw(buf, rect, &rows, usage, ctx);
+        agents.draw(buf, rect, &rows, usage, ctx);
+        return;
     }
     cursor.back();
     let mut rows = processes(view);
@@ -839,6 +840,33 @@ pub(super) fn draw_card(
         return;
     }
     let table = Table::new(&rows, order, width, ctx);
+    let graph = table
+        .columns
+        .iter()
+        .position(|(col, _)| matches!(col, Column::Recent))
+        .map(|i| {
+            table.columns[..i]
+                .iter()
+                .map(|(_, w)| w + table.gap)
+                .sum::<usize>()
+        });
+    // Keep scrolling in process units. Expand only once every row fits,
+    // with a rule between taller graphs whenever there is room.
+    let available = rect.height.saturating_sub(3) as usize;
+    let (height, rule) = if graph.is_none() || rows.iter().all(|p| p.history().is_empty()) {
+        (1, 0)
+    } else if available + 1 >= 3 * rows.len() {
+        (((available + 1) / rows.len() - 1).min(4), 1)
+    } else {
+        ((available / rows.len()).max(1), 0)
+    };
+    let stride = height + rule;
+    // Give taller graphs up to one extra line of separation each.
+    let gaps = if rule > 0 {
+        (available + rule - rows.len() * stride).min(rows.len() - 1)
+    } else {
+        0
+    };
     let mut title = card_title(t, "RESOURCES", None);
     // A short window puts the page number on this line. Reserve the
     // longest page even at the top so scrolling keeps the same totals.
@@ -879,8 +907,31 @@ pub(super) fn draw_card(
     );
     for (row, p) in rows[win.start..win.end].iter().enumerate() {
         let line = table.line(Some(p), ctx);
-        let y = area.y + row as u16;
+        let start = area.y + (row * stride + row.min(gaps)) as u16;
+        let y = start + (height - 1) as u16;
+        if row > 0 && rule > 0 {
+            buf.set_string(area.x, start - 1, "─".repeat(width), t.s(Role::Track));
+        }
         put_line(buf, area.x, y, width, &line);
+        if stride > 1
+            && !p.history().is_empty()
+            && let Some(offset) = graph
+        {
+            let x = area.x + (offset + READINGS - p.history().len()) as u16;
+            let tone = p
+                .provider()
+                .map_or(Role::Subtle, |provider| t.provider_detail(provider));
+            for level in 0..height {
+                let cells = sparkline_row(p.history(), table.scale, tone, t, height, level);
+                put_line(
+                    buf,
+                    x,
+                    start + (height - 1 - level) as u16,
+                    READINGS,
+                    &Line::from(fit(cells, p.history().len(), Align::Right)),
+                );
+            }
+        }
         if picked == Some(win.start + row) {
             mark_picked(buf, rect, area, y, table.columns[0].1, t);
         }

@@ -19,7 +19,7 @@
  │ ⠹ working  9m   API documentation        121k  30%     2s   ▁▆▆▆▁▆▁▆▆▆▆▆▁▁▆▆      39m        0 │ 
  ╰───────────────────────────────────────────────────── t hide timeline · U usage · 1–13 of 25 ↓ ─╯ 
  ╭ EVENTS · 24 more ──────────────────────────────────────────────────────────────────────────────╮ 
- │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
+ │   3m  ▲  Antigravity  gemini-4-flash  Review the cache eviction                        started │ 
  ╰───────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
  ╭ RESOURCES · all 12 hosts + 7 helpers · CPU 47.1% · MEM 4.0G ───────────────────────────────────╮ 
  │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                      │ 

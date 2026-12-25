@@ -1,7 +1,7 @@
 //! EVENTS opened with `E`: every event, and the way from one to its session.
 
 use super::{
-    EVENTS_MAX, ViewContext,
+    ViewContext,
     cards::{event_segs, sorted_events},
     panels::{
         Picker, ScrollTitle, draw_scroll_panel, mark_picked, panel_area, panel_table_width,
@@ -52,7 +52,7 @@ impl Choice {
 
 fn shown<'a>(view: &View<'a>) -> Vec<&'a Event> {
     let mut events = sorted_events(view.s);
-    events.truncate(EVENTS_MAX);
+    events.truncate(ttam_core::collector::TERMINAL_EVENTS);
     events
 }
 

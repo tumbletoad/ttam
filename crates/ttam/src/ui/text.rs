@@ -712,13 +712,29 @@ pub(super) fn sparkline(values: &[f32], width: usize, role: Role, t: Theme) -> V
 }
 
 pub(super) fn scaled_sparkline(values: &[f32], top: f32, role: Role, t: Theme) -> Vec<Seg> {
+    sparkline_row(values, top, role, t, 1, 0)
+}
+
+/// One horizontal slice of the graph, numbered from the bottom. A known
+/// zero still draws the dim baseline, distinct from a missing sample.
+pub(super) fn sparkline_row(
+    values: &[f32],
+    top: f32,
+    role: Role,
+    t: Theme,
+    height: usize,
+    row: usize,
+) -> Vec<Seg> {
+    let steps = height * SPARK.len() - 1;
     values
         .iter()
         .map(|&v| {
-            let level = ((v.max(0.0) / top) * (SPARK.len() - 1) as f32).round() as usize;
-            let level = level.min(SPARK.len() - 1);
+            let level = ((v.max(0.0) / top) * steps as f32).round() as usize;
             let role = if level == 0 { Role::Track } else { role };
-            seg(SPARK[level].to_string(), t.s(role))
+            let symbol = level
+                .checked_sub(row * SPARK.len())
+                .map_or(' ', |n| SPARK[n.min(SPARK.len() - 1)]);
+            seg(symbol.to_string(), t.s(role))
         })
         .collect()
 }

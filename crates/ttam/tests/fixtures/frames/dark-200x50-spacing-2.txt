@@ -34,17 +34,17 @@
  │ ⠸ working  4m    Port the tile cache t…    gemini-4-pro         ╌╌╌╌╌   96k    ? +4.3k     12s  run_command    ▁▁▁▁▁▆▆▆▆▆▆▆▆▆▁▁▁▆▆▆▆▁▁▁▆▆▆▆▆▆▆▆▆▆▆▆▁▁▁▁▆▆▆▆▆▆▆▁▁▁▆▆▆▆       38m         0     5.5k │ 
  │ ⠧ working  3m    └─ Reviewer · Review…     gemini-4-flash       ╌╌╌╌╌   32k    ? +1.2k      2s  run_command                                                       ▆▆▆        3m         0     1.2k │ 
  ╰ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ───────────────────────────────────────────────────────────────────── t hide timeline ─╯ 
- ╭ EVENTS · 19 more ─────────────────────────────────────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G · agents idle over 1h: 1 host, 380M ─────────────────────────╮ 
- │   3m   ▲   Antigravity · Review the cache eviction started            │ │   CPU↓        CPU SHARE    MEM    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                     │ 
- │   4m   ▲   Claude · scan fixtures started                             │ │  23.4%  ━━━━━━━━━━  61%   412M  ▂▂▃▆▅▄▆█▆▅▄▅      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code           │ 
- │   5m   ▲   Codex · Map endpoints started                              │ │   6.8%  ━━━━━━━━━━  18%   220M       ▁▂▃▂▂▂▂       9.0%   7801  ⠹ working   9m  Codex        API documentation           │ 
- │   7m   ▲   Codex · Release checklist started                          │ │   4.6%  ━━━━━━━━━━  12%   270M        ▁▂▂▂▂▂       6.2%   8810  ⠹ working   4m  Antigravity  Port the tile cache to Ru…  │ 
- ╰──────────────────────────────────────────────────────── E all events ─╯ ╰ R focus ─────────────────────────────────────────────────────────────────────────────────────────────────── 1–3 of 15 ↓ ─╯ 
- ╭ HELPERS · not counted as agents ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │ ■ Codex app server           VS Code · no loaded threads                                                                                                                             260M     7802 │ 
- │ ■ Codex daemon supervisor                                                                                                                                                             24M     7690 │ 
- │ ■ Codex node launcher                                                                                                                                                                 52M     7740 │ 
- │ ■ Claude CLI                 no session registration                                                                                                                                  96M     4410 │ 
- │ ■ Claude CLI                 no prompt seen, sdk-cli session                                                                                                                         188M     4420 │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS · 12 more ──────────────────────────────────────────────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G · agents idle over 1h: 1 host, 380M ────────────────╮ 
+ │   3m   ▲   Antigravity   gemini-4-flash    Review the cache eviction   started │ │   CPU↓    CPU SHARE    MEM    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                │ 
+ │   4m   ▲   Claude        haiku-5.5·low     scan fixtures               started │ │  23.4%  ━━━━━━  61%   412M  ▂▂▃▆▅▄▆█▆▅▄▅      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code      │ 
+ │   5m   ▲   Codex         gpt-6.1-sol·med   Map endpoints               started │ │   6.8%  ━━━━━━  18%   220M       ▁▂▃▂▂▂▂       9.0%   7801  ⠹ working   9m  Codex        API documentation      │ 
+ │   7m   ▲   Codex         gpt-6.1-sol·med   Release checklist           started │ │   4.6%  ━━━━━━  12%   270M        ▁▂▂▂▂▂       6.2%   8810  ⠹ working   4m  Antigravity  Port the tile cache…   │ 
+ │   9m   ▼   Antigravity                     Draft the tile format notes   ended │ ╰ R focus ────────────────────────────────────────────────────────────────────────────────────────── 1–3 of 15 ↓ ─╯ 
+ │  10m   ▲   Claude        opus-5.5·high     Audit renderer parity       started │ ╭ HELPERS · not counted as agents ────────────────────────────────────────────────────────────────────────────────╮ 
+ │  12m   ◆   Claude        sonnet-5.5·med    sdk-docs-6f                 waiting │ │ ■ Codex app server           VS Code · no loaded threads                                          260M     7802 │ 
+ │  15m   ▼   Claude        sonnet-5.5·med    Lint the workspace            ended │ │ ■ Codex daemon supervisor                                                                          24M     7690 │ 
+ │  25m   ▲   Claude        opus-5.5·high     Check resize behaviour      started │ │ ■ Codex node launcher                                                                              52M     7740 │ 
+ │  28m   ◆   Claude        opus-5.5·high     dev-72                      waiting │ │ ■ Claude CLI                 no session registration                                               96M     4410 │ 
+ │  30m   ▲   Claude        opus-5.5·high     dev-72                      started │ │ ■ Claude CLI                 no prompt seen, sdk-cli session                                      188M     4420 │ 
+ ╰───────────────────────────────────────────────────────────────── E all events ─╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    ↑↓  select    w  waiting    /  filter    p e r h c  panes    E  events    s  settings    ?  help                                                          C 2 coverage gaps · scan 38 ms  

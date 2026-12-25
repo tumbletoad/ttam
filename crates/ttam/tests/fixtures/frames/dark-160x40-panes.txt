@@ -31,10 +31,10 @@
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                        10m        0       — │ 
  │ ✗ failed        Garden planner               ╌╌╌╌╌   80k    ?          50m  usage limit   ▆▆▆▆▆▆✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗      10m        0       — │ 
  ╰ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ────────────── t hide timeline · 1–17 of 21 ↓ ─╯ 
- ╭ EVENTS · 19 more ──────────────────────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ────────────────────────────────────╮ 
- │   3m ▲ Antigravity · Review the cache eviction started │ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                       │ 
- │   4m ▲ Claude · scan fixtures started                  │ │  23.4% ━━━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code             │ 
- │   5m ▲ Codex · Map endpoints started                   │ │   6.8% ━━━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation · T3 Code   │ 
- │   7m ▲ Codex · Release checklist started               │ │   4.6% ━━━━━━  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Antigravity Port the tile cache to Rust   │ 
- ╰───────────────────────────────────────── E all events ─╯ ╰ R focus ────────────────────────────────────────────────────────────────────────── 1–3 of 15 ↓ ─╯ 
+ ╭ EVENTS · 19 more ─────────────────────────────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ─────────────────────────────╮ 
+ │   3m  ▲  Antigravity  Review the cache eviction       started │ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                │ 
+ │   4m  ▲  Claude       scan fixtures                   started │ │  23.4% ━━━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code      │ 
+ │   5m  ▲  Codex        Map endpoints                   started │ │   6.8% ━━━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation      │ 
+ │   7m  ▲  Codex        Release checklist               started │ │   4.6% ━━━━━━  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Antigravity Port the tile cache…   │ 
+ ╰──────────────────────────────────────────────── E all events ─╯ ╰ R focus ─────────────────────────────────────────────────────────────────── 1–3 of 15 ↓ ─╯ 
    q  quit   ↑↓  select   w  waiting   /  filter   p e r h c  panes   E  events   s  settings   ?  help  C for all notes · COVERAGE does not fit at this height 

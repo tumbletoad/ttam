@@ -63,7 +63,7 @@ fn cards_first() -> LayoutSettings {
 }
 
 #[test]
-fn one_or_two_lines_left_go_to_the_bottom_pane_and_more_to_older_events() {
+fn even_one_extra_line_shows_an_older_event() {
     let s = demo();
     let view = View::build(&s, "", NOW);
     let mut ranges = [None; Pane::ALL.len()];
@@ -71,7 +71,7 @@ fn one_or_two_lines_left_go_to_the_bottom_pane_and_more_to_older_events() {
     ranges[Pane::Agents as usize] = Some((12, 12));
     // EVENTS has two lines more than its events, and one stands under the
     // summary bar.
-    for (left, events, table) in [(0, 3, 12), (2, 3, 14), (3, 6, 12)] {
+    for (left, events, table) in [(0, 3, 12), (1, 4, 12), (2, 5, 12), (3, 6, 12)] {
         let room = Room {
             view: &view,
             layout: &cards_first(),
@@ -541,8 +541,91 @@ fn resources_share_a_row_with_events_and_leave_the_side_cards_stacked() {
         assert!(events < resources && y == ry, "{}", text(&buf));
         assert!(helpers == coverage && hy < cy, "{}", text(&buf));
         assert_eq!(hy == y, w == 240, "{}", text(&buf));
+        assert_eq!(helpers == resources, w == 160, "{}", text(&buf));
         assert_complete_cards(&buf, "resources beside events");
     }
+}
+
+#[test]
+fn events_fill_the_left_column_and_keep_names_and_actions_aligned() {
+    let mut s = demo();
+    s.events = s.events.iter().cycle().take(100).cloned().collect();
+    let buf = render_layout(&s, LayoutSettings::default(), &HC, 208, 78);
+    let frame = text(&buf);
+    let (_, top) = find(&buf, "╭ EVENTS").unwrap();
+    let shown = event_lines(&frame);
+    assert_eq!(shown, 78 - top - 3, "{frame}");
+    assert!(shown > 30 && frame.contains(&format!("EVENTS · {} more", 100 - shown)));
+    let entries: Vec<_> = frame
+        .lines()
+        .skip(top + 1)
+        .take(shown)
+        .map(|line| line.split('│').nth(1).unwrap())
+        .collect();
+    let entry = |name: &str| *entries.iter().find(|line| line.contains(name)).unwrap();
+    let start = |name: &str| {
+        let row = entry(name);
+        row[..row.find(name).unwrap()].chars().count()
+    };
+    assert_eq!(start("Review the cache eviction"), start("scan fixtures"));
+    assert_eq!(start("scan fixtures"), start("Draft the tile format"));
+    assert!(entry("scan fixtures").ends_with("started "));
+    assert!(entry("Draft the tile format").ends_with("ended "));
+    assert_complete_cards(&buf, "tall dashboard");
+}
+
+#[test]
+fn laptop_widths_favor_complete_event_names_over_padding() {
+    for w in [120, 128] {
+        let frame = text(&render(&demo(), &mut UiState::new(), w, 30));
+        let (_, events) = frame.split_once("╭ EVENTS").unwrap();
+        assert!(
+            events.contains("Review the cache eviction")
+                && events.contains("Release checklist started"),
+            "{frame}"
+        );
+    }
+}
+
+#[test]
+fn events_and_resources_reach_the_same_bottom_border() {
+    let mut s = demo();
+    for count in [s.events.len(), 1] {
+        s.events.truncate(count);
+        for (w, h) in [(240, 60), (208, 78)] {
+            let buf = render(&s, &mut UiState::new(), w, h);
+            assert_eq!(
+                lines(&buf)[h as usize - 2].matches('╰').count(),
+                2,
+                "{}",
+                text(&buf)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_process_graph_grows_only_after_every_process_fits() {
+    let mut s = demo();
+    s.resources.truncate(4);
+    s.helpers.truncate(3);
+    s.diagnostics.truncate(1);
+    s.diagnostics[0].message = "A long note that exceeds the right column and should continue on another line when there is room for the rest of the message.".into();
+    let buf = render_layout(&s, LayoutSettings::default(), &HC, 208, 90);
+    let frame = text(&buf);
+    let (x, y) = find(&buf, "RECENT CPU").unwrap();
+    assert!(lines(&buf)[y + 4].contains("23.4%"), "{frame}");
+    // The highest reading fills all four lines of the first graph.
+    assert!(
+        (x - 2..x + 10)
+            .any(|x| (1..=4).all(|offset| buf[(x as u16, (y + offset) as u16)].symbol() == "█")),
+        "{frame}"
+    );
+    assert!(
+        frame.contains("all 4 hosts + 3 helpers") && frame.contains("message."),
+        "{frame}"
+    );
+    assert_complete_cards(&buf, "expanded graphs");
 }
 
 #[test]

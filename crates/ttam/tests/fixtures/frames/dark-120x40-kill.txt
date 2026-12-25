@@ -31,10 +31,10 @@
  │ ⠦ working  5m   └─ explorer · Map endpoints         33k   8%     4s                   ▆▆       5m        0       — │ 
  │ ❯ shell    3m   Release checklist                  372k  93%     1s                  ▆▆❯       4m        0       — │ 
  ╰ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown ──────────── 1–15 of 21 ↓ ─╯ 
- ╭ EVENTS · 19 more ───────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ───────────╮ 
- │   3m ▲ Review the cache eviction        │ │   CPU↓ CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS            │ 
- │   4m ▲ Claude · scan fixtures started   │ │  23.4% ━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui · T3 Code  │ 
- │   5m ▲ Codex · Map endpoints started    │ │   6.8% ━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentation  │ 
- │   7m ▲ Release checklist started        │ │   4.6% ━━━━  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Port the tile ca…  │ 
- ╰─────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────── 1–3 of 15 ↓ ─╯ 
+ ╭ EVENTS · 19 more ────────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ──────────╮ 
+ │   3m ▲ Review the cache eviction started │ │   CPU↓ CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS           │ 
+ │   4m ▲ Claude · scan fixtures started    │ │  23.4% ━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui           │ 
+ │   5m ▲ Codex · Map endpoints started     │ │   6.8% ━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentati…  │ 
+ │   7m ▲ Codex · Release checklist started │ │   4.6% ━━━━  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Port the tile c…  │ 
+ ╰──────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────── 1–3 of 15 ↓ ─╯ 
    y  kill    any other key  cancel                                                     ◐ 2 coverage gaps · scan 38 ms  

@@ -93,7 +93,7 @@ pub(super) fn event_segs(
     let with_models = extra == spacing
         && lines
             .iter()
-            .all(|l| l.plain_width + width_of(&l.model) <= available);
+            .all(|l| l.plain_width + model_width(&l.model) <= available);
     let pad = " ".repeat(1 + extra);
     events
         .iter()
@@ -111,8 +111,9 @@ pub(super) fn event_segs(
                 segs.push(seg(name, t.s(t.provider_detail(provider))));
                 segs.push(seg(" · ", t.s(Role::Dim)));
             }
-            if with_models {
+            if with_models && !line.model.is_empty() {
                 segs.extend(line.model);
+                segs.push(seg(" · ", t.s(Role::Dim)));
             }
             segs.push(seg(line.label, t.s(Role::Text)));
             if !line.verb.is_empty() {
@@ -121,6 +122,14 @@ pub(super) fn event_segs(
             segs
         })
         .collect()
+}
+
+fn model_width(model: &[Seg]) -> usize {
+    if model.is_empty() {
+        0
+    } else {
+        width_of(model) + tw(" · ")
+    }
 }
 
 struct EventLine {
@@ -163,7 +172,6 @@ fn event_line(event: &Event, t: Theme) -> EventLine {
             model.push(seg("·", t.s(Role::Dim)));
             model.push(seg(effort, t.s(Role::Accent)));
         }
-        model.push(seg(" · ", t.s(Role::Dim)));
     }
     let (label, verb) = match name {
         Some(name) => (name, format!(" {verb}")),
@@ -181,6 +189,69 @@ fn event_line(event: &Event, t: Theme) -> EventLine {
         label,
         verb,
     }
+}
+
+/// Use fixed columns on the dashboard. In a narrow card the compact
+/// list can keep more of a name and disambiguate similar names.
+fn dashboard_events(
+    events: &[&Event],
+    at_ms: u64,
+    t: Theme,
+    spacing: usize,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let ages = age_cells(events.iter().map(|e| at_ms.saturating_sub(e.at_ms)));
+    let rows: Vec<_> = events.iter().map(|e| event_line(e, t)).collect();
+    let widest = |size: fn(&EventLine) -> usize| rows.iter().map(size).max().unwrap_or(0);
+    let provider = widest(|r| r.provider_width);
+    let action = widest(|r| tw(&r.verb));
+    let name = widest(|r| tw(&r.label));
+    let fixed = ages + 1 + provider + action;
+    let gaps = 2 + usize::from(provider > 0);
+    if width < 48 || width < fixed + gaps + name.min(24) {
+        return event_segs(events, at_ms, t, spacing, width)
+            .into_iter()
+            .map(|s| Line::from(fit(s, width, Align::Left)))
+            .collect();
+    }
+    let gap = (1 + spacing).min(((width - fixed).saturating_sub(name) / gaps).max(1));
+    let room = width - fixed - gaps * gap;
+    let model = widest(|r| width_of(&r.model));
+    let with_model = model > 0 && gap == 1 + spacing && name + model + gap <= room;
+    let label = room - if with_model { model + gap } else { 0 };
+    let pad = " ".repeat(gap);
+    rows.into_iter()
+        .zip(events)
+        .map(|(row, event)| {
+            let age = age(at_ms.saturating_sub(event.at_ms));
+            let mut spans = vec![
+                Span::styled(format!("{age:>ages$}{pad}"), t.s(Role::Dim)),
+                Span::styled(format!("{}{pad}", row.mark), t.s(row.role)),
+            ];
+            if provider > 0 {
+                let app = event
+                    .provider
+                    .map(|p| seg(p.label(), t.s(t.provider_detail(p))));
+                spans.extend(fit(app.into_iter().collect(), provider, Align::Left));
+                spans.push(Span::raw(pad.clone()));
+            }
+            if with_model {
+                spans.extend(fit(row.model, model, Align::Left));
+                spans.push(Span::raw(pad.clone()));
+            }
+            spans.extend(fit(
+                vec![seg(row.label, t.s(Role::Text))],
+                label,
+                Align::Left,
+            ));
+            spans.extend(fit(
+                vec![seg(row.verb, t.s(Role::Subtle))],
+                action,
+                Align::Right,
+            ));
+            Line::from(spans)
+        })
+        .collect()
 }
 
 pub(super) fn draw_events_card(
@@ -217,18 +288,11 @@ pub(super) fn draw_events_card(
     }
     let width = inner.width as usize;
     let lines = shown.min(inner.height as usize).min(events.len());
-    for (index, segs) in event_segs(&events[..lines], at_ms, t, spacing, width)
-        .into_iter()
+    for (index, line) in dashboard_events(&events[..lines], at_ms, t, spacing, width)
+        .iter()
         .enumerate()
     {
-        put(
-            buf,
-            inner.x,
-            inner.y + index as u16,
-            width,
-            segs,
-            Align::Left,
-        );
+        put_line(buf, inner.x, inner.y + index as u16, width, line);
     }
     block.render(rect, buf);
 }
@@ -238,12 +302,12 @@ pub(super) fn draw_events_card(
 fn helper_line(
     helper: &ttam_core::model::Helper,
     label_w: usize,
+    pid_w: usize,
     width: usize,
     gap: usize,
     t: Theme,
 ) -> Vec<Span<'static>> {
     let [mark, label, detail, mem, pid] = helper_segs(helper, t);
-    let pid_w = pid.text.len().max(5);
     let detail_w = width.saturating_sub(2 + label_w + gap + gap + 5 + gap + pid_w);
     let space = || Span::raw(" ".repeat(gap));
     let mut spans = fit(vec![mark], 2, Align::Left);
@@ -296,11 +360,17 @@ pub(super) fn draw_helpers_card(
         .unwrap_or(0)
         .min(26)
         .min(width / 2);
+    let pid_w = s
+        .helpers
+        .iter()
+        .take(HELPERS_MAX)
+        .map(|h| h.owner.pid.to_string().len())
+        .fold(5, usize::max);
     for (index, helper) in s.helpers.iter().take(HELPERS_MAX).enumerate() {
         if index as u16 >= inner.height {
             break;
         }
-        let line = Line::from(helper_line(helper, label_w, width, GAP + spacing, t));
+        let line = Line::from(helper_line(helper, label_w, pid_w, width, GAP + spacing, t));
         put_line(buf, inner.x, inner.y + index as u16, width, &line);
     }
     if s.helpers.len() > HELPERS_MAX && (HELPERS_MAX as u16) < inner.height {
@@ -351,22 +421,37 @@ pub(super) fn interval_text(interval: Duration) -> String {
     }
 }
 
-/// The COVERAGE card's lines: when exits are seen, then at most `max` notes,
-/// gaps first.
-fn coverage_lines(
+/// Keep a line for every visible note before wrapping longer messages.
+pub(super) fn coverage_lines(
     view: &View<'_>,
     ctx: &ViewContext,
     width: usize,
-    max: usize,
+    mut spare: usize,
 ) -> Vec<Line<'static>> {
     let t = ctx.theme;
     let items = coverage_items(view.s, ctx.interval, t);
     let notes = items.len() - 1;
-    let mut lines: Vec<Line<'static>> = items
-        .into_iter()
-        .take(1 + max)
-        .map(|segs| Line::from(fit(segs, width, Align::Left)))
-        .collect();
+    let max = COVERAGE_MAX;
+    let mut lines = Vec::new();
+    for mut item in items.into_iter().take(1 + max) {
+        let indent = width_of(&item[..item.len() - 1]);
+        if spare > 0 && width_of(&item) > width && width >= indent + 12 {
+            let message = item.last().unwrap();
+            let parts = wrap_words(message.text.split(' '), width - indent);
+            if parts.len() <= 1 + spare.min(2) {
+                let style = message.style;
+                spare -= parts.len() - 1;
+                item.pop();
+                for part in parts {
+                    item.push(seg(part, style));
+                    lines.push(Line::from(fit(item, width, Align::Left)));
+                    item = vec![seg(" ".repeat(indent), Style::default())];
+                }
+                continue;
+            }
+        }
+        lines.push(Line::from(fit(item, width, Align::Left)));
+    }
     if notes > max {
         lines.push(Line::from(fit(
             vec![seg(format!("+{} more", notes - max), t.s(Role::Shade))],
@@ -431,16 +516,13 @@ pub(super) fn draw_coverage_card(
     view: &View<'_>,
     state: &UiState,
     ctx: &ViewContext,
+    lines: &[Line<'_>],
 ) {
     let t = ctx.theme;
     let block = card_block(t, coverage_title(view.s, t), Role::Track)
         .title_bottom(state.pane_key(t, "C", "notes", rect.width));
     let inner = card_inner(rect);
-    for (index, line) in coverage_lines(view, ctx, inner.width as usize, COVERAGE_MAX)
-        .iter()
-        .take(inner.height as usize)
-        .enumerate()
-    {
+    for (index, line) in lines.iter().take(inner.height as usize).enumerate() {
         put_line(
             buf,
             inner.x,

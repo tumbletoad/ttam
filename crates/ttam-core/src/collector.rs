@@ -19,6 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Maximum number of recent events in the live terminal.
+pub const TERMINAL_EVENTS: usize = 200;
+
 mod history;
 mod hosts;
 #[cfg(test)]
@@ -576,6 +579,7 @@ pub fn start_worker(
         let _watched = watch.install();
         let cadence = settings.interval;
         let mut collector = Collector::new(settings, Admission::Queued);
+        collector.history.terminal = true;
         collector.refresh_usage = refresh_usage;
         collector.usage_shown = usage_shown;
         collector.stop = Arc::clone(&stop);
