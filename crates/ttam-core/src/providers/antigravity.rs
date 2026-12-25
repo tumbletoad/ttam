@@ -95,7 +95,7 @@ impl AntigravityCollector {
         missed: &Missed,
         owners: &[SessionOwner],
     ) -> ProviderResult {
-        let mut diagnostics = Diagnostics::new(source(home), MAX_DIAGNOSTICS);
+        let mut diagnostics = Diagnostics::new(home.source(Provider::Antigravity), MAX_DIAGNOSTICS);
         let mut out = ProviderResult::default();
         let live: HashMap<ProcessKey, &ProcessInfo> =
             processes.iter().map(|p| (p.key, p)).collect();
@@ -571,11 +571,6 @@ fn subagent_role(home: &Path, parent: &str, child: &str) -> Option<String> {
 
 fn brain(home: &Path, id: &str) -> PathBuf {
     home.join("brain").join(id).join(".system_generated")
-}
-
-/// What names a home in a diagnostic.
-fn source(home: &Home) -> String {
-    format!("antigravity:{}", home.label)
 }
 
 #[cfg(test)]

@@ -236,7 +236,7 @@ fn valid_session_id(id: &str) -> bool {
 }
 
 fn diagnostics(home: &Home) -> Diagnostics {
-    Diagnostics::new(format!("codex:{}", home.label), MAX_DIAGNOSTICS)
+    Diagnostics::new(home.source(Provider::Codex), MAX_DIAGNOSTICS)
 }
 
 fn bounded(mut value: String, max: usize) -> String {

@@ -1,6 +1,6 @@
  ◆    12    work 7    wait 2    ● 08:30 
  ╭ COVERAGE · 2 gaps · C closes ──────╮ 
- │ ◐ gap · claude                     │ 
+ │ ◐ gap · Claude Code                │ 
  │   1 workflow member has an         │ 
  │   unverified transcript identity;  │ 
  │   it is omitted.                   │ 

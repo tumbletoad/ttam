@@ -455,7 +455,7 @@ fn empty(provider: Provider, home: &Home) -> AccountUsage {
     }
 }
 
-const SOURCE: &str = "account_usage";
+const SOURCE: &str = "plan usage";
 
 fn diagnostics() -> Diagnostics {
     Diagnostics::new(SOURCE, 16)

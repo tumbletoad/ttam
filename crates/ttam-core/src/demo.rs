@@ -247,7 +247,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             "Synthetic data. No agent files or processes were read.",
         ),
         Diagnostic::warning(
-            "claude",
+            "claude:claude",
             "1 workflow member has an unverified transcript identity; it is omitted.",
         ),
         Diagnostic::warning(
@@ -255,7 +255,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             "TTAM cannot tell if a session is working: the turn database has no entry for it.",
         ),
         Diagnostic::info(
-            "account_usage",
+            "plan usage",
             "Live usage is off here; this reading comes from cached usage.",
         ),
         Diagnostic::info(

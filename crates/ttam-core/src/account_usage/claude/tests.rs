@@ -470,7 +470,7 @@ fn a_usage_answer_that_cannot_be_read_says_so_and_keeps_the_plan() {
         assert_eq!(row.plan.as_deref(), Some("Claude Max 20x"), "{utilization}");
         assert!(row.observed_at_ms.is_none() && row.windows.is_empty());
         let warned = diagnostics.items.iter().any(|item| {
-            item.source == "account_usage"
+            item.source == "plan usage"
                 && item.message.contains("usage answer that could not be read")
         });
         assert_eq!(warned, said, "{utilization}");

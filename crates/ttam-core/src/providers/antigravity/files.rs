@@ -232,7 +232,7 @@ impl Files {
         held: &[Held],
         listed: &[Listed; 2],
     ) -> Vec<Diagnostic> {
-        let source = super::source(home);
+        let source = home.source(Provider::Antigravity);
         let mut notes = Vec::new();
         let found = &asked.found;
         // A holder found shows its row, but an answer that may miss another

@@ -37,6 +37,12 @@ impl Home {
     pub fn id(&self, provider: Provider) -> String {
         crate::wire::home_id(provider, &self.path)
     }
+
+    /// The source of a note on this home, such as `codex:spare`: two providers
+    /// may list homes of one label.
+    pub(crate) fn source(&self, provider: Provider) -> String {
+        format!("{}:{}", provider.id(), self.label)
+    }
 }
 
 /// A home as the JSON output lists it.

@@ -114,7 +114,11 @@ fn severity(d: &Diagnostic) -> &'static str {
 }
 
 fn note(d: &Diagnostic) -> String {
-    line_text(&format!("{}: {}", d.source, d.message))
+    line_text(&format!(
+        "{}: {}",
+        crate::ui::source_name(&d.source),
+        d.message
+    ))
 }
 
 /// `ttam usage`: read the accounts, with the configuration `load` reads and
@@ -739,7 +743,7 @@ Sources
   Grok: no home found
 
 Coverage diagnostics
-  [WARN] codex:codex-work: A gap.
+  [WARN] codex-work: A gap.
   [INFO] demo: Good to know.
 
 `ttam explain` says why each candidate is shown, rejected or unknown.
