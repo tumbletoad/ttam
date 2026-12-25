@@ -4,7 +4,7 @@ use super::{
     Termination, codex_candidates, creation_token, writer_session,
 };
 use crate::model::{
-    Diagnostic, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, SessionOwner,
+    Diagnostic, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, Provider, SessionOwner,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -999,23 +999,24 @@ pub(super) fn codex_owners(
     if candidates.is_empty() {
         return result;
     }
+    let source = home.source(Provider::Codex);
     let directory = match std::path::absolute(home.path.join("thread-writer-locks")) {
         Ok(path) => path,
         Err(error) => {
             result.unchecked_owners.extend(candidates);
-            result.diagnostics.push(locks_unread(&error));
+            result.diagnostics.push(locks_unread(&source, &error));
             return result;
         }
     };
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            result.diagnostics.push(Diagnostic::info("codex ownership", "TTAM finds no sessions in a Codex home: it has no folder that says which process holds them."));
+            result.diagnostics.push(Diagnostic::info(&source, "TTAM finds no sessions in a Codex home: it has no folder that says which process holds them."));
             return result;
         }
         Err(error) => {
             result.unchecked_owners.extend(candidates);
-            result.diagnostics.push(locks_unread(&error));
+            result.diagnostics.push(locks_unread(&source, &error));
             return result;
         }
     };
@@ -1082,7 +1083,7 @@ pub(super) fn codex_owners(
     }
     if let Some(failure) = &found.failure {
         result.diagnostics.push(Diagnostic::warning(
-            "codex ownership",
+            &source,
             format!(
                 "Codex sessions can be missing: {} checks of which process holds a writer lock failed ({failure}).",
                 found.failed
@@ -1091,14 +1092,14 @@ pub(super) fn codex_owners(
     }
     let unread = directory_errors + found.unverified;
     if unread > 0 {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("Codex sessions can be missing: TTAM could not read {unread} files or processes that can tell of them.")));
+        result.diagnostics.push(Diagnostic::warning(&source, format!("Codex sessions can be missing: TTAM could not read {unread} files or processes that can tell of them.")));
     }
     if limited {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("Codex sessions can be missing: the folder that says which process holds them has more than {MAX_DIRECTORY_ENTRIES} entries.")));
+        result.diagnostics.push(Diagnostic::warning(&source, format!("Codex sessions can be missing: the folder that says which process holds them has more than {MAX_DIRECTORY_ENTRIES} entries.")));
     }
     if !all {
         result.diagnostics.push(Diagnostic::warning(
-            "codex ownership",
+            &source,
             format!(
                 "Codex sessions can be missing for a while: TTAM found {} writer locks in a home, and checks {limit} in each scan. It cannot end a Codex process until one scan checks them all.",
                 sessions.len()
@@ -1108,10 +1109,10 @@ pub(super) fn codex_owners(
     result
 }
 
-fn locks_unread(error: &io::Error) -> Diagnostic {
+fn locks_unread(source: &str, error: &io::Error) -> Diagnostic {
     let why = os_error_text(error);
     Diagnostic::warning(
-        "codex ownership",
+        source,
         format!(
             "Codex sessions can be missing: the folder that says which process holds them could not be read ({why})."
         ),
@@ -1398,7 +1399,7 @@ mod tests {
     #[test]
     fn diagnostics_do_not_format_path_bearing_os_errors() {
         let error = io::Error::new(io::ErrorKind::PermissionDenied, "secret/path and argument");
-        let diagnostic = locks_unread(&error);
+        let diagnostic = locks_unread("codex:spare", &error);
         assert!(!diagnostic.message.contains("secret"));
         assert!(diagnostic.message.contains("PermissionDenied"));
     }

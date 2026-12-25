@@ -62,6 +62,7 @@ use detect::{Detected, apply_theme, detect_palette, local_offset_seconds};
 pub(crate) use help::Legend;
 pub use plain::format_once;
 pub use plan::details::format_usage;
+pub(crate) use plan::source_name;
 use settings::SettingsPage;
 pub use settings::SettingsSource;
 use state::{InputResult, KeyContext, KillDialog, UiState};
