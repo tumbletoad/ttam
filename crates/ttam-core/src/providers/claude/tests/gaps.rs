@@ -165,7 +165,7 @@ fn a_record_that_is_not_read_leaves_a_gap_behind_the_sample_too() {
         let f = registered(Some(4000));
         let error = api_error(json!({"error":"server_error","timestamp":3300}));
         let records = [
-            answer("first", 3200, 1),
+            tool_call("a", 3200, "Bash"),
             error,
             unread,
             filler(3400, 92_000),
@@ -175,8 +175,36 @@ fn a_record_that_is_not_read_leaves_a_gap_behind_the_sample_too() {
         assert_eq!(gaps(&result), [gap]);
         let row = &result.agents[0];
         assert_eq!(row.activity, Activity::Idle);
+        assert_eq!(row.last_tool.as_deref(), Some("Bash"));
         let partial = row.notes.iter().find(|note| note.contains("TTAM"));
         assert!(partial.is_some(), "{:?}", row.notes);
+    }
+}
+
+/// The latest tool call can be one that TTAM cannot read, also where a reply
+/// came after it.
+#[test]
+fn a_tool_from_before_a_call_that_is_not_read_is_not_the_latest() {
+    let write = tool_call("b", 3200, "Write");
+    let long = "x".repeat(1024 * 1024);
+    for (unread, gap) in [
+        (
+            write.replace("{}", &format!("{{\"content\":\"{long}\"}}")),
+            "oversized stream record skipped; coverage is partial",
+        ),
+        (
+            write.replace("{}", "{"),
+            "transcript record schema/JSON is invalid",
+        ),
+    ] {
+        let f = registered(Some(4000));
+        let read = tool_call("a", 3100, "Read");
+        let records = [read, unread, answer("c", 3300, 1), filler(3400, 92_000)];
+        transcript(&f, &records);
+        let result = f.collect(&mut ClaudeCollector::new());
+        assert_eq!(gaps(&result), [gap]);
+        assert_eq!(result.agents[0].last_tool, None, "{gap}");
+        assert_eq!(result.agents[0].usage.context_tokens, Some(1111));
     }
 }
 

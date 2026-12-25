@@ -522,7 +522,8 @@ struct Staged {
     tool: Option<(String, Option<u64>)>,
     /// Of the newest message of a turn, where that is an error.
     failure: Option<Failure>,
-    /// Why the newest record that can be such a message was not read.
+    /// Why a record that can be such a message, or have the latest tool, was
+    /// not read.
     lost: Option<&'static str>,
 }
 
@@ -1188,19 +1189,27 @@ impl Stream {
                 if line.is_empty() {
                     continue;
                 }
+                let line = &window[line];
                 let long = line.len() > MAX_LINE;
                 let record = if long {
                     None
                 } else if need.turn || dates && staged.last_at.is_none() {
-                    serde_json::from_slice(&window[line]).ok()
+                    serde_json::from_slice(line).ok()
                 } else {
-                    TranscriptRecord::bootstrap(&window[line], boundary_only, need.tool)
+                    TranscriptRecord::bootstrap(line, boundary_only, need.tool)
                 };
                 if let Some(record) = record {
                     if !self.of_another(&record) {
                         self.bootstrap_record(record, &mut staged, &mut need);
                     }
-                } else if std::mem::take(&mut need.turn) {
+                    continue;
+                }
+                // One that is not read can have the latest tool or be the
+                // last message, and then none before it is.
+                let tool = need.tool && calls_tool(line);
+                if tool || need.turn {
+                    need.turn = false;
+                    need.tool &= !tool;
                     staged.lost = Some(if long {
                         RECORD_OVERSIZED
                     } else {
@@ -1476,7 +1485,7 @@ impl Stream {
             self.state.invalid = true;
         }
         // Of what the file held at its first read no output counts, and the
-        // search behind the sample looks for the context and the model.
+        // search behind the sample looks for the rest.
         if self.baseline_end.is_some_and(|end| end < start) {
             warn(
                 out,
@@ -1708,6 +1717,11 @@ struct CompactMetadata {
     #[serde(rename = "postTokens")]
     post_tokens: Option<serde_json::Value>,
 }
+/// Whether the record of `line` can call a tool.
+fn calls_tool(line: &[u8]) -> bool {
+    std::str::from_utf8(line).is_ok_and(|line| line.contains("\"tool_use\""))
+}
+
 impl TranscriptRecord {
     fn unrelated(&self, stream: StreamKind) -> bool {
         self.synthetic()
@@ -1715,8 +1729,8 @@ impl TranscriptRecord {
     }
 
     fn bootstrap(line: &[u8], boundary_only: bool, need_tool: bool) -> Option<Self> {
+        let tool = need_tool && calls_tool(line);
         let line = std::str::from_utf8(line).ok()?;
-        let tool = need_tool && line.contains("\"tool_use\"");
         let call = tool || !boundary_only && line.contains("\"assistant\"");
         if !call && !line.contains("compact_boundary") {
             return None;
