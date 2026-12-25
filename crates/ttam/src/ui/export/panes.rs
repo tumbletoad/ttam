@@ -56,6 +56,20 @@ pub(super) fn history(out: &mut Vec<Scenario>, demo: &Snapshot, now: u64) {
         filtered.golden = w == 32;
         out.push(filtered);
     }
+    let mut few = demo.clone();
+    few.agents.retain(|a| a.parent_id.is_none());
+    few.agents.retain(|a| {
+        matches!(
+            a.name.as_str(),
+            "ttam-ui" | "API documentation" | "Debug Bluetooth pairing" | "Release checklist"
+        )
+    });
+    few.resources
+        .retain(|r| few.agents.iter().any(|a| a.owner == r.owner));
+    out.push(
+        Scenario::new("dark-128x42-timeline", few, 128, 42)
+            .with(vec![Step::Key(Char('t')), Step::Key(Down)]),
+    );
     for (w, h) in [(240, 50), (160, 40), (100, 24), (60, 20)] {
         out.push(
             Scenario::new(format!("dark-{w}x{h}-timeline"), demo.clone(), w, h)

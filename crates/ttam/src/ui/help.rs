@@ -147,6 +147,7 @@ pub(super) fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("P", "projects in the last hour. ↑↓ then Enter for sessions, again to select a match in AGENTS. Tab or Shift+Tab to sort".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
         Pair("e", "show or hide EVENTS".into()),
+        Pair("r", "show or hide RESOURCES, the busiest processes by CPU. R opens the full list".into()),
         Pair("h", "show or hide HELPERS, the helper processes".into()),
         Pair("c / C", "show or hide COVERAGE / read all notes, gaps first".into()),
         Pair("", "Toggles last for this session. [panes] and [layout] in the configuration file set the defaults, the order, which panes stay longest when space is short and the spacing. s edits them".into()),

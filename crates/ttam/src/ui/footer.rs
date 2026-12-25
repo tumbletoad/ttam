@@ -280,7 +280,7 @@ fn dashboard_keys(
         keys.push(key("x", if offered { "kill" } else { "check kill" }, 1));
     }
     if !compact {
-        keys.push(key("p e h c", "panes", 3));
+        keys.push(key("p e r h c", "panes", 3));
     }
     keys.push(key("E", "events", 6));
     if ctx.live_usage.any() {

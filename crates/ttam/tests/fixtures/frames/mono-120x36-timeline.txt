@@ -1,8 +1,9 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    │    cpu 38.6%      ● 08:30:00  
-                                                                                                                        
- ╭ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k · W pauses ───────────────────────────────────────────╮ 
+ ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ │ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k                                                       │ 
+ │ 1+ working 1h · 2+ at once 1h · peak 5                      ▅▅██▆▅▆▆▆█▆▅▅▆▅▆▆▆█▃▅▆▆▆▆▆▆▅                           │ 
  │ STATE           AGENT                   CONTEXT      LAST   60m           30m        now   WORKED   WAITED   WROTE │ 
- │ 1+ working 1h · 2+ at once 1h · peak 5 ─────────────────────▅▅██▆▅▆▆▆█▆▅▅▆▅▆▆▆█▃▅▆▆▆▆▆▆▅────────────────────────── │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                     │ 
  │ ○ idle          dev-72                   646k  65%    12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
  │ ‖ suspended     notes                     12k   6%   2h00   ║║║║║║║║║║║║║║║║║║║║║║║║║║║║        0        0       0 │ 
@@ -24,13 +25,12 @@
  │ ○ idle          Fix the flaky upload…     58k    ?     6m   ▆▁▆▆▆▆▆▆▁▆▆▆▆▁▁▆▁▆▆▁▁▆▆▆▆▁▁▁      37m        0    2.6k │ 
  │ ⠸ working  4m   Port the tile cache…      96k    ?    12s   ▁▁▁▆▆▆▆▁▁▆▆▁▁▆▆▆▆▆▆▁▁▆▆▆▁▁▆▆      38m        0    5.5k │ 
  │ ⠧ working  3m   └─ Reviewer · Review…     32k    ?     2s                             ▆▆       3m        0    1.2k │ 
- ╰────────────────────────────────────────────────────────────────────────── t hide timeline · U usage · R resources ─╯ 
- ╭ EVENTS · 17 more ──────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                          │ 
- │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                            │ 
- │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                                           │ 
- │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                                       │ 
- │   9m  ▼  Antigravity · Draft the tile format notes ended                                                           │ 
- │  10m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                                    │ 
- ╰───────────────────────────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
-  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  s settings  ? help   C 2 coverage gaps · scan 38 ms  
+ ╰──────────────────────────────────────────────────────────────────────────────────────── t hide timeline · U usage ─╯ 
+ ╭ EVENTS · 18 more ──────────────────────────────────────────────────╮ ╭ RESOURCES · 11 more ────────────────────────╮ 
+ │   3m  ▲  Antigravity · Review the cache eviction started           │ │  CPU↓    MEM    PID  PROCESS                │ 
+ │   4m  ▲  Claude · scan fixtures started                            │ │ 23.4%   412M  41230  ttam-ui · T3 Code      │ 
+ │   5m  ▲  Codex · Map endpoints started                             │ │  6.8%   220M   7801  API documentation      │ 
+ │   7m  ▲  Codex · Release checklist started                         │ │  4.6%   270M   8810  Port the tile cache t… │ 
+ │   9m  ▼  Antigravity · Draft the tile format notes ended           │ │  2.1%   290M   5520  sdk-docs-6f · SDK      │ 
+ ╰───────────────────────────────────────────────────── E all events ─╯ ╰─────────────────────────── R all resources ─╯ 
+  q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help                       C 2 gaps  

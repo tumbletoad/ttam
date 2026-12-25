@@ -18,13 +18,13 @@
  │     codex.usage   true                                                                         │ 
  │       Live account queries for Codex. false turns them off, also when usage.live is on.        │ 
  │       Applies at the next start.                                                               │ 
- │     codex.binary  not set                                                                      │ 
+ │ ›   codex.binary  not set                                                                      │ 
  │       Native Codex executable for live usage. Not set: found on PATH. Applies at the next      │ 
  │       start.                                                                                   │ 
- │ ›   codex.homes   shared = /srv/demo/codex-shared                                              │ 
+ │     codex.homes   shared = /srv/demo/codex-shared                                              │ 
  │       Codex homes to add, label = path. Found without it: ~/.codex, CODEX_HOME, ~/.*codex* and │ 
  │       the homes of running Codex. Applies at the next start.                                   │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
- │ edit it by hand in the file  ↑↓ select                                                         │ 
- ╰─────────────────────────────────────────────────────────────────────────────── 65–85 of 106 ↕ ─╯ 
+ │ Enter edit  r reset to default  ↑↓ select                                                      │ 
+ ╰─────────────────────────────────────────────────────────────────────────────── 67–87 of 108 ↕ ─╯ 
    q  quit    s Esc  close    ?  help                               ◐ 2 coverage gaps · scan 38 ms  

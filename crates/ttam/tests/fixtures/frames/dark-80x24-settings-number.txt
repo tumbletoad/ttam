@@ -3,22 +3,22 @@
  │ File  /home/demo/.ttam/config.toml                                         │ 
  │       Edit it by hand or here. Saving keeps comments.                      │ 
  │                                                                            │ 
- │     panes.coverage  false                                                  │ 
- │       COVERAGE notes.                                                      │ 
- │                                                                            │ 
  │ LAYOUT                                                                     │ 
  │     layout.order                                                           │ 
- │       plan, agents, details, events, helpers, coverage                     │ 
+ │       plan, agents, details, events, resources, helpers, coverage          │ 
  │       Panes from top to bottom.                                            │ 
- │     layout.priority                                                        │ 
- │       agents, plan, events, details, helpers, coverage                     │ 
+ │ ›   layout.priority                reordering                              │ 
+ │       › 1  agents                                                          │ 
+ │         2  plan                                                            │ 
+ │         3  resources                                                       │ 
+ │         4  events                                                          │ 
+ │         5  details                                                         │ 
+ │         6  helpers                                                         │ 
+ │         7  coverage                                                        │ 
  │       Panes kept longest first when the terminal is too short.             │ 
- │ ›   layout.two_columns_width       160▏                                    │ 
- │       Terminal columns from which EVENTS, HELPERS and COVERAGE share a row │ 
- │       in two columns, 40 to 1000.                                          │ 
- │     layout.three_columns_width     240                                     │ 
- │       Terminal columns from which they may use three columns, 40 to 1000   │ 
+ │     layout.two_columns_width       110                                     │ 
+ │       Terminal columns from which EVENTS, RESOURCES, HELPERS and COVERAGE  │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
- │ 0-9 type, 40 to 1000  Backspace erase  Enter accept  Esc cancel            │ 
- ╰─────────────────────────────────────────────────────────── 23–37 of 119 ↕ ─╯ 
+ │ ↑↓ pick  K J  Shift+↑↓ move  Enter accept  Esc cancel                      │ 
+ ╰─────────────────────────────────────────────────────────── 28–42 of 127 ↕ ─╯ 
    q  quit    Esc  cancel                       ◐ 2 coverage gaps · scan 38 ms  

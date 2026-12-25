@@ -390,6 +390,7 @@ fn details_script_shows_identity_activity_and_resources() {
         "{t}"
     );
     key(&mut state, &s, KeyCode::Char('e'));
+    key(&mut state, &s, KeyCode::Char('r'));
     let t = text(&render(&s, &mut state, 160, 51));
     assert!(
         t.contains("DETAILS · Debug Bluetooth pairing")

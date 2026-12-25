@@ -112,6 +112,7 @@ struct PanesConfig {
     agents: Option<bool>,
     plan: Option<bool>,
     events: Option<bool>,
+    resources: Option<bool>,
     helpers: Option<bool>,
     coverage: Option<bool>,
 }
@@ -194,10 +195,10 @@ fn check_theme(theme: &str) -> Result<()> {
     Ok(())
 }
 
-const PANE_NAMES: &str = "plan, agents, details, events, helpers and coverage";
+const PANE_NAMES: &str = "plan, agents, details, events, resources, helpers and coverage";
 
-/// A permutation of the six panes.
-fn pane_list(key: &str, names: &[String]) -> Result<[Pane; 6]> {
+/// A permutation of the panes.
+fn pane_list(key: &str, names: &[String]) -> Result<[Pane; Pane::ALL.len()]> {
     let mut panes = Vec::with_capacity(Pane::ALL.len());
     for name in names {
         let Some(pane) = Pane::from_name(name) else {
@@ -254,6 +255,7 @@ fn layout_settings(panes: PanesConfig, layout: LayoutConfig) -> Result<LayoutSet
         panes: Panes {
             plan: panes.plan.unwrap_or(shown.plan),
             events: panes.events.unwrap_or(shown.events),
+            resources: panes.resources.unwrap_or(shown.resources),
             helpers: panes.helpers.unwrap_or(shown.helpers),
             coverage: panes.coverage.unwrap_or(shown.coverage),
         },

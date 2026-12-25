@@ -1,16 +1,14 @@
   ◆    agents 12    working 7    waiting 2    shell 1    failed 1    idle 3    suspended 1    subagents 5    │    cpu 38.6%    mem 2.5G             ● 08:30:00  
-                                                                                                                                                                
  ╭ PLAN ─────────────────────────────────────────────┬───────────────────────────────────────────────────┬────────────────────────────────────────────────────╮ 
  │ ▍Claude Code  Max 20x                        ● 0m │ ▍codex-work  Business               ○ cached 3h00 │ ▍Antigravity                                 ● 0m  │ 
  │   5h                        ━━━━━│━━━━   6% 2h26  │   5h                        ━━━━━━━━━━    – reset │   5h · Gemini   out in 2h04 ━━━│━━━━━━  40% 3h10   │ 
  │   week                      ━━━━━━│━━━  36% 2d18h │   week          out in 1d1h ━━━━│━━━━━  71% 4d    │   5h · Claude               ━━━━━━━━━━   0%        │ 
- │   week · Fable              ━━━━━━│━━━  58% 2d18h ├───────────────────────────────────────────────────┤   week · Gemini out in 2d7h ━│━━━━━━━━  30% 6d     │ 
- │   resets 2 · 4d6h   extra 12%                     │ ▍codex-personal  Plus                        ● 1m │   week · Claude             ━━━━━━━━━━   0%        │ 
- │                                                   │   5h                        ╌╌╌╌╌╌╌╌╌╌    —       │   week · Argon              ━━━━━━━━━━   0%        │ 
- │                                                   │ ✗ week                      ━━━━━━━━━━ 100% 5d15h │                                                    │ 
+ │   week · Fable              ━━━━━━│━━━  58% 2d18h │ ▍codex-personal  Plus                        ● 1m │   week · Gemini out in 2d7h ━│━━━━━━━━  30% 6d     │ 
+ │   resets 2 · 4d6h   extra 12%                     │   5h                        ╌╌╌╌╌╌╌╌╌╌    —       │   week · Claude             ━━━━━━━━━━   0%        │ 
+ │                                                   │ ✗ week                      ━━━━━━━━━━ 100% 5d15h │   week · Argon              ━━━━━━━━━━   0%        │ 
  │                                                   │   credits 1,200                                   │                                                    │ 
  ╰───────────────────────────────────────────────────┴───────────────────────────────────────────────────┴──────────────────────────────────── U all details ─╯ 
- ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
  │ STATE           SURFACE      AGENT                     PROJECT               MODEL               CONTEXT                  LAST ACTIVITY       CPU          │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                             │ 
@@ -34,15 +32,17 @@
  │ ○ idle          CLI          Fix the flaky upload t…   uploader …/flaky-u…   gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command      ▁▁▁▁  0.0 │ 
  │ ⠸ working  4m   T3 Code      Port the tile cache to…   atlas rust-tile-ca…   gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command    ▁▂▃▂▃▂  4.6 │ 
  │ ⠧ working  3m                └─ Reviewer · Review t…                         gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                │ 
- ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources · P projects ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · P projects ─╯ 
  ╭ DETAILS · Debug Bluetooth pairing ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                             ACTIVITY                                             RESOURCES AND USAGE                              │ 
  │ liveness  verified · exact live process identity     state     idle for 3h57                              cpu/mem   host 7700 · 1.2% · 340M · counted onc… │ 
- │ pid       7700 · shared by 3 threads · cannot end    source    rollout turn events                        context   50k of 400k (12%) · rollout token_cou… │ 
- │ session   31b8e9f4…                                  last      3h57 ago · shell                           window    400k · Codex token_count.info.model_c… │ 
- │ version   0.167.0                                    model     gpt-6.1-sol                                output    +5.1k since TTAM started               │ 
- │ surface   CLI · Codex thread row originator "cod…    effort    xhigh                                      stored    450k tokens · historical total, not c… │ 
- │ uptime    4h10                                       project   ~/Dev/firmware                             usage     Codex threads.tokens_used stored cumu… │ 
- │ evidence  exact process start identity and sessi…    branch    fix/pairing-timeout                        note      Synthetic demo row.                    │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit   ↑↓  select   w  waiting   /  filter   Esc  clear   Enter  open   x  check kill   p e h c  panes   E  events   s  settings   ?  help      C 2 gaps  
+ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
+ ╭ RESOURCES · 10 more ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │  CPU↓    MEM    PID  PROCESS                                                                                                                               │ 
+ │ 23.4%   412M  41230  ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout                                                                               │ 
+ │  6.8%   220M   7801  API documentation · T3 Code · ~/Dev/api docs/openapi                                                                                  │ 
+ │  4.6%   270M   8810  Port the tile cache to Rust · T3 Code · ~/Projects/atlas rust-tile-cache                                                              │ 
+ │  2.1%   290M   5520  sdk-docs-6f · SDK · ~/Dev/Bookstore/docs/sdk/reference main                                                                           │ 
+ │  1.2%   340M   7700  3 threads · shared host                                                                                                               │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── R all resources ─╯ 
+   q  quit   ↑↓  select   w  waiting   /  filter   Esc  clear   Enter  open   x  check kill   p e r h c  panes   E  events   s  settings   ?  help    C 2 gaps  

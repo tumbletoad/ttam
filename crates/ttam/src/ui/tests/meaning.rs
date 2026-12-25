@@ -148,6 +148,7 @@ fn a_context_pair_survives_the_last_visible_line_of_details() {
         };
         let mut state = UiState::new();
         select(&mut state, &s, "Garden planner");
+        state.shown.resources = false;
         // Without PLAN and with it.
         for (width, height, plan) in [(114, 20, false), (118, 31, true), (120, 31, true)] {
             state.shown.plan = plan;

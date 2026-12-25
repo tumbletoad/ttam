@@ -3,7 +3,7 @@
 
 use super::{
     ViewContext,
-    dashboard::card_title,
+    dashboard::{card_block, card_inner, card_title},
     panels::{
         Picker, ScrollTitle, draw_scroll_panel, mark_picked, panel_area, panel_table_width,
         scroll_area,
@@ -23,6 +23,7 @@ use ratatui::{
     buffer::Buffer,
     layout::{Rect, Size},
     text::{Line, Span},
+    widgets::Widget,
 };
 use std::{cmp::Ordering, collections::HashMap};
 use ttam_core::model::{Agent, Helper, ProcessKey, Provider, ResourceUsage, Snapshot};
@@ -296,7 +297,13 @@ struct Table {
 }
 
 impl Table {
-    fn new(rows: &[Process<'_>], order: Order, width: usize, ctx: &ViewContext) -> Self {
+    fn new(
+        rows: &[Process<'_>],
+        order: Order,
+        width: usize,
+        ctx: &ViewContext,
+        dashboard: bool,
+    ) -> Self {
         let total: Option<f64> = rows.iter().map(|p| order.amount(p)).sum();
         let total = total.filter(|&sum| sum > 0.0);
         // A rate just below 100 can round to "100.0%", wider than "125%".
@@ -315,6 +322,35 @@ impl Table {
             .to_string()
             .len()
             .max(3);
+        let mut folders = Folders::default();
+        for agent in rows.iter().filter_map(Process::agent) {
+            folders.add(agent, ctx);
+        }
+        if dashboard {
+            let gap = if width >= cpu + memory + pid + 20 {
+                2
+            } else {
+                1
+            };
+            let mut columns = vec![
+                (Column::Metric(Order::Cpu), cpu),
+                (Column::Metric(Order::Memory), memory),
+            ];
+            let mut name = width.saturating_sub(cpu + memory + gap * 2);
+            if name >= pid + gap + 10 {
+                columns.push((Column::Pid, pid));
+                name -= pid + gap;
+            }
+            columns.push((Column::Name, name));
+            return Self {
+                order,
+                total,
+                scale: 1.0,
+                gap,
+                columns,
+                folders,
+            };
+        }
         let app = rows
             .iter()
             .filter_map(Process::provider)
@@ -385,10 +421,6 @@ impl Table {
             columns.swap(1, 2);
         }
         let columns = columns.into_iter().filter(|(_, n)| *n > 0).collect();
-        let mut folders = Folders::default();
-        for agent in rows.iter().filter_map(Process::agent) {
-            folders.add(agent, ctx);
-        }
         Self {
             order,
             total,
@@ -544,7 +576,7 @@ pub(super) fn whole(view: &View<'_>, order: Order, ctx: &ViewContext) -> Whole {
     const WIDTH: usize = 1_000;
     let mut rows = processes(view);
     let sums = sums(&rows, view.s, WIDTH, ctx.theme);
-    let table = Table::new(&rows, order, WIDTH, ctx);
+    let table = Table::new(&rows, order, WIDTH, ctx, false);
     rank(&mut rows, order);
     let cells = |p: &Process<'_>| {
         let cell = |&(col, width): &(Column, usize)| table.cell(p, col, width, ctx);
@@ -778,6 +810,40 @@ impl Agents {
     }
 }
 
+pub(super) fn draw_card(
+    buf: &mut Buffer,
+    rect: Rect,
+    view: &View<'_>,
+    state: &UiState,
+    ctx: &ViewContext,
+) {
+    let area = card_inner(rect);
+    let width = usize::from(area.width);
+    let t = ctx.theme;
+    let mut rows = processes(view);
+    let count = usize::from(area.height.saturating_sub(1)).min(rows.len());
+    let more = (count < rows.len()).then(|| format!("{} more", rows.len() - count));
+    let title = card_title(t, "RESOURCES", more);
+    card_block(t, title, Role::Track)
+        .title_bottom(state.pane_key(t, "R", "resources", rect.width))
+        .render(rect, buf);
+    if count == 0 {
+        return;
+    }
+    let table = Table::new(&rows, Order::Cpu, width, ctx, true);
+    rank(&mut rows, Order::Cpu);
+    put_line(buf, area.x, area.y, width, &table.line(None, ctx));
+    for (i, row) in rows.iter().take(count).enumerate() {
+        put_line(
+            buf,
+            area.x,
+            area.y + 1 + i as u16,
+            width,
+            &table.line(Some(row), ctx),
+        );
+    }
+}
+
 pub(super) fn draw(
     buf: &mut Buffer,
     body: Rect,
@@ -819,7 +885,7 @@ pub(super) fn draw(
         );
         return;
     }
-    let table = Table::new(&rows, order, width, ctx);
+    let table = Table::new(&rows, order, width, ctx, false);
     let mut title = card_title(t, "RESOURCES", None);
     // A short window puts the page number on this line. Reserve the
     // longest page even at the top so scrolling keeps the same totals.

@@ -1,16 +1,20 @@
   ◆    agents 12    working 7    waiting 2    shell 1    failed 1    idle 3    suspended 1    subagents 5    │    cpu 38.6%    mem 2.5G             ● 08:30:00  
+                                                                                                                                                                
  ╭ PLAN ─────────────────────────────────────────────┬───────────────────────────────────────────────────┬────────────────────────────────────────────────────╮ 
  │ ▍Claude Code  Max 20x                        ● 0m │ ▍codex-work  Business               ○ cached 3h00 │ ▍Antigravity                                 ● 0m  │ 
  │   5h                        ━━━━━│━━━━   6% 2h26  │   5h                        ━━━━━━━━━━    – reset │   5h · Gemini   out in 2h04 ━━━│━━━━━━  40% 3h10   │ 
  │   week                      ━━━━━━│━━━  36% 2d18h │   week          out in 1d1h ━━━━│━━━━━  71% 4d    │   5h · Claude               ━━━━━━━━━━   0%        │ 
- │   week · Fable              ━━━━━━│━━━  58% 2d18h │ ▍codex-personal  Plus                        ● 1m │   week · Gemini out in 2d7h ━│━━━━━━━━  30% 6d     │ 
- │   resets 2 · 4d6h   extra 12%                     │   5h                        ╌╌╌╌╌╌╌╌╌╌    —       │   week · Claude             ━━━━━━━━━━   0%        │ 
- │                                                   │ ✗ week                      ━━━━━━━━━━ 100% 5d15h │   week · Argon              ━━━━━━━━━━   0%        │ 
+ │   week · Fable              ━━━━━━│━━━  58% 2d18h ├───────────────────────────────────────────────────┤   week · Gemini out in 2d7h ━│━━━━━━━━  30% 6d     │ 
+ │   resets 2 · 4d6h   extra 12%                     │ ▍codex-personal  Plus                        ● 1m │   week · Claude             ━━━━━━━━━━   0%        │ 
+ │                                                   │   5h                        ╌╌╌╌╌╌╌╌╌╌    —       │   week · Argon              ━━━━━━━━━━   0%        │ 
+ │                                                   │ ✗ week                      ━━━━━━━━━━ 100% 5d15h │                                                    │ 
  │                                                   │   credits 1,200                                   │                                                    │ 
  ╰───────────────────────────────────────────────────┴───────────────────────────────────────────────────┴──────────────────────────────────── U all details ─╯ 
- ╭ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k · W pauses ───────────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ │ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k                                                                                               │ 
+ │ 1+ working 1h · 2+ at once 1h · peak 5                                          ▅▅▅▅███▆▅▅▆▆▆▅▅▆█▆▆▅▅▅▆▆▅▅▅▆▅▆▆█▃▃▅▅▆▆▆▅▆▆▆▆▆▆▅▅                           │ 
  │ STATE           AGENT                    CONTEXT            LAST ACTIVITY       60m         45m         30m         15m      now   WORKED   WAITED   WROTE │ 
- │ 1+ working 1h · 2+ at once 1h · peak 5 ─────────────────────────────────────────▅▅▅▅███▆▅▅▆▆▆▅▅▆█▆▆▅▅▅▆▆▅▅▅▆▅▆▆█▃▃▅▅▆▆▆▅▆▆▆▆▆▆▅▅────────────────────────── │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                       1h10      50m     19k │ 
  │ ○ idle          dev-72                   ━━━━━  646k  65%    12h  Bash          ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
  │ ‖ suspended     notes                    ━━━━━   12k   6%   2h00  Write         ║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║        0        0       0 │ 
@@ -33,8 +37,4 @@
  │ ⠸ working  4m   Port the tile cache t…   ╌╌╌╌╌   96k    ?    12s  run_command   ▁▁▁▁▁▆▆▆▆▆▆▆▆▁▁▆▆▆▁▁▁▁▆▆▆▆▆▆▆▆▆▆▁▁▁▁▆▆▆▆▆▆▁▁▁▆▆▆      38m        0    5.5k │ 
  │ ⠧ working  3m   └─ Reviewer · Review…    ╌╌╌╌╌   32k    ?     2s  run_command                                                ▆▆▆       3m        0    1.2k │ 
  ╰ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ─────────────── t hide timeline · R resources ─╯ 
- ╭ EVENTS · 21 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                                                                  │ 
- │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                                                                    │ 
- ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
-   q  quit    ↑↓  select    w  waiting    /  filter    p e h c  panes    E  events    s  settings    ?  help                    C 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  select    w  waiting    /  filter    p e r h c  panes    E  events    s  settings    ?  help                  C 2 coverage gaps · scan 38 ms  

@@ -173,7 +173,7 @@ pub(super) fn draw_table(
     } else {
         plan_columns(view, ctx, width, spacing)
     };
-    let table = Table {
+    let mut table = Table {
         view,
         ctx,
         plan,
@@ -181,8 +181,44 @@ pub(super) fn draw_table(
         bordered,
         at_ms,
     };
-    let mut frame = table.frame(rect, state);
-    table.draw_header(buf);
+    // A compact table needs six rows left for its agents and groups.
+    let overview = (bordered || (inner.height >= 10 && width >= 35))
+        && view.agent_rows > 0
+        && table.plan.hour.is_some();
+    let separate = overview && state.panel == Panel::None;
+    let mut chart_above_header = false;
+    if overview && let Some(hour) = &table.plan.hour {
+        let t = ctx.theme;
+        if separate {
+            put(
+                buf,
+                inner.x,
+                inner.y,
+                width,
+                hour.summary(width, 0, false, t),
+                Align::Left,
+            );
+            table.inner.y += 2;
+            table.inner.height -= 2;
+        }
+        // Above an open panel the summary stays in the title and the chart
+        // takes the space of the rule, leaving the same number of agent rows.
+        if let Some((before, cells)) = table.plan.span(Col::Hour)
+            && let Some(work) = hour.work_line(before, table.plan.width(Col::Worked) > 0, t)
+        {
+            put(
+                buf,
+                inner.x,
+                inner.y + u16::from(separate),
+                before + cells,
+                work,
+                Align::Left,
+            );
+            chart_above_header = !separate;
+        }
+    }
+    let mut frame = table.frame(rect, state, separate);
+    table.draw_header(buf, chart_above_header);
     let place = if view.agent_rows == 0 {
         table.draw_empty(buf, state);
         None
@@ -272,7 +308,7 @@ impl Table<'_> {
         ]
     }
 
-    fn frame<'b>(&self, rect: Rect, state: &UiState) -> Frame<'b> {
+    fn frame<'b>(&self, rect: Rect, state: &UiState, separate: bool) -> Frame<'b> {
         let t = self.ctx.theme;
         let s = self.view.s;
         let mut keys = Vec::new();
@@ -287,15 +323,20 @@ impl Table<'_> {
         if !plan_shown && (!s.account_usage.is_empty() || self.ctx.live_usage.any()) {
             keys.push(("U", "usage".into()));
         }
-        if !s.resources.is_empty() || !s.helpers.is_empty() {
+        if !state.placed.is_some_and(|p| p[Pane::Resources as usize])
+            && (!s.resources.is_empty() || !s.helpers.is_empty())
+        {
             keys.push(("R", "resources".into()));
         }
         let pauses = state.on_dashboard() && self.view.agent_rows > 0;
         let hour = self.plan.hour.as_ref();
-        let has_total = hour.is_some_and(|hour| hour.total.is_some());
+        let has_total = !separate && hour.is_some_and(|hour| hour.total.is_some());
         let room = self.width() - if self.bordered { 0 } else { 2 };
         let mut title = self.filter_title(state, room);
-        if let Some(hour) = hour {
+        if self.bordered && title.is_empty() && (separate || hour.is_none()) {
+            title.push(seg("AGENTS", t.bold(Role::Subtle)));
+        }
+        if let Some(hour) = hour.filter(|_| !separate) {
             // Without a border the scroll note needs its room on the same rule,
             // and so do the keys before the long form of the summary.
             let (note, spare) = match self.bordered {
@@ -347,7 +388,7 @@ impl Table<'_> {
     }
 
     /// The columns' names and, in a border, the rule under them.
-    fn draw_header(&self, buf: &mut Buffer) {
+    fn draw_header(&self, buf: &mut Buffer, chart_above_header: bool) {
         let t = self.ctx.theme;
         let Self { plan, inner, .. } = self;
         let mut header = Vec::new();
@@ -358,19 +399,19 @@ impl Table<'_> {
             let (label, align) = column_header(col, w, plan.state);
             header.extend(fit(vec![seg(label, t.s(Role::Dim))], w, align));
         }
-        put_line(buf, inner.x, inner.y, self.width(), &Line::from(header));
-        if !self.bordered || inner.height < 2 {
+        put_line(
+            buf,
+            inner.x,
+            inner.y + u16::from(chart_above_header),
+            self.width(),
+            &Line::from(header),
+        );
+        if !self.bordered || inner.height < 2 || chart_above_header {
             return;
         }
         let y = inner.y + 1;
         let rule = vec![seg("─".repeat(self.width()), t.s(Role::Rule))];
         put(buf, inner.x, y, self.width(), rule, Align::Left);
-        if let Some(hour) = &plan.hour
-            && let Some((before, cells)) = plan.span(Col::Hour)
-            && let Some(work) = hour.work_line(before, plan.width(Col::Worked) > 0, t)
-        {
-            put(buf, inner.x, y, before + cells, work, Align::Left);
-        }
     }
 
     /// Why there are no rows.

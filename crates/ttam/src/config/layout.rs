@@ -7,16 +7,18 @@ pub enum Pane {
     Agents,
     Details,
     Events,
+    Resources,
     Helpers,
     Coverage,
 }
 
 impl Pane {
-    pub const ALL: [Pane; 6] = [
+    pub const ALL: [Pane; 7] = [
         Pane::Plan,
         Pane::Agents,
         Pane::Details,
         Pane::Events,
+        Pane::Resources,
         Pane::Helpers,
         Pane::Coverage,
     ];
@@ -26,6 +28,7 @@ impl Pane {
             Pane::Agents => "agents",
             Pane::Details => "details",
             Pane::Events => "events",
+            Pane::Resources => "resources",
             Pane::Helpers => "helpers",
             Pane::Coverage => "coverage",
         }
@@ -41,6 +44,7 @@ impl Pane {
 pub struct Panes {
     pub plan: bool,
     pub events: bool,
+    pub resources: bool,
     pub helpers: bool,
     pub coverage: bool,
 }
@@ -50,6 +54,7 @@ impl Default for Panes {
         Self {
             plan: true,
             events: true,
+            resources: true,
             helpers: false,
             coverage: false,
         }
@@ -65,6 +70,7 @@ impl Panes {
             Pane::Details => false,
             Pane::Plan => self.plan,
             Pane::Events => self.events,
+            Pane::Resources => self.resources,
             Pane::Helpers => self.helpers,
             Pane::Coverage => self.coverage,
         }
@@ -76,6 +82,7 @@ impl Panes {
             Pane::Agents | Pane::Details => {}
             Pane::Plan => self.plan = shown,
             Pane::Events => self.events = shown,
+            Pane::Resources => self.resources = shown,
             Pane::Helpers => self.helpers = shown,
             Pane::Coverage => self.coverage = shown,
         }
@@ -89,9 +96,9 @@ pub struct LayoutSettings {
     /// Panes shown at start.
     pub panes: Panes,
     /// Panes from top to bottom.
-    pub order: [Pane; 6],
+    pub order: [Pane; 7],
     /// Panes kept longest first when the terminal is too short.
-    pub priority: [Pane; 6],
+    pub priority: [Pane; 7],
     /// Terminal width from which the cards below share a row in two columns.
     pub two_columns_width: u16,
     /// Terminal width from which they may use three columns.
@@ -112,12 +119,13 @@ impl Default for LayoutSettings {
             priority: [
                 Pane::Agents,
                 Pane::Plan,
+                Pane::Resources,
                 Pane::Events,
                 Pane::Details,
                 Pane::Helpers,
                 Pane::Coverage,
             ],
-            two_columns_width: 150,
+            two_columns_width: 110,
             three_columns_width: 240,
             stack_helpers_coverage: true,
             spacing: 1,

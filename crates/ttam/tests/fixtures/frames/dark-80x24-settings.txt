@@ -9,16 +9,16 @@
  │       decides: a sound, a flash or a mark on its tab.                      │ 
  │                                                                            │ 
  │ PANES · shown at start                                                     │ 
- │     panes.plan      true                                                   │ 
+ │     panes.plan       true                                                  │ 
  │       PLAN, the account usage.                                             │ 
- │     panes.events    true                                                   │ 
+ │     panes.events     true                                                  │ 
  │       EVENTS, session starts and exits.                                    │ 
- │ › ● panes.helpers   true                                                   │ 
+ │ ›   panes.resources  true                                                  │ 
+ │       RESOURCES, the processes using the most CPU.                         │ 
+ │   ● panes.helpers    true                                                  │ 
  │       default: false                                                       │ 
  │       HELPERS, the helper processes.                                       │ 
- │     panes.coverage  false                                                  │ 
- │       COVERAGE notes.                                                      │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
  │ Enter toggle  r reset to default  ↑↓ select                                │ 
- ╰─────────────────────────────────────────────────────────── 10–24 of 119 ↕ ─╯ 
+ ╰─────────────────────────────────────────────────────────── 10–24 of 121 ↕ ─╯ 
    q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  

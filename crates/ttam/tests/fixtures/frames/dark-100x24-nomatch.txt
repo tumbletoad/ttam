@@ -14,11 +14,11 @@
  │ STATE           AGENT                                                                          │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ No sessions match "zz". Esc clears the filter.                                                 │ 
- ╰────────────────────────────────────────────────────────────────────────────────── R resources ─╯ 
- ╭ EVENTS · 19 more ──────────────────────────────────────────────────────────────────────────────╮ 
- │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
- │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 
- │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                       │ 
- │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                   │ 
- ╰───────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
-   q  quit   /  filter   Esc  clear   p e h c  panes   E  events   s  settings   ?  help   C 2 gaps 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ RESOURCES · 12 more ───────────────────────────────────────────────────────────────────────────╮ 
+ │  CPU↓    MEM    PID  PROCESS                                                                   │ 
+ │ 23.4%   412M  41230  ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout                   │ 
+ │  6.8%   220M   7801  API documentation · T3 Code · ~/Dev/api docs/openapi                      │ 
+ │  4.6%   270M   8810  Port the tile cache to Rust · T3 Code · ~/Projects/atlas rust-tile-cache  │ 
+ ╰────────────────────────────────────────────────────────────────────────────── R all resources ─╯ 
+  q  quit   /  filter   Esc  clear   p e r h c  panes   E  events   s  settings   ?  help  C 2 gaps 

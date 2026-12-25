@@ -374,7 +374,12 @@ fn filter_script_keeps_ancestors_and_escape_clears_without_quitting() {
     let t = text(&render(&s, &mut state, 100, 24));
     assert!(t.contains("filter \"gpt\" · 6 of 17"), "{t}");
     assert!(
-        t.contains("Garden planner") && !t.contains("ttam-ui"),
+        t.split_once("STATE")
+            .unwrap()
+            .1
+            .split('╰')
+            .next()
+            .is_some_and(|table| table.contains("Garden planner") && !table.contains("ttam-ui")),
         "{t}"
     );
     // A child match keeps its parent.

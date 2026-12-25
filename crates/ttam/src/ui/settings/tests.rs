@@ -207,7 +207,7 @@ fn numbers_are_typed_stepped_and_checked() {
     let mut state = opened();
     select(&mut state, "layout.two_columns_width");
     press(&mut state, Enter);
-    assert_eq!(state.settings.edit, Edit::Number("150".into()));
+    assert_eq!(state.settings.edit, Edit::Number("110".into()));
     for _ in 0..3 {
         press(&mut state, Backspace);
     }
@@ -382,7 +382,7 @@ fn a_reordered_list_keeps_its_cursor_in_view_in_a_short_body() {
         let page = render(&mut state, w, h);
         assert!(
             page.lines()
-                .any(|line| line.contains("› 6") && line.contains("coverage")),
+                .any(|line| line.contains("› 7") && line.contains("coverage")),
             "{w}x{h}\n{page}"
         );
     }
@@ -557,7 +557,15 @@ fn lists_are_reordered_in_place() {
     assert_eq!(state.settings.edit, Edit::None);
     assert_eq!(
         state.layout.order.map(Pane::name),
-        ["plan", "details", "agents", "events", "helpers", "coverage"]
+        [
+            "plan",
+            "details",
+            "agents",
+            "events",
+            "resources",
+            "helpers",
+            "coverage"
+        ]
     );
 
     // Esc leaves the list as it was.
@@ -635,7 +643,7 @@ fn r_and_delete_reset_and_homes_are_read_only() {
     select(&mut state, "layout.two_columns_width");
     press(&mut state, Right);
     press(&mut state, Delete);
-    assert_eq!(state.layout.two_columns_width, 150);
+    assert_eq!(state.layout.two_columns_width, 110);
     assert_eq!(state.settings.text, "[panes]\n\n[layout]\n");
 
     // The homes to add are tables of labels, edited by hand.
@@ -1501,7 +1509,7 @@ fn changes_are_saved_at_once_and_a_failed_save_changes_nothing() {
     assert!(status(&state).starts_with("✓ Saved"), "{}", status(&state));
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.starts_with(by_hand), "{text}");
-    assert!(text.contains("two_columns_width = 160"), "{text}");
+    assert!(text.contains("two_columns_width = 120"), "{text}");
     assert_eq!(state.settings.text, text);
     assert!(!state.settings.values.layout.panes.events);
 
@@ -1610,7 +1618,7 @@ fn theme_and_layout_apply_to_the_running_view() {
     select(&mut state, "layout.order");
     press(&mut state, Enter);
     press(&mut state, End);
-    for _ in 0..2 {
+    for _ in 0..3 {
         press(&mut state, Up);
     }
     for _ in 0..3 {

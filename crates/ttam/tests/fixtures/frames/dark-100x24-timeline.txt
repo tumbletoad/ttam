@@ -1,7 +1,9 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
- ╭ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k · W pauses ───────────────────────╮ 
+ ╭ AGENTS ───────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ │ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k                                   │ 
+ │ 1+ working 1h · 2+ at once 1h · peak 5            ▅██▆▆▆█▅▆▅▆█▅▆▆▆▆▆                           │ 
  │ STATE           AGENT                      LAST   60m            now   WORKED   WAITED   WROTE │ 
- │ 1+ working 1h · 2+ at once 1h · peak 5 ───────────▅██▆▆▆█▅▆▅▆█▅▆▆▆▆▆────────────────────────── │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │ 
  │ ○ idle          dev-72                      12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
  │ ‖ suspended     notes                      2h00   ║║║║║║║║║║║║║║║║║║        0        0       0 │ 
@@ -18,7 +20,5 @@
  │ ⠦ working  5m   └─ explorer · Map endpo…     4s                   ▆▆       5m        0       — │ 
  │ ❯ shell    3m   Release checklist            1s                  ▆▆❯       4m        0       — │ 
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │ 
- │ ✗ failed        Garden planner              50m   ▆▆▆✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗      10m        0       — │ 
- │ ▍ANTIGRAVITY   2 sessions             week · Gemini  30% 6d     ● 0m                           │ 
- ╰─────────────────────────────────────── t hide timeline · U usage · R resources · 1–18 of 21 ↓ ─╯ 
-  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  s settings  ? help     C 2 gaps  
+ ╰─────────────────────────────────────── t hide timeline · U usage · R resources · 1–16 of 21 ↓ ─╯ 
+  q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help   C 2 gaps  

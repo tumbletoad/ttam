@@ -16,7 +16,7 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
 
 ```text
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00
- ╭───────────────────────────────────────────────────────────────────────────────────── W pauses ─╮
+ ╭ AGENTS ───────────────────────────────────────────────────────────────────────────── W pauses ─╮
  │ STATE           AGENT                               CONTEXT                  LAST ACTIVITY     │
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │
@@ -34,7 +34,7 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │
  │ ✗ failed        Garden planner                      ╌╌╌╌╌   80k    ?          50m  usage limit │
  ╰────────────────────────────────────────────── t timeline · U usage · R resources · P projects ─╯
-  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  s settings  ? help     C 2 gaps
+  q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help   C 2 gaps
 ```
 
 A wider terminal adds the PLAN pane with each account's limits, and the SURFACE, PROJECT, MODEL,
@@ -106,7 +106,7 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 | `W` | pauses in the last hour and how long sessions waited together |
 | `Enter` | full details of the selected session |
 | `/` | filter |
-| `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE |
+| `p` `e` `r` `h` `c` | show or hide PLAN, EVENTS, RESOURCES, HELPERS, COVERAGE |
 | `E` | all events, and from one to its session. Tab switches between events and pauses |
 | `U` | every usage window with its source |
 | `R` | agent hosts and helpers by CPU or memory, Tab to switch |
