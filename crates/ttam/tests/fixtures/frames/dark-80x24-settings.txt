@@ -1,6 +1,6 @@
   ◆    agents 12    working 7    waiting 2    failed 1              ● 08:30:00  
  ╭ SETTINGS ──────────────────────────────────────────────────────────────────╮ 
- │ auto-save                                                   10–23 of 121 ↕ │ 
+ │ auto-save                                                   10–23 of 107 ↕ │ 
  │ File  /home/demo/.ttam/config.toml                                         │ 
  │       Edit it by hand or here. Saving keeps comments.                      │ 
  │                                                                            │ 

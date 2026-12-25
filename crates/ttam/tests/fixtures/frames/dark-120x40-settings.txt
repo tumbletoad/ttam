@@ -1,6 +1,6 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    │    cpu 38.6%      ● 08:30:00  
  ╭ SETTINGS ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │ auto-save                                                                                             1–30 of 99 ↓ │ 
+ │ auto-save                                                                                             1–30 of 89 ↓ │ 
  │ File  /home/demo/.ttam/config.toml                                                                                 │ 
  │       Edit it by hand or here. Saving keeps comments.                                                              │ 
  │                                                                                                                    │ 
@@ -29,11 +29,11 @@
  │       COVERAGE notes.                                                                                              │ 
  │                                                                                                                    │ 
  │ LAYOUT                                                                                                             │ 
- │     layout.order                   plan, agents, details, events, resources, helpers, coverage                     │ 
- │       Panes from top to bottom.                                                                                    │ 
- │     layout.priority                agents, resources, plan, events, details, helpers, coverage                     │ 
- │       Panes kept longest first when the terminal is too short.                                                     │ 
- │     layout.two_columns_width       110                                                                             │ 
+ │     layout.spacing  +1                                                                                             │ 
+ │       Extra spaces between columns in AGENTS, EVENTS, HELPERS, DETAILS and the top bar.                            │ 
+ │                                                                                                                    │ 
+ │ USAGE                                                                                                              │ 
+ │     usage.live      not set                                                                                        │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ Enter next: light  r reset to default  ↑↓ select                                                                   │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 

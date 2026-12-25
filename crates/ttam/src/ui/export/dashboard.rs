@@ -234,11 +234,7 @@ pub(super) fn spacing_and_panes(out: &mut Vec<Scenario>, demo: &Snapshot) {
             .with(vec![Step::Key(Char('h')), Step::Key(Char('c'))]),
     );
     out.push(
-        Scenario::new("dark-240x50-unstacked", demo.clone(), 240, 50)
-            .layout(LayoutSettings {
-                stack_helpers_coverage: false,
-                ..LayoutSettings::default()
-            })
+        Scenario::new("dark-240x50-panes", demo.clone(), 240, 50)
             .with(vec![Step::Key(Char('h')), Step::Key(Char('c'))]),
     );
 }

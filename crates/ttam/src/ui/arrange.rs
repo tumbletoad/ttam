@@ -1,7 +1,7 @@
 //! Which panes the dashboard has room for, and how tall each of them is.
 
 use super::{COVERAGE_MAX, HELPERS_MAX, view::View};
-use crate::config::{LayoutSettings, Pane};
+use crate::config::Pane;
 use ratatui::layout::Size;
 
 /// The smallest and the full size of each pane that can show, by
@@ -15,7 +15,6 @@ pub(super) type Sizes = [Option<u16>; Pane::ALL.len()];
 /// The part of the window between its two bars, and what wants to stand in it.
 pub(super) struct Room<'a> {
     pub(super) view: &'a View<'a>,
-    pub(super) layout: &'a LayoutSettings,
     pub(super) size: Size,
     pub(super) ranges: Ranges,
     pub(super) timeline: bool,
@@ -40,7 +39,16 @@ impl Room<'_> {
         let agents = Pane::Agents as usize;
         let resources = Pane::Resources as usize;
         sizes[agents] = self.ranges[agents].map(|(least, _)| least);
-        let priority = self.layout.priority.map(|pane| pane as usize);
+        let priority = [
+            Pane::Agents,
+            Pane::Resources,
+            Pane::Plan,
+            Pane::Events,
+            Pane::Details,
+            Pane::Helpers,
+            Pane::Coverage,
+        ]
+        .map(|pane| pane as usize);
         for pane in priority {
             if sizes[pane].is_none()
                 && let Some((least, full)) = self.ranges[pane]
@@ -72,65 +80,30 @@ impl Room<'_> {
         }
     }
 
-    /// The panes `sizes` admits, in configured order. Adjacent EVENTS, RESOURCES, HELPERS
-    /// and COVERAGE share rows of cards.
     fn slots(&self, sizes: &Sizes) -> Vec<Slot> {
-        let Self {
-            view, layout, size, ..
-        } = self;
-        let columns = if size.width >= layout.three_columns_width {
-            3
-        } else if size.width >= layout.two_columns_width {
-            2
-        } else {
-            1
+        let columns = match self.size.width {
+            0..110 => 1,
+            110..240 => 2,
+            _ => 3,
         };
-        let stack = layout.stack_helpers_coverage;
         let mut slots = Vec::new();
-        let mut run = Vec::new();
-        for pane in layout.order {
+        let mut cards = Vec::new();
+        for pane in Pane::ALL {
             let Some(size) = sizes[pane as usize] else {
                 continue;
             };
-            let slot = match pane {
-                Pane::Events => {
-                    run.push(CardKind::Events(size.into()));
-                    continue;
-                }
-                // Leave room for both metrics and a recognisable process name.
-                Pane::Resources
-                    if (columns == 2 && self.size.width < 80)
-                        || (columns == 3 && self.size.width < 110) =>
-                {
-                    Slot::Cards(vec![CardRow::new(
-                        view,
-                        vec![vec![CardKind::Resources(size.into())]],
-                    )])
-                }
-                Pane::Resources => {
-                    run.push(CardKind::Resources(size.into()));
-                    continue;
-                }
-                Pane::Helpers => {
-                    run.push(CardKind::Helpers);
-                    continue;
-                }
-                Pane::Coverage => {
-                    run.push(CardKind::Coverage);
-                    continue;
-                }
-                Pane::Plan => Slot::Plan(size),
-                Pane::Agents => Slot::Agents(size),
-                Pane::Details => Slot::Details(size),
-            };
-            if !run.is_empty() {
-                let rows = card_rows(view, &std::mem::take(&mut run), columns, stack);
-                slots.push(Slot::Cards(rows));
+            match pane {
+                Pane::Plan => slots.push(Slot::Plan(size)),
+                Pane::Agents => slots.push(Slot::Agents(size)),
+                Pane::Details => slots.push(Slot::Details(size)),
+                Pane::Events => cards.push(CardKind::Events(size.into())),
+                Pane::Resources => cards.push(CardKind::Resources(size.into())),
+                Pane::Helpers => cards.push(CardKind::Helpers),
+                Pane::Coverage => cards.push(CardKind::Coverage),
             }
-            slots.push(slot);
         }
-        if !run.is_empty() {
-            slots.push(Slot::Cards(card_rows(view, &run, columns, stack)));
+        if !cards.is_empty() {
+            slots.push(Slot::Cards(card_rows(self.view, &cards, columns)));
         }
         slots
     }
@@ -140,9 +113,8 @@ impl Room<'_> {
     pub(super) fn arrange(&self, sizes: &Sizes, plan_rules: u16) -> Arrangement {
         let height = self.size.height;
         let mut slots = self.slots(sizes);
-        // The timeline reserves its rule and group gaps first. The line under the bar and the gaps between
-        // groups wait for a whole table: a pane of lower priority that splits a
-        // row of cards can leave lines beside a table that is cut.
+        // Reserve the timeline rule first. Only separate provider groups
+        // when all agent rows fit.
         let agents = Pane::Agents as usize;
         let whole = sizes[agents] == self.ranges[agents].map(|(_, full)| full);
         let mut spare = height.saturating_sub(total(&slots));
@@ -215,7 +187,7 @@ pub(super) enum CardKind {
     Coverage,
 }
 
-/// One row of cards. Each column is a vertical stack in configured order.
+/// One row of cards. Each column is a vertical stack in display order.
 #[derive(Clone, Debug)]
 pub(super) struct CardRow {
     pub(super) columns: Vec<Vec<CardKind>>,
@@ -291,9 +263,9 @@ fn row_height(view: &View<'_>, columns: &[Vec<CardKind>]) -> u16 {
         .unwrap_or(0)
 }
 
-/// Rows for a run of adjacent card panes. With `stack`, HELPERS and COVERAGE
+/// Rows for a run of adjacent card panes. HELPERS and COVERAGE
 /// share one column, next to EVENTS when there is room for two columns.
-fn card_rows(view: &View<'_>, kinds: &[CardKind], columns: usize, stack: bool) -> Vec<CardRow> {
+fn card_rows(view: &View<'_>, kinds: &[CardKind], columns: usize) -> Vec<CardRow> {
     // Give EVENTS its own column opposite the stack. In three columns
     // RESOURCES can stand on its own as well.
     let beside_events = columns == 2 && kinds.iter().any(|k| matches!(k, CardKind::Events(_)));
@@ -302,7 +274,7 @@ fn card_rows(view: &View<'_>, kinds: &[CardKind], columns: usize, stack: bool) -
             || (beside_events && matches!(kind, CardKind::Resources(_)))
     };
     let side: Vec<CardKind> = kinds.iter().copied().filter(is_side).collect();
-    let stack = stack && side.len() >= 2 && (columns >= 2 || kinds.len() == 2);
+    let stack = side.len() >= 2 && (columns >= 2 || kinds.len() == 2);
     let mut groups = Vec::new();
     let mut grouped = false;
     for kind in kinds {

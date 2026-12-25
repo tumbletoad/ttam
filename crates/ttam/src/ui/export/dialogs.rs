@@ -1,5 +1,5 @@
 use super::{Scenario, SettingsSource, Step};
-use crossterm::event::KeyCode::{Backspace, Char, Down, Enter, Esc};
+use crossterm::event::KeyCode::{Char, Down, Enter, Esc};
 use ttam_core::model::Snapshot;
 
 pub(super) fn settings(out: &mut Vec<Scenario>, demo: &Snapshot) {
@@ -47,14 +47,8 @@ pub(super) fn settings(out: &mut Vec<Scenario>, demo: &Snapshot) {
         Scenario::new("dark-80x24-settings-number", demo.clone(), 80, 24)
             .settings(file)
             .with(open(
-                9,
-                &[
-                    Step::Key(Enter),
-                    Step::Key(Backspace),
-                    Step::Key(Backspace),
-                    Step::Key(Char('6')),
-                    Step::Key(Char('0')),
-                ],
+                1,
+                &[Step::Key(Enter), Step::Key(Char('6')), Step::Key(Char('0'))],
             )),
     );
     // The demo saves nothing, so these may change settings.
@@ -63,14 +57,12 @@ pub(super) fn settings(out: &mut Vec<Scenario>, demo: &Snapshot) {
             .with(open(6, &[Step::Key(Enter)])),
     );
     out.push(
-        Scenario::new("dark-80x24-settings-order", demo.clone(), 80, 24).with(open(
-            7,
-            &[Step::Key(Enter), Step::Key(Down), Step::Key(Char('K'))],
-        )),
+        Scenario::new("dark-80x24-settings-spacing", demo.clone(), 80, 24)
+            .with(open(8, &[Step::Key(Enter)])),
     );
     out.push(
         Scenario::new("dark-80x24-settings-usage", demo.clone(), 80, 24)
-            .with(open(13, &[Step::Key(Enter), Step::Key(Enter)])),
+            .with(open(9, &[Step::Key(Enter), Step::Key(Enter)])),
     );
     // Homes added by hand, beside the ones found.
     out.push(
@@ -85,7 +77,7 @@ pub(super) fn settings(out: &mut Vec<Scenario>, demo: &Snapshot) {
                 save_path: Some("/home/demo/.ttam/config.toml".into()),
                 exists: true,
             })
-            .with(open(24, &[])),
+            .with(open(20, &[])),
     );
 }
 

@@ -280,41 +280,12 @@ fn layout_of(text: &str) -> Result<LayoutSettings> {
 fn panes_and_layout_default_to_the_plan() {
     let layout = layout_of("").unwrap();
     assert_eq!(layout, LayoutSettings::default());
-    assert_eq!(
-        layout.order.map(Pane::name),
-        [
-            "plan",
-            "agents",
-            "details",
-            "events",
-            "resources",
-            "helpers",
-            "coverage"
-        ]
-    );
-    assert_eq!(
-        layout.priority.map(Pane::name),
-        [
-            "agents",
-            "resources",
-            "plan",
-            "events",
-            "details",
-            "helpers",
-            "coverage"
-        ]
-    );
     let shown: Vec<_> = Pane::ALL
         .into_iter()
         .filter(|&pane| layout.panes.shown(pane))
         .map(Pane::name)
         .collect();
     assert_eq!(shown, ["plan", "agents", "events", "resources"]);
-    assert_eq!(
-        (layout.two_columns_width, layout.three_columns_width),
-        (110, 240)
-    );
-    assert!(layout.stack_helpers_coverage);
     assert_eq!(layout.spacing, 1);
 }
 
@@ -344,46 +315,12 @@ fn panes_and_layout_keys_are_read() {
     let mut panes = layout.panes;
     panes.set(Pane::Details, true);
     assert_eq!(panes, layout.panes);
-    assert_eq!(layout.order[0], Pane::Agents);
-    assert_eq!(layout.order[5], Pane::Plan);
-    assert_eq!(layout.priority[0], Pane::Plan);
-    assert_eq!(layout.priority[5], Pane::Details);
-    assert_eq!(
-        (layout.two_columns_width, layout.three_columns_width),
-        (120, 120)
-    );
-    assert!(!layout.stack_helpers_coverage);
 }
 
 #[test]
 fn layout_errors_name_the_key() {
     for (text, key) in [
         ("[panes]\nagents = false\n", "panes.agents"),
-        ("[layout]\norder = ['plan', 'agents']\n", "layout.order"),
-        (
-            "[layout]\norder = ['plan', 'agents', 'details', 'events', 'helpers', 'helpers']\n",
-            "layout.order",
-        ),
-        (
-            "[layout]\npriority = ['plan', 'agents', 'details', 'events', 'helpers', 'usage']\n",
-            "layout.priority",
-        ),
-        (
-            "[layout]\npriority = ['plan', 'agents', 'details', 'events', 'helpers', 'coverage', 'plan']\n",
-            "layout.priority",
-        ),
-        (
-            "[layout]\ntwo_columns_width = 0\n",
-            "layout.two_columns_width",
-        ),
-        (
-            "[layout]\nthree_columns_width = 70000\n",
-            "layout.three_columns_width",
-        ),
-        (
-            "[layout]\ntwo_columns_width = 200\nthree_columns_width = 160\n",
-            "layout.two_columns_width",
-        ),
         ("[layout]\nspacing = 3\n", "layout.spacing"),
         ("[layout]\nspacing = -1\n", "layout.spacing"),
     ] {
@@ -400,7 +337,25 @@ fn layout_errors_name_the_key() {
     assert!(layout_of("[layout]\nspacing = 1.5\n").is_err());
     assert!(layout_of("[panes]\nevent = true\n").is_err());
     assert!(layout_of("[layout]\ncolumns = 2\n").is_err());
-    assert!(layout_of("[layout]\nstack_helpers_coverage = 'yes'\n").is_err());
+    assert!(layout_of("[layout]\nprioritiy = []\n").is_err());
+}
+
+#[test]
+fn retired_placement_rules_never_determine_the_layout() {
+    let six = "['events','agents','plan','helpers','details','coverage']";
+    let seven = "['resources','plan','agents','events','details','coverage','helpers']";
+    for order in [six, seven] {
+        for rules in [
+            format!("order = {order}"),
+            format!("priority = {order}"),
+            format!("order = {order}\npriority = {order}"),
+        ] {
+            let text = format!(
+                "[layout]\n{rules}\ntwo_columns_width = 60\nthree_columns_width = 80\nstack_helpers_coverage = false\n"
+            );
+            assert_eq!(layout_of(&text).unwrap(), LayoutSettings::default());
+        }
+    }
 }
 
 const COMMENTED: &str = "\
@@ -438,8 +393,8 @@ fn edits_set_replace_and_remove_one_key_and_keep_the_rest() {
     // An empty file gets the key, in its table.
     assert_eq!(set("", "theme", Text("dark".into())), "theme = \"dark\"\n");
     assert_eq!(
-        set("", "layout.two_columns_width", Integer(160)),
-        "[layout]\ntwo_columns_width = 160\n"
+        set("", "layout.spacing", Integer(2)),
+        "[layout]\nspacing = 2\n"
     );
 
     // Replacing keeps the trailing comment and every other line.
@@ -454,33 +409,10 @@ fn edits_set_replace_and_remove_one_key_and_keep_the_rest() {
         COMMENTED.replace("helpers = true  #", "helpers = false  #")
     );
 
-    // A reordered list keeps its multi-line layout.
-    let order = [
-        "plan",
-        "agents",
-        "events",
-        "details",
-        "coverage",
-        "helpers",
-        "resources",
-    ];
-    let text = set(
-        COMMENTED,
-        "layout.priority",
-        List(order.map(String::from).to_vec()),
-    );
-    assert!(
-        text.contains(
-            "priority = [\n    \"plan\",\n    \"agents\",\n    \"events\",\n    \"details\",\n    \"coverage\",\n    \"helpers\",\n    \"resources\",\n]"
-        ),
-        "{text}"
-    );
-    assert!(text.contains("# kept longest first\npriority"), "{text}");
-
     // A new key goes to the end of its table; a new table to the end.
-    let text = set(COMMENTED, "layout.three_columns_width", Integer(300));
+    let text = set(COMMENTED, "layout.spacing", Integer(2));
     assert!(
-        text.contains("two_columns_width = 120\nthree_columns_width = 300\n"),
+        text.contains("two_columns_width = 120\nspacing = 2\n"),
         "{text}"
     );
     let text = set(COMMENTED, "usage.live", Bool(false));
@@ -517,21 +449,9 @@ fn edits_set_replace_and_remove_one_key_and_keep_the_rest() {
 fn a_file_with_windows_line_ends_keeps_them() {
     use SettingValue::*;
     let windows = |text: &str| text.replace('\n', "\r\n");
-    let order = [
-        "plan",
-        "agents",
-        "events",
-        "details",
-        "coverage",
-        "helpers",
-        "resources",
-    ];
     for (key, value) in [
         ("theme", Some(Text("dark".into()))),
-        (
-            "layout.priority",
-            Some(List(order.map(String::from).to_vec())),
-        ),
+        ("layout.spacing", Some(Integer(2))),
         ("usage.live", Some(Bool(false))),
         ("layout.priority", None),
     ] {
@@ -625,27 +545,9 @@ fn edits_that_would_not_load_return_the_loader_error() {
         ("", "interval_seconds", Float(0.1), "interval must be"),
         (
             "",
-            "layout.two_columns_width",
-            Integer(300),
-            "layout.two_columns_width (300)",
-        ),
-        (
-            "",
-            "layout.three_columns_width",
-            Integer(5000),
-            "layout.three_columns_width must be between",
-        ),
-        (
-            "",
             "layout.spacing",
             Integer(5),
             "layout.spacing must be 0, 1 or 2, not 5",
-        ),
-        (
-            "",
-            "layout.order",
-            List(vec!["plan".into(), "plan".into()]),
-            "layout.order lists plan more than once",
         ),
         ("theme = ", "theme", Text("dark".into()), "Invalid"),
         (
@@ -677,25 +579,6 @@ fn every_setting_round_trips_through_the_loader() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("config.toml");
     let binary = tmp.path().join("bin").join("synthetic-claude");
-    let names = |panes: [&str; 7]| List(panes.map(String::from).to_vec());
-    let order = [
-        "agents",
-        "events",
-        "resources",
-        "helpers",
-        "coverage",
-        "details",
-        "plan",
-    ];
-    let priority = [
-        "plan",
-        "agents",
-        "resources",
-        "coverage",
-        "helpers",
-        "events",
-        "details",
-    ];
     let edits = [
         ("theme", Text("ansi".into())),
         ("interval_seconds", Float(2.5)),
@@ -703,11 +586,7 @@ fn every_setting_round_trips_through_the_loader() {
         ("panes.events", Bool(false)),
         ("panes.helpers", Bool(false)),
         ("panes.coverage", Bool(true)),
-        ("layout.order", names(order)),
-        ("layout.priority", names(priority)),
-        ("layout.three_columns_width", Integer(400)),
-        ("layout.two_columns_width", Integer(200)),
-        ("layout.stack_helpers_coverage", Bool(false)),
+        ("panes.resources", Bool(false)),
         ("layout.spacing", Integer(2)),
         ("usage.live", Bool(false)),
         ("claude.usage", Bool(false)),
@@ -731,18 +610,11 @@ fn every_setting_round_trips_through_the_loader() {
         Panes {
             plan: false,
             events: false,
-            resources: true,
+            resources: false,
             helpers: false,
             coverage: true,
         }
     );
-    assert_eq!(layout.order.map(Pane::name), order);
-    assert_eq!(layout.priority.map(Pane::name), priority);
-    assert_eq!(
-        (layout.two_columns_width, layout.three_columns_width),
-        (200, 400)
-    );
-    assert!(!layout.stack_helpers_coverage);
     assert_eq!(layout.spacing, 2);
     assert_eq!(config.settings.live_usage, Some(false));
     assert_eq!(
@@ -870,22 +742,17 @@ fn saves_apply_the_change_to_a_file_changed_on_disk() {
     let path = tmp.path().join("config.toml");
     let edited = "theme = 'light'\n# added by hand\n[panes]\nhelpers = true\n";
     fs::write(&path, edited).unwrap();
-    let saved = save_setting(
-        &path,
-        "layout.two_columns_width",
-        Some(&SettingValue::Integer(160)),
-    )
-    .unwrap();
+    let saved = save_setting(&path, "layout.spacing", Some(&SettingValue::Integer(2))).unwrap();
     assert_eq!(saved.text, fs::read_to_string(&path).unwrap());
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        format!("{edited}\n[layout]\ntwo_columns_width = 160\n")
+        format!("{edited}\n[layout]\nspacing = 2\n")
     );
 
     // A file that no longer parses, or is too large, is left alone.
     for broken in [
         "theme = [\n".to_owned(),
-        "[layout]\nthree_columns_width = 100\n".to_owned(),
+        "[layout]\nspacing = 3\n".to_owned(),
         format!("# {}\n", "x".repeat(CONFIG_MAX_BYTES)),
     ] {
         fs::write(&path, &broken).unwrap();

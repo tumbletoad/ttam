@@ -1,4 +1,4 @@
-use super::{COLUMN_WIDTHS, LayoutSettings, Pane, Panes, SPACING};
+use super::{LayoutSettings, Panes, SPACING};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -119,11 +119,18 @@ struct PanesConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayoutConfig {
-    order: Option<Vec<String>>,
-    priority: Option<Vec<String>>,
-    two_columns_width: Option<i64>,
-    three_columns_width: Option<i64>,
-    stack_helpers_coverage: Option<bool>,
+    // Discard retired placement rules without accepting typos in other keys.
+    // In particular, a saved list must never depend on today's set of panes.
+    #[serde(rename = "order")]
+    _order: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "priority")]
+    _priority: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "two_columns_width")]
+    _two_columns_width: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "three_columns_width")]
+    _three_columns_width: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "stack_helpers_coverage")]
+    _stack_helpers_coverage: Option<serde::de::IgnoredAny>,
     spacing: Option<i64>,
 }
 #[derive(Debug, Default, Deserialize)]
@@ -195,55 +202,10 @@ fn check_theme(theme: &str) -> Result<()> {
     Ok(())
 }
 
-const PANE_NAMES: &str = "plan, agents, details, events, resources, helpers and coverage";
-
-/// A permutation of the panes.
-fn pane_list(key: &str, names: &[String]) -> Result<[Pane; Pane::ALL.len()]> {
-    let mut panes = Vec::with_capacity(Pane::ALL.len());
-    for name in names {
-        let Some(pane) = Pane::from_name(name) else {
-            bail!("{key}: unknown pane {name:?}; the panes are {PANE_NAMES}");
-        };
-        if panes.contains(&pane) {
-            bail!("{key} lists {name} more than once");
-        }
-        panes.push(pane);
-    }
-    panes
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("{key} must list each pane once: {PANE_NAMES}"))
-}
-
 fn layout_settings(panes: PanesConfig, layout: LayoutConfig) -> Result<LayoutSettings> {
     let defaults = LayoutSettings::default();
     if panes.agents == Some(false) {
         bail!("panes.agents cannot be false: the agents pane is always shown");
-    }
-    let width = |key: &str, value: Option<i64>, default: u16| -> Result<u16> {
-        match value {
-            None => Ok(default),
-            Some(value) if COLUMN_WIDTHS.contains(&value) => Ok(value as u16),
-            Some(value) => bail!(
-                "layout.{key} must be between {} and {} columns, not {value}",
-                COLUMN_WIDTHS.start(),
-                COLUMN_WIDTHS.end()
-            ),
-        }
-    };
-    let two_columns_width = width(
-        "two_columns_width",
-        layout.two_columns_width,
-        defaults.two_columns_width,
-    )?;
-    let three_columns_width = width(
-        "three_columns_width",
-        layout.three_columns_width,
-        defaults.three_columns_width,
-    )?;
-    if two_columns_width > three_columns_width {
-        bail!(
-            "layout.two_columns_width ({two_columns_width}) must not be larger than layout.three_columns_width ({three_columns_width})"
-        );
     }
     let spacing = match layout.spacing {
         None => defaults.spacing,
@@ -259,19 +221,6 @@ fn layout_settings(panes: PanesConfig, layout: LayoutConfig) -> Result<LayoutSet
             helpers: panes.helpers.unwrap_or(shown.helpers),
             coverage: panes.coverage.unwrap_or(shown.coverage),
         },
-        order: match layout.order {
-            Some(names) => pane_list("layout.order", &names)?,
-            None => defaults.order,
-        },
-        priority: match layout.priority {
-            Some(names) => pane_list("layout.priority", &names)?,
-            None => defaults.priority,
-        },
-        two_columns_width,
-        three_columns_width,
-        stack_helpers_coverage: layout
-            .stack_helpers_coverage
-            .unwrap_or(defaults.stack_helpers_coverage),
         spacing,
     })
 }

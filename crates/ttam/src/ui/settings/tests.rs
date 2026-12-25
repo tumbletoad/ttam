@@ -1,6 +1,6 @@
 use super::draw::path_parts;
 use super::*;
-use crate::config::{ConfigOrigin, LayoutSettings, Pane};
+use crate::config::{ConfigOrigin, Pane};
 use crate::ui::{
     LiveUsage,
     dashboard::draw,
@@ -12,7 +12,7 @@ use crate::ui::{
     theme::{Palette, Theme},
 };
 use KeyCode::*;
-use crossterm::event::KeyEventKind;
+use crossterm::event::{KeyEventKind, KeyModifiers};
 use ratatui::{buffer::Buffer, layout::Rect};
 use std::{
     fs, io,
@@ -157,10 +157,6 @@ fn enter_toggles_booleans_and_cycles_choices() {
     press(&mut state, Enter);
     assert!(state.bell, "it applies at once");
 
-    select(&mut state, "layout.stack_helpers_coverage");
-    press(&mut state, Enter);
-    assert!(!state.layout.stack_helpers_coverage);
-
     // Spacing is a choice of +0, +1 and +2 that applies at once. +1 is
     // the default: only the other two carry the marker.
     select(&mut state, "layout.spacing");
@@ -205,77 +201,44 @@ fn enter_toggles_booleans_and_cycles_choices() {
 #[test]
 fn numbers_are_typed_stepped_and_checked() {
     let mut state = opened();
-    select(&mut state, "layout.two_columns_width");
+    select(&mut state, "interval_seconds");
     press(&mut state, Enter);
-    assert_eq!(state.settings.edit, Edit::Number("110".into()));
-    for _ in 0..3 {
-        press(&mut state, Backspace);
-    }
-    // Letters are not typed, and q quits only outside a text field.
-    typed(&mut state, "1a6x0");
-    assert_eq!(state.settings.edit, Edit::Number("160".into()));
+    typed(&mut state, "1a6x");
+    assert_eq!(state.settings.edit, Edit::Number("16".into()));
     press(&mut state, Enter);
-    assert_eq!(state.settings.edit, Edit::None);
-    assert_eq!(state.layout.two_columns_width, 160);
-
     press(&mut state, Right);
     press(&mut state, Char('+'));
-    assert_eq!(state.layout.two_columns_width, 180);
+    assert_eq!(state.settings.values.interval_seconds, Some(16.5));
     press(&mut state, Left);
     press(&mut state, Char('-'));
-    assert_eq!(state.layout.two_columns_width, 160);
-
-    // An invalid value shows the loader's error and changes nothing.
+    assert_eq!(state.settings.values.interval_seconds, Some(16.0));
     press(&mut state, Enter);
-    for _ in 0..3 {
-        press(&mut state, Backspace);
-    }
     typed(&mut state, "300");
     press(&mut state, Enter);
     assert!(
-        status(&state).contains("layout.two_columns_width (300) must not be larger"),
+        status(&state).contains("interval must be"),
         "{}",
         status(&state)
     );
     assert_eq!(state.settings.edit, Edit::Number("300".into()));
-    assert_eq!(state.layout.two_columns_width, 160);
-    let page = render(&mut state, 80, 24);
-    assert!(page.contains("must not be larger"), "{page}");
-    // Esc cancels the edit, a second Esc closes the page.
+    assert_eq!(state.settings.values.interval_seconds, Some(16.0));
     press(&mut state, Esc);
     assert_eq!(state.settings.edit, Edit::None);
     assert!(state.settings.open);
-    assert_eq!(state.layout.two_columns_width, 160);
-
     press(&mut state, Enter);
-    for _ in 0..3 {
-        press(&mut state, Backspace);
-    }
+    typed(&mut state, ".");
     press(&mut state, Enter);
-    assert!(status(&state).contains("needs a whole number"));
+    assert!(status(&state).contains("needs a number"));
     press(&mut state, Esc);
-
-    // Steps stay in range.
-    select(&mut state, "layout.three_columns_width");
     press(&mut state, Enter);
-    for _ in 0..3 {
-        press(&mut state, Backspace);
-    }
-    typed(&mut state, "1000");
+    typed(&mut state, "60");
     press(&mut state, Enter);
     press(&mut state, Right);
-    assert_eq!(state.layout.three_columns_width, 1000);
-
-    // The interval takes fractions and applies at the next start.
-    select(&mut state, "interval_seconds");
+    assert_eq!(state.settings.values.interval_seconds, Some(60.0));
     press(&mut state, Enter);
     let Edit::Number(buffer) = state.settings.edit.clone() else {
-        panic!("number edit");
+        panic!("number edit")
     };
-    assert_eq!(
-        buffer,
-        ttam_core::settings::default_interval_seconds().to_string()
-    );
     for _ in 0..buffer.len() {
         press(&mut state, Backspace);
     }
@@ -294,20 +257,19 @@ fn numbers_are_typed_stepped_and_checked() {
 #[test]
 fn a_typed_digit_replaces_the_number_and_the_keys_name_the_range() {
     let mut state = opened();
-    select(&mut state, "layout.two_columns_width");
+    select(&mut state, "interval_seconds");
     press(&mut state, Enter);
-    assert!(render(&mut state, 80, 24).contains("replace, 40 to 1000"));
+    assert!(render(&mut state, 80, 24).contains("replace, 0.25 to 60"));
     typed(&mut state, "17");
     assert_eq!(state.settings.edit, Edit::Number("17".into()));
-    assert!(render(&mut state, 80, 24).contains("type, 40 to 1000"));
-    press(&mut state, Char('0'));
+    assert!(render(&mut state, 80, 24).contains("type, 0.25 to 60"));
     press(&mut state, Enter);
-    assert_eq!(state.layout.two_columns_width, 170);
+    assert_eq!(state.settings.values.interval_seconds, Some(17.0));
     // Backspace first edits the value instead.
     press(&mut state, Enter);
     press(&mut state, Backspace);
     press(&mut state, Char('5'));
-    assert_eq!(state.settings.edit, Edit::Number("175".into()));
+    assert_eq!(state.settings.edit, Edit::Number("15".into()));
 }
 
 #[test]
@@ -370,22 +332,6 @@ fn a_file_that_fails_the_checks_shows_why_and_changes_nothing() {
     assert_eq!(state.settings.theme, None);
     assert_eq!(state.settings.text, text);
     assert!(state.settings.open && !state.settings.editing());
-}
-
-#[test]
-fn a_reordered_list_keeps_its_cursor_in_view_in_a_short_body() {
-    for (w, h) in [(60, 14), (60, 12)] {
-        let mut state = opened();
-        select(&mut state, "layout.priority");
-        press(&mut state, Enter);
-        press(&mut state, End);
-        let page = render(&mut state, w, h);
-        assert!(
-            page.lines()
-                .any(|line| line.contains("› 7") && line.contains("coverage")),
-            "{w}x{h}\n{page}"
-        );
-    }
 }
 
 #[test]
@@ -534,47 +480,23 @@ fn a_wrapped_path_keeps_the_spaces_in_its_name() {
 }
 
 #[test]
-fn lists_are_reordered_in_place() {
-    let mut state = opened();
-    select(&mut state, "layout.order");
-    press(&mut state, Enter);
-    press(&mut state, Down);
-    press(&mut state, Char('K'));
-    let Edit::List { items, cursor } = state.settings.edit.clone() else {
-        panic!("list edit");
-    };
-    assert_eq!(items[..2], ["agents", "plan"]);
-    assert_eq!(cursor, 0);
-    // Nothing moves above the top.
-    press(&mut state, Char('K'));
-    press_with(&mut state, Down, KeyModifiers::SHIFT);
-    press(&mut state, Char('J'));
-    press(&mut state, Up);
-    press(&mut state, Char('j'));
-    let page = render(&mut state, 80, 24);
-    assert!(page.contains("reordering"), "{page}");
-    press(&mut state, Enter);
-    assert_eq!(state.settings.edit, Edit::None);
+fn pane_settings_only_offer_visibility_and_spacing() {
+    let keys: Vec<_> = DEFS
+        .iter()
+        .map(|d| d.key.as_str())
+        .filter(|key| key.starts_with("panes.") || key.starts_with("layout."))
+        .collect();
     assert_eq!(
-        state.layout.order.map(Pane::name),
+        keys,
         [
-            "plan",
-            "details",
-            "agents",
-            "events",
-            "resources",
-            "helpers",
-            "coverage"
+            "panes.plan",
+            "panes.events",
+            "panes.resources",
+            "panes.helpers",
+            "panes.coverage",
+            "layout.spacing"
         ]
     );
-
-    // Esc leaves the list as it was.
-    select(&mut state, "layout.priority");
-    press(&mut state, Enter);
-    press_with(&mut state, Down, KeyModifiers::SHIFT);
-    press(&mut state, Esc);
-    assert_eq!(state.layout.priority, LayoutSettings::default().priority);
-    assert!(state.settings.open);
 }
 
 #[test]
@@ -640,10 +562,10 @@ fn r_and_delete_reset_and_homes_are_read_only() {
     press(&mut state, Char('r'));
     assert!(!state.layout.panes.helpers);
     assert!(status(&state).contains("reset to its default"));
-    select(&mut state, "layout.two_columns_width");
-    press(&mut state, Right);
+    select(&mut state, "layout.spacing");
+    press(&mut state, Enter);
     press(&mut state, Delete);
-    assert_eq!(state.layout.two_columns_width, 110);
+    assert_eq!(state.layout.spacing, 1);
     assert_eq!(state.settings.text, "[panes]\n\n[layout]\n");
 
     // The homes to add are tables of labels, edited by hand.
@@ -1041,7 +963,7 @@ fn a_wrapped_setting_keeps_its_action_and_escape_at_five_rows() {
     for (field, action) in [
         ("theme", "Enter next"),
         ("interval_seconds", "Enter type"),
-        ("layout.priority", "Enter reorder"),
+        ("layout.spacing", "Enter next"),
         ("codex.binary", "Enter edit"),
         ("codex.homes", "edit"),
     ] {
@@ -1503,13 +1425,13 @@ fn changes_are_saved_at_once_and_a_failed_save_changes_nothing() {
     // shows the file as saved.
     let by_hand = "# by hand\n[panes]\nhelpers = true\nevents = false\n";
     fs::write(&path, by_hand).unwrap();
-    select(&mut state, "layout.two_columns_width");
-    press(&mut state, Right);
+    select(&mut state, "layout.spacing");
+    press(&mut state, Enter);
     assert_eq!(finish_save(&mut state), InputResult::Changed);
     assert!(status(&state).starts_with("✓ Saved"), "{}", status(&state));
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.starts_with(by_hand), "{text}");
-    assert!(text.contains("two_columns_width = 120"), "{text}");
+    assert!(text.contains("spacing = 2"), "{text}");
     assert_eq!(state.settings.text, text);
     assert!(!state.settings.values.layout.panes.events);
 
@@ -1578,12 +1500,12 @@ fn saving_keeps_the_file_comments() {
     press(&mut state, Enter);
     assert_eq!(finish_save(&mut state), InputResult::Changed);
     assert_eq!(state.settings.theme.as_deref(), Some("ansi"));
-    select(&mut state, "layout.two_columns_width");
-    press(&mut state, Right);
+    select(&mut state, "layout.spacing");
+    press(&mut state, Enter);
     assert_eq!(finish_save(&mut state), InputResult::Changed);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        "# synthetic\ntheme = \"ansi\" # mine\n\n[layout]\n# wide\ntwo_columns_width = 180\n"
+        "# synthetic\ntheme = \"ansi\" # mine\n\n[layout]\n# wide\ntwo_columns_width = 170\nspacing = 2\n"
     );
 }
 
@@ -1613,23 +1535,9 @@ fn theme_and_layout_apply_to_the_running_view() {
     apply_theme(&mut ctx, "auto", &mut auto);
     assert_eq!(ctx.theme_reason, "start");
 
-    // EVENTS moved to the top shows above the session table at once.
     let mut state = opened();
-    select(&mut state, "layout.order");
-    press(&mut state, Enter);
-    press(&mut state, End);
-    for _ in 0..3 {
-        press(&mut state, Up);
-    }
-    for _ in 0..3 {
-        press(&mut state, Char('K'));
-    }
-    press(&mut state, Enter);
-    assert_eq!(state.layout.order[0], Pane::Events);
     press(&mut state, Esc);
-    let page = render(&mut state, 120, 40);
-    let row = |needle: &str| page.lines().position(|line| line.contains(needle));
-    assert!(row("EVENTS") < row("STATE"), "{page}");
+    assert!(render(&mut state, 120, 40).contains("EVENTS"));
 
     // A pane turned off by default leaves the view at once.
     press(&mut state, Char('s'));
@@ -1665,17 +1573,8 @@ fn every_setting_reads_what_it_writes() {
             } else {
                 let next = match (def.kind, def.value(&before)) {
                     (Kind::Bool, SettingValue::Bool(on)) => SettingValue::Bool(!on),
-                    (Kind::Number { step, whole, .. }, _) => {
-                        let next = def.number(&before) + step;
-                        if whole {
-                            SettingValue::Integer(next as i64)
-                        } else {
-                            SettingValue::Float(next)
-                        }
-                    }
-                    (Kind::List, SettingValue::List(mut panes)) => {
-                        panes.reverse();
-                        SettingValue::List(panes)
+                    (Kind::Number { step, .. }, _) => {
+                        SettingValue::Float(def.number(&before) + step)
                     }
                     (Kind::Path, _) => SettingValue::Text("/synthetic/agent".into()),
                     (kind, value) => panic!("{}: {kind:?} {value:?}", def.key),
@@ -1730,7 +1629,6 @@ fn every_setting_and_mode_renders_at_review_sizes() {
             );
             match def.kind {
                 Kind::Number { .. } | Kind::Path => assert!(page.contains('▏'), "{page}"),
-                Kind::List => assert!(page.contains("› 1"), "{page}"),
                 _ => {}
             }
         }

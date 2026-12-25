@@ -300,11 +300,7 @@ fn draw_dashboard(
     let rows = view.rows.len() as u16;
     let header = if state.timeline { 6 } else { 4 };
     let processes = (s.resources.len() + s.helpers.len()).clamp(1, 2) as u16;
-    let agent_rows = if state.layout.priority[0] == Pane::Agents {
-        ((u32::from(body.height) * 2 / 5) as u16).max(6)
-    } else {
-        6
-    };
+    let agent_rows = ((u32::from(body.height) * 2 / 5) as u16).max(6);
     let events = s.events.len().clamp(1, EVENTS_DEFAULT) as u16;
     // A pane with nothing to show takes no room.
     let ranges = Pane::ALL.map(|pane| match pane {
@@ -325,7 +321,6 @@ fn draw_dashboard(
     });
     let room = Room {
         view,
-        layout: &state.layout,
         size: body.as_size(),
         ranges,
         timeline: state.timeline,
