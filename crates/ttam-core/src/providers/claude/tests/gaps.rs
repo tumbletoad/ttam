@@ -247,6 +247,47 @@ fn a_tool_from_before_a_call_that_is_not_read_is_not_the_latest() {
     }
 }
 
+/// A call that does not name its tool, or say when it was, hides an older one
+/// too. What else it says counts.
+#[test]
+fn a_call_without_a_name_or_a_time_leaves_the_tool_unknown() {
+    let write = tool_call("b", 3200, "Write");
+    let block = |name| format!("{{\"input\":{{}},{name}\"type\":\"tool_use\"}}");
+    let named = block("\"name\":\"Write\",");
+    assert!(write.contains(&named));
+    for latest in [
+        write.replace(&named, &block("")),
+        write.replace(&named, &block("\"name\":null,")),
+        write.replace(&named, &block("\"name\":\"\",")),
+        write.replace(&named, &format!("{named},{}", block(""))),
+        write.replace("\"timestamp\":3200,", ""),
+    ] {
+        assert_ne!(latest, write);
+        for (between, after) in [(300, 300), (300, 92_000), (92_000, 300)] {
+            let f = registered(Some(4000));
+            let records = [
+                tool_call("a", 3100, "Read"),
+                filler(3150, between),
+                latest.clone(),
+                filler(3400, after),
+            ];
+            let path = transcript(&f, &records);
+            let mut collector = ClaudeCollector::new();
+            let first = f.collect(&mut collector);
+            assert!(!gaps(&first).is_empty(), "{between} {after} {latest}");
+            for result in [first, f.collect(&mut collector)] {
+                let row = &result.agents[0];
+                assert_eq!(row.last_tool, None, "{between} {after} {latest}");
+                assert_eq!(row.usage.context_tokens, Some(1410));
+                assert_eq!(row.model.as_deref(), Some("synthetic"));
+            }
+            append(&path, &tool_call("c", 3500, "Edit"));
+            let row = f.collect(&mut collector).agents.remove(0);
+            assert_eq!(row.last_tool.as_deref(), Some("Edit"));
+        }
+    }
+}
+
 /// TTAM reads such a call: what is broken is in its input.
 #[test]
 fn a_call_with_a_broken_character_is_the_latest() {

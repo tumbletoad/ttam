@@ -521,9 +521,21 @@ enum LatestTool {
     /// No call was read.
     #[default]
     None,
-    /// A record that was not read can be a later call than any that was.
+    /// A later call than any that is known can have been missed.
     Missed,
-    Called(String, Option<u64>),
+    Called(String, u64),
+}
+
+impl LatestTool {
+    /// Of the call of `name`, if that is not a copy of one from before
+    /// `floor`. Without a name or a time it only tells that there was one.
+    fn called(name: String, at: Option<u64>, floor: Option<u64>) -> Option<Self> {
+        match at {
+            Some(_) if at < floor => None,
+            Some(at) if !name.is_empty() => Some(Self::Called(name, at)),
+            _ => Some(Self::Missed),
+        }
+    }
 }
 
 /// The newest readings that a bootstrap search has found so far: of two with
@@ -1253,7 +1265,7 @@ impl Stream {
         match &self.tool {
             LatestTool::None => {}
             LatestTool::Missed => warn(out, TOOL_MISSING),
-            LatestTool::Called(_, at) => self.tool_floor = self.tool_floor.max(*at),
+            LatestTool::Called(_, at) => self.tool_floor = self.tool_floor.max(Some(*at)),
         }
         if !self.sampled_turn {
             self.state.replied |= staged.failure.is_some();
@@ -1313,7 +1325,7 @@ impl Stream {
                 );
                 need.context = false;
                 staged.compacted_at = at;
-                if matches!(staged.tool, LatestTool::Called(_, called) if called < at) {
+                if matches!(staged.tool, LatestTool::Called(_, called) if Some(called) < at) {
                     staged.tool = LatestTool::Missed;
                 }
             }
@@ -1331,8 +1343,8 @@ impl Stream {
             // One from before the last compaction can be an older one's copy.
             if !need.context {
                 staged.tool = LatestTool::Missed;
-            } else if at >= self.tool_floor {
-                staged.tool = LatestTool::Called(tool, at);
+            } else if let Some(tool) = LatestTool::called(tool, at, self.tool_floor) {
+                staged.tool = tool;
             }
         }
         if let Some(model) = message.model {
@@ -1590,10 +1602,13 @@ impl Stream {
                     self.offer_model(model, message.effort.or(record.effort), at, order);
                 }
                 if let Some(tool) = message.content.last_tool
-                    && at >= self.tool_floor
+                    && let Some(tool) = LatestTool::called(tool, at, self.tool_floor)
                 {
-                    self.tool = LatestTool::Called(tool, at);
-                    self.tool_floor = at;
+                    if matches!(tool, LatestTool::Missed) {
+                        warn(out, RECORD_INVALID);
+                    }
+                    self.tool = tool;
+                    self.tool_floor = self.tool_floor.max(at);
                 }
                 let (Some(id), Some(counts)) = (message.id, message.usage) else {
                     return;
@@ -1842,6 +1857,7 @@ struct Message {
 // skipped by serde without retained values.
 #[derive(Default)]
 struct ToolContent {
+    /// Empty if the call does not name it.
     last_tool: Option<String>,
     /// A command that Claude Code or its shell runs, or the output of one.
     command: bool,
@@ -1875,7 +1891,7 @@ impl<'de> Deserialize<'de> for ToolContent {
                 let mut last_tool = None;
                 while let Some(block) = seq.next_element::<Block>()? {
                     if block.kind == "tool_use" {
-                        last_tool = block.name.filter(|s| !s.is_empty());
+                        last_tool = Some(block.name.unwrap_or_default());
                     }
                 }
                 Ok(ToolContent {
