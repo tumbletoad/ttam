@@ -100,7 +100,7 @@ export function createDom(doc, at) {
       left(text.bar?.left);
       right(text.bar?.right);
       agents.show(text, selection);
-      plan(text.plan, open);
+      plan.show(text.plan, open);
       details(text.details);
       events(text.events);
       helpers(text.helpers);
@@ -121,5 +121,6 @@ export function createDom(doc, at) {
       details(shown);
     },
     row: agents.row,
+    rememberBlock: plan.remember,
   };
 }

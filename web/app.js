@@ -151,23 +151,25 @@ function render() {
   let lostList = list?.hasAttribute("hidden") === true;
   if (list !== null && !lostList && focus?.isConnected === false) {
     // A link may have disappeared or changed its label.
-    const next = goOn(focus.id, listed, buttonsOf(list));
-    const button = next === null ? list.querySelector("summary") : document.getElementById(next);
+    const button = nextButton(list, focus.id, listed);
     if (button === null) lostList = true;
     else button.focus({ preventScroll: true });
   }
   if (lostPlan || lostList) focusFilter(seen);
   // The one place that scrolls after a render: the focus can be on another line
   // now, and new lines above it push it down.
-  if (seen && document.activeElement !== list && !inView()) {
-    if (document.activeElement === filter) pane.scrollIntoView();
-    else intoView();
-  }
+  if (seen && document.activeElement !== list && !inView()) intoView();
 }
 /** @param {Element | null} focus */
 const listOf = (focus) => focus?.closest("#events-pane, .pane[tabindex]") ?? null;
 /** The buttons of a pane, by their ids. @param {Element | null} list */
 const buttonsOf = (list) => [...(list?.querySelectorAll("button") ?? [])].map((button) => button.id);
+
+/** @param {Element} list @param {string} id @param {readonly string[]} before */
+function nextButton(list, id, before) {
+  const next = goOn(id, before, buttonsOf(list));
+  return next === null ? list.querySelector("summary") : document.getElementById(next);
+}
 
 still.addEventListener("change", () => render());
 for (const pane of [hour, pauses, projects, uses]) pane.addEventListener("toggle", () => render());
@@ -272,17 +274,29 @@ function refocus(target) {
   return document.activeElement === target;
 }
 
+/** EVENTS and PLAN have no summary to return to. Follow the same
+ * neighbour as a refresh while reading the pane.
+ * @param {Element} focus @param {Element | null} list
+ */
+function rememberControl(focus, list) {
+  if (list?.id === "events-pane") {
+    const before = buttonsOf(list);
+    return () => nextButton(list, focus.id, before);
+  }
+  return draw.rememberBlock(focus) ?? (() => focus.isConnected ? focus : document.getElementById(focus.id));
+}
+
 /** A refresh can replace a control, remove just its line or hide its whole list. */
 function rememberPlace() {
   const focus = onSessions() ? null : document.activeElement;
   const list = listOf(focus);
+  const control = focus && rememberControl(focus, list);
   const seen = following(list !== null && focus === list);
   const y = scrollY;
   return () => {
     if (focus === null) toRow(tabStop(selection, ids), seen);
     else if (focus === document.body) focusPage();
-    else if (!refocus(focus.isConnected ? focus : document.getElementById(focus.id))
-      && !refocus(list?.querySelector("summary"))) {
+    else if (!refocus(control?.()) && !refocus(list?.querySelector("summary"))) {
       if (pane.hidden) focusPage();
       else focusFilter(seen);
     }
@@ -308,7 +322,8 @@ function inView(paneFocused = false) {
   return paneFocused ? bottom > 0 && top < innerHeight : top > -1 && bottom < innerHeight + 1;
 }
 function intoView() {
-  document.activeElement?.scrollIntoView({ block: "nearest" });
+  if (document.activeElement === filter) pane.scrollIntoView();
+  else document.activeElement?.scrollIntoView({ block: "nearest" });
   if (document.activeElement === draw.row(null)) messageY = scrollY;
 }
 
