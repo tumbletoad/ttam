@@ -962,12 +962,6 @@ read.
   is built anew (release build, Windows 11, 2026-11-23). So a Codex pass reads the history once, for
   all the threads whose context it shows.
 
-## Configuration
-
-- The settings page edits the file through `toml_edit`, which stores everything since the previous
-  item as a key's prefix. So a comment written after a list element belongs to the next element, and
-  a reordered list keeps its comments by position.
-
 ## Ending a session
 
 What it refuses is in the [guide](guide.md#what-it-refuses); the reasons the code cannot show
