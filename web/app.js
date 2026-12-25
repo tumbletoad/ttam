@@ -97,10 +97,9 @@ const filter = /** @type {HTMLInputElement} */ (element("filter"));
 const filterFound = element("filter-found");
 const filterClear = button("filter-clear");
 const detailsPane = element("details-pane");
-// When a line outside the window goes away, its replacement can fit just
-// because the page shrank. The reader is still elsewhere.
+// A disappearing list can hand the keys to the filter while the reader is
+// elsewhere. The filter can come into view by itself as the page shrinks.
 let parkedFilter = false;
-let parkedMessage = false;
 
 /** @type {View | null} */
 let held = null;
@@ -147,7 +146,7 @@ function render() {
   const snapshot = view.line?.snapshot;
   act(view.actions ? end.rows(ending, snapshot?.agents.map((agent) => agent.row_id) ?? [], snapshot?.homes ?? []) : end.withdrawn(ending));
   performance.measure("render", { start: began });
-  if (kept && !onSessions()) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids), seen);
+  if (kept && !agents.contains(document.activeElement)) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids), seen);
   const lostPlan = onPlan && document.activeElement === document.body && text.plan?.blocks.length === 0;
   let lostList = list?.hasAttribute("hidden") === true;
   if (list !== null && !lostList && focus?.isConnected === false) {
@@ -174,18 +173,28 @@ const buttonsOf = (list) => [...(list?.querySelectorAll("button") ?? [])].map((b
 still.addEventListener("change", () => render());
 for (const pane of [hour, pauses, projects, uses]) pane.addEventListener("toggle", () => render());
 
-/** When the last match goes, its message holds the focus until a row comes back. */
+// Focusing the empty message when the reader is below the table disturbs
+// the browser's scroll anchor. Leave focus on the page in that case.
+let waitingForRow = false;
+let messageY = 0;
+for (const event of ["focusin", "pointerdown"]) document.addEventListener(event, () => (waitingForRow = false));
+
 function onSessions() {
   const focus = document.activeElement;
-  return rowOf(focus) !== null || (focus !== null && focus === draw.row(null));
+  return rowOf(focus) !== null || (focus !== null && focus === draw.row(null))
+    || (waitingForRow && focus === document.body);
 }
 /** @param {string | null} id @param {boolean} [seen] */
 function toRow(id, seen = true) {
   const row = draw.row(id);
-  if (row === null) return focusAgain(null);
-  parkedMessage = id === null && !seen;
+  if (row === null || (id === null && !seen)) {
+    focusAgain(null);
+    waitingForRow = true;
+    return;
+  }
   if (id === null) row.tabIndex = -1;
   row.focus({ preventScroll: true });
+  if (id === null) messageY = scrollY;
 }
 // A click on a message should not take the reader to a session on refresh.
 agents.addEventListener("focusout", ({ target }) => {
@@ -259,7 +268,9 @@ function focusAgain(was) {
 
 /** @param {boolean} [paneFocused] */
 function following(paneFocused = false) {
-  return (!parkedMessage || document.activeElement !== draw.row(null)) && inView(paneFocused);
+  // A scroll to the top can leave the short message in view.
+  if (waitingForRow || (document.activeElement === draw.row(null) && messageY !== scrollY)) return false;
+  return inView(paneFocused);
 }
 
 /**
@@ -271,7 +282,10 @@ function inView(paneFocused = false) {
   const { top, bottom } = (document.activeElement ?? document.body).getBoundingClientRect();
   return paneFocused ? bottom > 0 && top < innerHeight : top > -1 && bottom < innerHeight + 1;
 }
-const intoView = () => document.activeElement?.scrollIntoView({ block: "nearest" });
+function intoView() {
+  document.activeElement?.scrollIntoView({ block: "nearest" });
+  if (document.activeElement === draw.row(null)) messageY = scrollY;
+}
 
 /** The session that a line of EVENTS, TIMELINE, PAUSES, PROJECTS or RESOURCES led to last, and that line's button. @type {{ row: string, line: string } | null} */
 let led = null;
