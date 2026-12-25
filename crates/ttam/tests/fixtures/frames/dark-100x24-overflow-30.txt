@@ -1,6 +1,6 @@
   ◆    agents 30    working 0    idle 30    subagents 0    │    cpu 6.0%    mem 3.5G    ● 08:30:00  
  ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
- │ last hour · 30 sessions worked 3h20 · waited 16m                      ▄██▃                     │ 
+ │ last hour · 30 sessions worked 3h20 · waited 16m                      ▄██▃             U usage │ 
  │ 1+ working 29m · 2+ at once 25m30s · peak 14                ▁▁▁▁▁▁▁▁▂▆█████▄                   │ 
  │ STATE           AGENT                   CONTEXT      LAST   60m          now   WORKED   WAITED │ 
  │ ▍CLAUDE CODE   30 sessions   week  36% 2d18h  ● 0m                                             │ 

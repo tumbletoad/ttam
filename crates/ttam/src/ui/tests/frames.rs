@@ -1188,6 +1188,46 @@ fn narrow_summary_bars_keep_long_counts_whole() {
 }
 
 #[test]
+fn open_lists_keep_the_agents_range_and_filter_beside_the_chart() {
+    let s = demo();
+    for key_code in ['E', 'W'] {
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char(key_code));
+        for w in [80, 100, 120] {
+            let frame = text(&render(&s, &mut state, w, 24));
+            let (agents, _) = frame.split_once("STATE").unwrap();
+            assert!(
+                agents.contains("of 21 ↓") && agents.contains("peak"),
+                "{frame}"
+            );
+        }
+        state.filter = "codex".into();
+        let frame = text(&render(&s, &mut state, 100, 24));
+        let (agents, _) = frame.split_once("STATE").unwrap();
+        assert!(agents.contains("codex"), "{frame}");
+    }
+}
+
+#[test]
+fn shortcuts_fit_beside_the_chart_when_the_legend_fills_up() {
+    let s = demo();
+    let mut state = UiState::new();
+    for w in 80..=160 {
+        let frame = text(&render(&s, &mut state, w, 24));
+        assert!(
+            frame.contains("t hide timeline") || frame.contains("t timeline"),
+            "{frame}"
+        );
+        assert!(frame.contains("W pauses"), "{frame}");
+    }
+    state.timeline = false;
+    let frame = text(&render(&s, &mut state, 160, 60));
+    for hint in ["t timeline", "W pauses", "P projects"] {
+        assert!(frame.contains(hint), "{frame}");
+    }
+}
+
+#[test]
 fn dashboard_hints_only_occupy_free_space_inside_the_panes() {
     let s = demo();
     let mut state = UiState::new();

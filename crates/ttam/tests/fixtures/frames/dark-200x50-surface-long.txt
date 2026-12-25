@@ -10,7 +10,7 @@
  ╰────────────────────────────────────────────────┴────────────────────────────────────────────────┴────────────────────────────────────────────────┴─────────────────────────────────────────────────╯ 
  ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ STATE           SURFACE        AGENT                                PROJECT                  MODEL               CONTEXT                  LAST ACTIVITY          UP   CPU              MEM     PID │ 
- │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │                                                                                                                                                                 t timeline   W pauses   P projects │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                                                                     │ 
  │ ○ idle          CLI            dev-72                               ~/Dev                    opus-5.5·high       ━━━━━  646k  65%          12h  Bash          1d12h   ▁▁▁▁▁▁▁  0.0    380M    3812 │ 
  │ ‖ suspended     CLI            notes                                ~/notes                  haiku-5.5·low       ━━━━━   12k   6%         2h00  Write          2h30       ▁▁▁  0.0    150M    5120 │ 
@@ -37,14 +37,14 @@
  │ ⠧ working  3m                  └─ Reviewer · Review the cache ev…                            gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command      3m                                │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ EVENTS ────────────────────────────────────────────────────────────────────────╮ ╭ RESOURCES ──────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │   3m  ▲  Antigravity  gemini-4-flash   Review the cache eviction       started │ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G · agents idle over 1h: 1 host, 380M         R open  1–7 of 15 ↓ │ 
- │   4m  ▲  Claude       haiku-5.5·low    scan fixtures                   started │ │   CPU↓    CPU SHARE    MEM    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                │ 
- │   5m  ▲  Codex        gpt-6.1-sol·med  Map endpoints                   started │ │  23.4%  ━━━━━━  61%   412M  ▂▂▃▆▅▄▆█▆▅▄▅      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code      │ 
- │   7m  ▲  Codex        gpt-6.1-sol·med  Release checklist               started │ │   6.8%  ━━━━━━  18%   220M       ▁▂▃▂▂▂▂       9.0%   7801  ⠹ working   9m  Codex        API documentation      │ 
- │   9m  ▼  Antigravity                   Draft the tile format notes       ended │ │   4.6%  ━━━━━━  12%   270M        ▁▂▂▂▂▂       6.2%   8810  ⠹ working   4m  Antigravity  Port the tile cache…   │ 
- │  10m  ▲  Claude       opus-5.5·high    Audit renderer parity           started │ │   2.1%  ━━━━━━   5%   290M       ▁▂▁▁▂▁▁       4.0%   5520  ◆ waiting  12m  Claude       sdk-docs-6f · SDK      │ 
- │  12m  ◆  Claude       sonnet-5.5·med   sdk-docs-6f                     waiting │ │   1.2%  ━━━━━━   3%   340M         ▁▁▂▁▁       3.9%   7700  ❯ shell     3m  Codex        3 threads              │ 
- │  15m  ▼  Claude       sonnet-5.5·med   Lint the workspace                ended │ │   0.4%  ━━━━━━   1%   170M           ▁▁▁       1.0%   9001  ✗ failed   50m  Codex        Garden planner · CLI   │ 
- │  25m  ▲  Claude       opus-5.5·high    Check resize behaviour          started │ │   0.1%  ━━━━━━  <1%   210M            ▁▁       0.1%   6001  ◆ waiting  28m  Claude       dev-72 · CLI           │ 
+ │   3m  ▲  Antigravity  gemini-4-flash   Review the cache eviction   started     │ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G · agents idle over 1h: 1 host, 380M         R open  1–7 of 15 ↓ │ 
+ │   4m  ▲  Claude       haiku-5.5·low    scan fixtures               started     │ │   CPU↓    CPU SHARE    MEM    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                │ 
+ │   5m  ▲  Codex        gpt-6.1-sol·med  Map endpoints               started     │ │  23.4%  ━━━━━━  61%   412M  ▂▂▃▆▅▄▆█▆▅▄▅      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code      │ 
+ │   7m  ▲  Codex        gpt-6.1-sol·med  Release checklist           started     │ │   6.8%  ━━━━━━  18%   220M       ▁▂▃▂▂▂▂       9.0%   7801  ⠹ working   9m  Codex        API documentation      │ 
+ │   9m  ▼  Antigravity                   Draft the tile format notes   ended     │ │   4.6%  ━━━━━━  12%   270M        ▁▂▂▂▂▂       6.2%   8810  ⠹ working   4m  Antigravity  Port the tile cache…   │ 
+ │  10m  ▲  Claude       opus-5.5·high    Audit renderer parity       started     │ │   2.1%  ━━━━━━   5%   290M       ▁▂▁▁▂▁▁       4.0%   5520  ◆ waiting  12m  Claude       sdk-docs-6f · SDK      │ 
+ │  12m  ◆  Claude       sonnet-5.5·med   sdk-docs-6f                 waiting     │ │   1.2%  ━━━━━━   3%   340M         ▁▁▂▁▁       3.9%   7700  ❯ shell     3m  Codex        3 threads              │ 
+ │  15m  ▼  Claude       sonnet-5.5·med   Lint the workspace            ended     │ │   0.4%  ━━━━━━   1%   170M           ▁▁▁       1.0%   9001  ✗ failed   50m  Codex        Garden planner · CLI   │ 
+ │  25m  ▲  Claude       opus-5.5·high    Check resize behaviour      started     │ │   0.1%  ━━━━━━  <1%   210M            ▁▁       0.1%   6001  ◆ waiting  28m  Claude       dev-72 · CLI           │ 
  ╰────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    ↑↓  select    w  waiting    /  filter    p e r h c  panes    E  events    s  settings    ?  help                                                          C 2 coverage gaps · scan 38 ms  

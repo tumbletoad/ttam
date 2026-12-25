@@ -32,9 +32,9 @@
  │ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history       t hide timeline   W pauses  1–17 of 21 ↓ │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ EVENTS ───────────────────────────────────────────────────────╮ ╭ RESOURCES ───────────────────────────────────────────────────────────────────────────────╮ 
- │   3m  ▲  Antigravity  Review the cache eviction       started │ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G                      R open  1–2 of 15 ↓ │ 
- │   4m  ▲  Claude       scan fixtures                   started │ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                │ 
- │   5m  ▲  Codex        Map endpoints                   started │ │  23.4% ━━━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code      │ 
- │   7m  ▲  Codex        Release checklist               started │ │   6.8% ━━━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation      │ 
+ │   3m  ▲  Antigravity  Review the cache eviction started       │ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G                      R open  1–2 of 15 ↓ │ 
+ │   4m  ▲  Claude       scan fixtures             started       │ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                │ 
+ │   5m  ▲  Codex        Map endpoints             started       │ │  23.4% ━━━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code      │ 
+ │   7m  ▲  Codex        Release checklist         started       │ │   6.8% ━━━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation      │ 
  ╰───────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    ↑↓  select    w  waiting    /  filter    p e r h c  panes    E  events    s  settings    ?  help                  C 2 coverage gaps · scan 38 ms  

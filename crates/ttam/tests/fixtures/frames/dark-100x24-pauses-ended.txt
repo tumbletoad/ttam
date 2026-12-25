@@ -1,6 +1,6 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
  ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
- │ 1+ working 1h · 2+ at once 1h · peak 5                      ▅██▆▆█▆▆▅▆█▅▆▆▆▆                   │ 
+ │ 1+ working 1h · 2+ at once 1h · peak 5                      ▅██▆▆█▆▆▅▆█▅▆▆▆▆       1–6 of 21 ↓ │ 
  │ STATE           AGENT                   CONTEXT      LAST   60m          now   WORKED   WAITED │ 
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │ 
  │ ○ idle          dev-72                   646k  65%    12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
@@ -10,7 +10,7 @@
  │ ⠼ working 10m   └─ Explore · Audit r…     64k   6%     1s                ▆▆▆      10m        0 │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ PAUSES ────────────────────────────────────────────────────────────────────────────────────────╮ 
- │ 1h · ? gap · 5 waits, 1 failed period, 2 stops · longest first Tab events           2–8 of 8 ↑ │ 
+ │ 1h · ? gap · 5 waits, 1 failed period, 2 stops · longest first   Tab events         2–8 of 8 ↑ │ 
  │ any session waiting 50m · two or more at once 30m · peak 3        −1h ▁▁▃▃▃▃▃▃▃▅██▅▅▅▅▅▅▅▅ now │ 
  │  TIME↓ PAUSE           END AGENT               AT SCAN   APP         HOST PID PROJECT          │ 
  │    50m ✗ failed       open Garden planner      failed    Codex           9001 garden main      │ 

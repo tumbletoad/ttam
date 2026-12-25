@@ -17,8 +17,8 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
 ```text
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00
  ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮
- │ last hour · 12 sessions worked 3h18 · waited 50m            ▁██▄▄█▄▄▁▄█▁▄▄▄▄                   │
- │ 1+ working 1h · 2+ at once 1h · peak 5                      ████████████████                   │
+ │ last hour · 12 sessions worked 3h18 · waited 50m            ▁██▄▄█▄▄▁▄█▁▄▄▄▄        t timeline │
+ │ 1+ working 1h · 2+ at once 1h · peak 5                      ████████████████          W pauses │
  │ STATE           AGENT                   CONTEXT      LAST   60m          now   WORKED   WAITED │
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │
  │ ○ idle          dev-72                   646k  65%    12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │

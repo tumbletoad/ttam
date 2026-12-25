@@ -218,7 +218,7 @@ fn dashboard_events(
     let room = width - fixed - gaps * gap;
     let model = widest(|r| width_of(&r.model));
     let with_model = model > 0 && gap == 1 + spacing && name + model + gap <= room;
-    let label = room - if with_model { model + gap } else { 0 };
+    let label = name.min(room - if with_model { model + gap } else { 0 });
     let pad = " ".repeat(gap);
     rows.into_iter()
         .zip(events)

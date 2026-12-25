@@ -191,7 +191,8 @@ pub(super) fn draw_table(
         && view.agent_rows > 0
         && table.plan.hour.is_some();
     let separate = overview && state.panel == Panel::None;
-    let mut chart_above_header = false;
+    let mut panel_chart = None;
+    let mut chart_margin = 0;
     if overview && let Some(hour) = &table.plan.hour {
         let t = ctx.theme;
         let span = table.plan.span(Col::Hour);
@@ -203,6 +204,7 @@ pub(super) fn draw_table(
                 if !shorter.is_empty() || summary.is_empty() {
                     summary = shorter;
                     stacked = true;
+                    chart_margin = width.saturating_sub(before + cells + 2);
                     put(
                         buf,
                         inner.x + before as u16,
@@ -237,7 +239,9 @@ pub(super) fn draw_table(
                 work,
                 Align::Left,
             );
-            chart_above_header = !separate;
+            if !separate {
+                panel_chart = Some((before, cells));
+            }
         }
     }
     let legend = bordered && separate;
@@ -253,7 +257,7 @@ pub(super) fn draw_table(
             table.heading_rows = 1;
         }
     }
-    table.draw_header(buf, chart_above_header);
+    table.draw_header(buf, panel_chart.is_some());
     let place = if view.agent_rows == 0 {
         table.draw_empty(buf, state);
         None
@@ -273,8 +277,10 @@ pub(super) fn draw_table(
     } else {
         table.inner.y + 1
     };
-    if !chart_above_header {
-        table.draw_context(buf, state, y, place.as_deref(), legend, stale);
+    if let Some((before, cells)) = panel_chart {
+        table.panel_context(buf, state, place.as_deref(), before, cells);
+    } else {
+        table.draw_context(buf, state, y, place.as_deref(), legend, chart_margin);
     }
 }
 
@@ -339,6 +345,37 @@ impl Table<'_> {
         ]
     }
 
+    // With another list open, the chart shares the only context line.
+    // Keep the range after the chart where possible. The filter takes
+    // precedence over the work totals to its left.
+    fn panel_context(
+        &self,
+        buf: &mut Buffer,
+        state: &UiState,
+        place: Option<&str>,
+        before: usize,
+        cells: usize,
+    ) {
+        let t = self.ctx.theme;
+        let mut room = before.saturating_sub(1);
+        let mut left = Vec::new();
+        if let Some(place) = place {
+            let width = tw(place);
+            let range = seg(place, t.s(Role::Dim));
+            if before + cells + 1 + width <= self.width() {
+                let x = self.inner.right() - width as u16;
+                put(buf, x, self.inner.y, width, vec![range], Align::Right);
+            } else if width <= room {
+                room = room.saturating_sub(width + 2);
+                left.extend([range, seg("  ", t.s(Role::Dim))]);
+            }
+        }
+        left.extend(self.filter_title(state, room));
+        if !left.is_empty() {
+            put(buf, self.inner.x, self.inner.y, before, left, Align::Left);
+        }
+    }
+
     fn draw_context(
         &self,
         buf: &mut Buffer,
@@ -346,7 +383,7 @@ impl Table<'_> {
         y: u16,
         place: Option<&str>,
         legend: bool,
-        stale: bool,
+        chart_margin: usize,
     ) {
         let t = self.ctx.theme;
         let width = self.width();
@@ -371,10 +408,7 @@ impl Table<'_> {
                 left.extend(marks);
             }
         }
-        if state.on_dashboard()
-            && self.view.agent_rows > 0
-            && (legend || !self.bordered || !left.is_empty() || !right.is_empty())
-        {
+        if state.on_dashboard() && self.view.agent_rows > 0 {
             let placed = |pane: Pane| state.placed.is_some_and(|p| p[pane as usize]);
             let s = self.view.s;
             let keys = [
@@ -402,6 +436,7 @@ impl Table<'_> {
                 ),
             ];
             let mut hints = Vec::new();
+            let mut corners = self.inner.y.saturating_sub(2)..self.inner.y;
             for (key, action, show) in keys {
                 let need = tw(key) + 1 + tw(action) + if hints.is_empty() { 0 } else { 3 };
                 if show && width_of(&left) + width_of(&hints) + need <= room {
@@ -410,6 +445,13 @@ impl Table<'_> {
                     }
                     hints.push(seg(key, t.bold(Role::Bright)));
                     hints.push(seg(format!(" {action}"), t.s(Role::Dim)));
+                } else if show
+                    && tw(key) + 1 + tw(action) <= chart_margin
+                    && let Some(y) = corners.next()
+                {
+                    let x = self.inner.right() - tw(action) as u16;
+                    buf.set_string(x - 2, y, key, t.bold(Role::Bright));
+                    buf.set_string(x, y, action, t.s(Role::Dim));
                 }
             }
             if !hints.is_empty() && !right.is_empty() {
@@ -430,7 +472,11 @@ impl Table<'_> {
                 Align::Right,
             );
         } else if !self.bordered {
-            let rule = if stale { Role::Red } else { Role::Rule };
+            let rule = if is_stale(self.view.s, self.at_ms, self.ctx.interval) {
+                Role::Red
+            } else {
+                Role::Rule
+            };
             buf.set_string(self.inner.x, y, "─".repeat(width), t.s(rule));
         }
     }

@@ -569,8 +569,14 @@ fn events_fill_the_left_column_and_keep_names_and_actions_aligned() {
     };
     assert_eq!(start("Review the cache eviction"), start("scan fixtures"));
     assert_eq!(start("scan fixtures"), start("Draft the tile format"));
-    assert!(entry("scan fixtures").ends_with("started "));
-    assert!(entry("Draft the tile format").ends_with("ended "));
+    let end = |name: &str, verb: &str| {
+        let row = entry(name);
+        row[..row.find(verb).unwrap() + verb.len()].chars().count()
+    };
+    assert_eq!(
+        end("scan fixtures", "started"),
+        end("Draft the tile format", "ended")
+    );
     assert_complete_cards(&buf, "tall dashboard");
 }
 

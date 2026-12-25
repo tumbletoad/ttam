@@ -515,6 +515,9 @@ impl Heading {
             title.push(hint);
         }
         if tw(&tab) <= left {
+            if tw(&tab) + 2 <= left {
+                title.push(seg("  ", dim));
+            }
             title.push(seg(tab, t.s(Role::Accent)));
         }
         title
