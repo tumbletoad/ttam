@@ -204,30 +204,64 @@ fn a_call_that_is_not_read_leaves_a_gap_also_before_a_later_message() {
 }
 
 /// The latest tool call can be one that TTAM cannot read, also where a reply
-/// came after it.
+/// came after it. An older one is then not the latest, wherever they stand.
 #[test]
 fn a_tool_from_before_a_call_that_is_not_read_is_not_the_latest() {
     let write = tool_call("b", 3200, "Write");
     let long = |size| write.replace("{}", &format!("{{\"content\":\"{}\"}}", "x".repeat(size)));
     let missing =
         "The latest tool of a session can be missing: its call is not in the part that TTAM read.";
-    for (latest, size, tool) in [
-        (long(900_000), 300, Some("Write")),
-        (long(900_000), 92_000, Some("Write")),
-        (long(1024 * 1024), 300, None),
-        (long(1024 * 1024), 92_000, None),
-        (write.replace("{}", "{"), 92_000, None),
+    let invalid = "transcript record schema/JSON is invalid";
+    for (between, latest, after, tool, said) in [
+        (300, long(900_000), 300, Some("Write"), vec![]),
+        (300, long(900_000), 92_000, Some("Write"), vec![]),
+        (300, long(1024 * 1024), 300, None, vec![missing]),
+        (300, long(1024 * 1024), 92_000, None, vec![missing]),
+        (300, write.replace("{}", "{"), 92_000, None, vec![missing]),
+        (300, write.replace("{}", "{"), 300, None, vec![invalid]),
+        (
+            92_000,
+            write.replace("{}", "{"),
+            300,
+            None,
+            vec![invalid, missing],
+        ),
     ] {
         let f = registered(Some(4000));
-        let read = tool_call("a", 3100, "Read");
-        let records = [read, latest, answer("c", 3300, 1), filler(3400, size)];
+        let records = [
+            tool_call("a", 3100, "Read"),
+            filler(3150, between),
+            latest,
+            answer("c", 3300, 1),
+            filler(3400, after),
+        ];
         transcript(&f, &records);
-        let result = f.collect(&mut ClaudeCollector::new());
+        let mut collector = ClaudeCollector::new();
+        let result = f.collect(&mut collector);
         let row = &result.agents[0];
-        assert_eq!(row.last_tool.as_deref(), tool, "{size}");
+        assert_eq!(row.last_tool.as_deref(), tool, "{between} {after}");
         assert_eq!(row.usage.context_tokens, Some(1111));
-        let said = Vec::from_iter(tool.is_none().then_some(missing));
-        assert_eq!(gaps(&result), said, "{size}");
+        assert_eq!(gaps(&result), said, "{between} {after}");
+        let row = f.collect(&mut collector).agents.remove(0);
+        assert_eq!(row.last_tool.as_deref(), tool, "{between} {after}");
+    }
+}
+
+/// TTAM reads such a call: what is broken is in its input.
+#[test]
+fn a_call_with_a_broken_character_is_the_latest() {
+    for after in [300, 92_000] {
+        let f = registered(Some(4000));
+        let write = tool_call("b", 3200, "Write").replace("{}", "{\"content\":\"?\"}");
+        let path = transcript(&f, &[tool_call("a", 3100, "Read"), write]);
+        let mut bytes = fs::read(&path).unwrap();
+        let broken = bytes.iter().rposition(|byte| *byte == b'?').unwrap();
+        bytes[broken] = 0xff;
+        fs::write(&path, bytes).unwrap();
+        append(&path, &(answer("c", 3300, 1) + &filler(3400, after)));
+        let result = f.collect(&mut ClaudeCollector::new());
+        assert_eq!(result.agents[0].last_tool.as_deref(), Some("Write"));
+        assert_eq!(gaps(&result), [""; 0], "{after}");
     }
 }
 

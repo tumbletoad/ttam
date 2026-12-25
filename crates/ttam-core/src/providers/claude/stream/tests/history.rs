@@ -703,56 +703,77 @@ fn bootstrap_search_is_bounded_deferred_by_the_startup_budget_and_retried() {
 
 /// The first read takes the end of the file, and the search behind it finds
 /// the tool on its way to the last compaction. A call from before that, or one
-/// that the compaction wrote again, is not known to be the latest.
+/// that the compaction wrote again, is not known to be the latest. However the
+/// file grew, no other tool shows as the latest.
 #[test]
 fn the_latest_tool_is_found_behind_the_sample_or_is_missing() {
     let reply = call("reply", 4000, "synthetic", 9);
     let compaction = boundary(3500, 9_000);
-    let replay = tool_call("a", 3100, "Read");
-    let old = compaction.clone() + &replay;
+    let copy = tool_call("a", 3100, "Read");
+    let copied = compaction.clone() + &copy;
     let long = filler(3600, 70_000);
-    for (after, latest) in [
-        (long.clone(), Some("Bash")),
-        (filler(3600, 3000).repeat(30), Some("Bash")),
-        (long.clone() + &reply, Some("Bash")),
+    let before = copy.clone() + &tool_call("b", 3200, "Bash");
+    for (after, latest, found) in [
+        (long.clone(), "Bash", true),
+        (filler(3600, 3000).repeat(30), "Bash", true),
+        (long.clone() + &reply, "Bash", true),
         (
             compaction.clone() + &tool_call("c", 3550, "Grep") + &long,
-            Some("Grep"),
+            "Grep",
+            true,
         ),
-        (long.clone() + &compaction + &reply, None),
-        (compaction.clone() + &long + &reply, None),
-        (old.clone() + &long, None),
-        (old.clone() + &long + &reply, None),
+        (long.clone() + &compaction + &reply, "Bash", false),
+        (compaction.clone() + &long + &reply, "Bash", false),
+        (copied.clone() + &long, "Bash", false),
+        (copied.clone() + &long + &reply, "Bash", false),
         (
-            compaction.clone() + &filler(3600, 40_000) + &replay + &filler(3600, 40_000),
-            None,
+            compaction.clone() + &filler(3600, 40_000) + &copy + &filler(3600, 40_000),
+            "Bash",
+            false,
         ),
-        (long.clone() + &old + &reply, None),
+        (long.clone() + &copied + &reply, "Bash", false),
     ] {
-        let f = Fixture::new();
-        let path = transcript(
-            &f,
-            &[tool_call("a", 3100, "Read"), tool_call("b", 3200, "Bash")],
-        );
-        append(&path, &after);
-        let mut stream = Stream::new(StreamKind::RootTranscript);
-        let mut tool = || {
-            let mut out = ProviderResult::default();
-            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-            let noted = out
-                .diagnostics
-                .iter()
-                .any(|note| note.message == TOOL_MISSING);
-            (stream.data().last_tool, noted)
-        };
-        let place = after.len();
-        assert_eq!(
-            tool(),
-            (latest.map(str::to_owned), latest.is_none()),
-            "{place}"
-        );
-        append(&path, &tool_call("d", 4100, "Edit"));
-        assert_eq!(tool(), (Some("Edit".to_owned()), false), "{place}");
+        let file = before.clone() + &after;
+        let ends = file.match_indices('\n').map(|(end, _)| end + 1);
+        // The last of these is the whole file at once.
+        let splits = ends.flat_map(|end| [end.saturating_sub(65), end]);
+        for (split, history) in splits.flat_map(|split| [(split, 0), (split, 1 << 20)]) {
+            let f = Fixture::new();
+            let path = transcript(&f, &[file[..split].to_owned()]);
+            let mut stream = Stream::new(StreamKind::RootTranscript);
+            let mut noted = false;
+            let mut tool = |history| {
+                let mut out = ProviderResult::default();
+                let mut startup = history_budget(history);
+                stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
+                noted |= out
+                    .diagnostics
+                    .iter()
+                    .any(|note| note.message == TOOL_MISSING);
+                let tool = stream.data().last_tool;
+                let place = format!("{tool:?} at {split} of {}", file.len());
+                (tool, noted, place)
+            };
+            let (first, _, place) = tool(history);
+            if split == file.len() {
+                assert!(
+                    first.is_none() || first.as_deref() == Some(latest),
+                    "{place}"
+                );
+            }
+            append(&path, &file[split..]);
+            for _ in 0..2 {
+                let (shown, noted, place) = tool(1 << 20);
+                assert!(shown.is_some() || noted, "{place}");
+                assert!(
+                    shown.is_none() || shown.as_deref() == Some(latest),
+                    "{place}"
+                );
+                assert!(split < file.len() || shown.is_some() == found, "{place}");
+            }
+            append(&path, &tool_call("d", 4100, "Edit"));
+            assert_eq!(tool(1 << 20).0.as_deref(), Some("Edit"), "{place}");
+        }
     }
 }
 
@@ -784,16 +805,20 @@ fn a_missing_tool_costs_no_reading() {
     assert_eq!(notes, [TOOL_MISSING]);
 }
 
-/// So is one that a later scan leaves out. Where it leaves out none, the
-/// one known before is still the latest.
+/// What later scans leave out can have a later call. Where it has none, or one
+/// that a compaction wrote again, the tool known before is still the latest.
 #[test]
 fn a_burst_hides_no_newer_tool() {
+    let copy = tool_call("a", 3100, "Read");
+    let known = copy.clone() + &tool_call("b", 3200, "Bash") + &boundary(3300, 9_000);
+    let long = filler(3500, 4000).repeat(50);
     for (between, latest) in [
-        (tool_call("b", 3200, "Bash"), "Bash"),
-        (String::new(), "Read"),
+        (tool_call("c", 3400, "Grep"), "Grep"),
+        (copy.clone(), "Bash"),
+        (String::new(), "Bash"),
     ] {
         let f = Fixture::new();
-        let path = transcript(&f, &[tool_call("a", 3100, "Read")]);
+        let path = transcript(&f, std::slice::from_ref(&known));
         let mut stream = Stream::new(StreamKind::RootTranscript);
         let mut tool = |history| {
             let mut out = ProviderResult::default();
@@ -801,10 +826,41 @@ fn a_burst_hides_no_newer_tool() {
             stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
             stream.data().last_tool
         };
-        assert_eq!(tool(0).as_deref(), Some("Read"));
-        append(&path, &(between + &filler(3300, 4000).repeat(50)));
-        // The search behind the sample has its turn at the next scan.
-        tool(0);
+        assert_eq!(tool(0).as_deref(), Some("Bash"));
+        for burst in [between + &long, long.clone()] {
+            append(&path, &burst);
+            tool(0);
+        }
+        // The search behind the sample has its turn at this scan only.
         assert_eq!(tool(1 << 20).as_deref(), Some(latest));
+    }
+}
+
+/// TTAM does not keep a record this long as it comes in. The start of it tells
+/// whether it is a call.
+#[test]
+fn a_long_new_record_hides_the_tool_if_it_calls_one() {
+    for (kind, latest) in [("tool_use", None), ("tool_result", Some("Read"))] {
+        let f = Fixture::new();
+        let path = transcript(&f, &[tool_call("a", 3100, "Read")]);
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut tool = || {
+            let mut out = ProviderResult::default();
+            let mut budget = Budget {
+                remaining: 4 * MAX_LINE,
+                ..small_share()
+            };
+            stream.update_scoped(&path, &mut budget, &mut history_budget(0), &mut out);
+            stream.data().last_tool
+        };
+        assert_eq!(tool().as_deref(), Some("Read"));
+        let long = "x".repeat(MAX_LINE);
+        append(
+            &path,
+            &format!(
+                "{{\"message\":{{\"content\":[{{\"type\":\"{kind}\",\"input\":\"{long}\"}}]}}}}\n"
+            ),
+        );
+        assert_eq!(tool().as_deref(), latest);
     }
 }
