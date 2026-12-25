@@ -1152,7 +1152,10 @@ pub(crate) mod tests {
         let place = Place::of(
             home.dir.path(),
             home.dir.path().join(".claude.json"),
-            &Environment::inherited(),
+            &Environment {
+                other_sign_in: false,
+                ..Environment::inherited()
+            },
         );
         assert!(matches!(
             read_whole(&place, Rule::Named, &[], || 0).expect("steady files"),

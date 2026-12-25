@@ -120,7 +120,7 @@ fn a_home_that_was_past_those_read_is_read_anew() {
     let temp = TempDir::new().unwrap();
     let mut homes = vec![home(temp.path(), ".claude")];
     homes.extend((0..HOMES_MAX).map(|n| home(temp.path(), &format!("claude-{n}"))));
-    let mut collector = AccountUsageCollector::with_cache_home(None);
+    let mut collector = AccountUsageCollector::new();
     let mut signs = sign_ins(temp.path());
     let mut used = |homes: &[Home]| {
         let homes = PerProvider::claude_codex(homes.to_vec(), Vec::new());
@@ -167,7 +167,7 @@ fn the_usage_of_an_account_that_signed_in_after_the_check_is_not_shown() {
             budget: BYTE_BUDGET,
             diagnostics: diagnostics(),
         };
-        let reading = AccountUsageCollector::with_cache_home(None).claude(
+        let reading = AccountUsageCollector::new().claude(
             &cache_key(Provider::Claude, &home.path),
             &home,
             checked,
@@ -197,7 +197,7 @@ fn the_homes_of_a_pass_share_its_byte_budget() {
         fs::write(&file, text).unwrap();
     }
     let homes = PerProvider::claude_codex(claude, codex);
-    let mut collector = AccountUsageCollector::with_cache_home(None);
+    let mut collector = AccountUsageCollector::new();
     let mut signs = sign_ins(temp.path());
     let mut pass = |collector: &mut AccountUsageCollector| {
         let (rows, diagnostics) = collector.rows(&mut signs, &homes);

@@ -1,6 +1,7 @@
 //! The rollout, the file Codex writes of a thread as it runs, and how much of
 //! it TTAM reads.
 
+use super::valid_session_id;
 use crate::diagnostics::Diagnostics;
 use crate::model::{ProcessKey, Usage, unix_ms};
 use crate::output::Written;
@@ -15,6 +16,8 @@ const MAX_ROLLOUT_TAIL: usize = 256 * 1024;
 const MAX_ROLLOUT_LINE: usize = 64 * 1024;
 /// The first read of 25 sessions, or what a cycle finds new.
 pub(super) const ROLLOUT_BYTE_BUDGET: usize = 8 * 1024 * 1024;
+const BUDGET_SPENT: &str =
+    "Some sessions can lack a context: this scan reached its limit for reading Codex rollouts.";
 
 /// When a cumulative output count was recorded, and the count.
 type Total = (u64, u64);
@@ -268,14 +271,14 @@ pub(super) fn read_rollout(
         // Reject devices, pipes and directories before opening a path supplied
         // by ownership discovery. Only regular metadata files are eligible.
         if !fs::metadata(path)?.is_file() {
-            return Ok(Err("the rollout path is not a regular file"));
+            return Ok(Err("TTAM found no file to read at the path of its rollout"));
         }
         let mut file = File::open(path)?;
         // Handle metadata: a path query can report a stale size on Windows
         // while the writer keeps the file open.
         let metadata = file.metadata()?;
         if !metadata.is_file() {
-            return Ok(Err("the rollout path is not a regular file"));
+            return Ok(Err("TTAM found no file to read at the path of its rollout"));
         }
         let length = metadata.len();
         let identity = file_identity(&metadata);
@@ -294,12 +297,9 @@ pub(super) fn read_rollout(
             None => length.min(MAX_ROLLOUT_HEADER as u64) + length - tail,
         };
         if new > *budget as u64 || (new > 0 && Instant::now() >= deadline) {
-            diagnostics.warn(
-                "rollout-budget",
-                "Codex rollout telemetry byte/time budget reached; coverage is incomplete.",
-            );
+            diagnostics.warn("rollout-budget", BUDGET_SPENT);
             return Ok(Err(
-                "the rollout byte/time budget for this cycle was reached",
+                "this scan reached its limit for reading Codex rollouts",
             ));
         }
         let known = match cache {
@@ -322,7 +322,7 @@ pub(super) fn read_rollout(
         };
         if new > 0 && !known.read_on(&mut file, output, budget, deadline, diagnostics)? {
             // What was not read yet can hold the newest reading.
-            return Ok(Err("the time budget ended the rollout read early"));
+            return Ok(Err("the time ran out while its rollout was read"));
         }
         Ok(Ok(known.reading.clone()))
     })();
@@ -332,7 +332,7 @@ pub(super) fn read_rollout(
             *cache = None;
             diagnostics.warn(
                 "rollout-read",
-                "A Codex rollout could not be read; its telemetry remains unknown.",
+                "The rollout of a Codex session could not be read.",
             );
             Err("the rollout could not be read")
         }
@@ -360,21 +360,24 @@ fn read_header(
                 .filter(|record| record.kind == "session_meta")
                 .map(|record| record.payload)
         });
-    let Some(identity) = identity else {
+    let session = identity
+        .and_then(IdentityPayload::thread)
+        .filter(|session| valid_session_id(session));
+    let Some(session) = session else {
         diagnostics.warn(
             "rollout-identity",
-            "A Codex rollout has no readable bounded session identity; it was ignored.",
+            "TTAM did not use a Codex rollout: it could not read from its start which session it is of.",
         );
         return Ok(Err(
-            "the rollout has no readable session identity in its bounded header",
+            "TTAM could not read from the start of its rollout which session that is of",
         ));
     };
-    if identity.thread().as_deref() != Some(id) {
+    if session != id {
         diagnostics.warn(
             "rollout-mismatch",
-            "A Codex rollout identity differs from its verified owner; it was ignored.",
+            "TTAM did not use a Codex rollout: it names another session than the one it was recorded for.",
         );
-        return Ok(Err("the rollout identity differs from the verified owner"));
+        return Ok(Err("the rollout recorded for it names another session"));
     }
     Ok(Ok(()))
 }
@@ -406,10 +409,7 @@ impl RolloutCache {
         let reading = &mut self.reading;
         for line in new.split_inclusive(|byte| *byte == b'\n') {
             if Instant::now() >= deadline {
-                diagnostics.warn(
-                    "rollout-budget",
-                    "Codex rollout telemetry byte/time budget reached; coverage is incomplete.",
-                );
+                diagnostics.warn("rollout-budget", BUDGET_SPENT);
                 return Ok(false);
             }
             // The last record can still be written. Of one that is too long
@@ -433,7 +433,7 @@ impl RolloutCache {
             let Ok(record) = serde_json::from_slice::<RolloutRecord>(record) else {
                 diagnostics.info(
                     "rollout-malformed",
-                    "Unrecognized Codex rollout records were skipped.",
+                    "TTAM skipped records of a Codex rollout that it could not read.",
                 );
                 continue;
             };

@@ -90,8 +90,6 @@ pub(super) fn at(now: u64) -> Vec<Agent> {
         match row.id {
             "claude-dev-72-reader" => notes
                 .push("Conversation transcript accounted to likely writer PID 3812.".to_owned()),
-            "codex-work-migration" => notes
-                .push("No persisted turn state for this thread; activity is unknown.".to_owned()),
             "claude-ttam-ui-general" => notes.push(
                 "Native completion flag absent; the provider still lists this run.".to_owned(),
             ),

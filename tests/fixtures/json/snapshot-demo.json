@@ -1127,7 +1127,6 @@
         "context_capacity_source": null
       },
       "notes": [
-        "No persisted turn state for this thread; activity is unknown.",
         "Synthetic demo row."
       ]
     },
@@ -1738,7 +1737,7 @@
     {
       "severity": "warning",
       "source": "codex:codex-work",
-      "message": "1 loaded thread has no persisted turn state; its activity is unknown."
+      "message": "TTAM cannot tell if a session is working: the turn database has no entry for it."
     },
     {
       "severity": "info",

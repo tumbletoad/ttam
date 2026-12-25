@@ -75,7 +75,7 @@ fn claude_attempts_go_five_minutes_apart_and_a_reading_is_live_while_fresh() {
     let temp = TempDir::new().unwrap();
     let home = claude_home(temp.path(), ACCOUNT);
     let (mut service, anthropic, code) = claude_web_on(temp.path(), &home, wall);
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     for at_ms in (0..FRESH_MS).step_by(30_000) {
         WALL.store(claude_clock() + at_ms, Ordering::SeqCst);
         let row = watch(&mut service, &mut collector, &home, at_ms, false);
@@ -222,7 +222,7 @@ fn a_refusal_is_said_by_the_usage_only_once_no_fresh_claude_reading_is_shown() {
     let temp = TempDir::new().unwrap();
     let home = claude_home(temp.path(), ACCOUNT);
     let (mut service, anthropic, _) = claude_web_on(temp.path(), &home, wall);
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     anthropic.then_usage([
         Ok(crate::claude_usage::tests::usage_body()),
         refused(429, Some(3600)),
@@ -329,7 +329,7 @@ fn a_claude_item_the_keychain_did_not_give_starts_no_claude_code() {
     );
     service.sign_ins =
         SignIns::new(Some(temp.path().into()), None).with_keychain(keychain, "synthetic");
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     WALL.store(claude_clock(), Ordering::SeqCst);
     save_answer(&home, ORGANIZATION, ACCOUNT, wall() - 10 * 60_000, 0);
     for at in [0, FRESH_MS, 2 * FRESH_MS] {
@@ -622,7 +622,7 @@ fn a_fresh_saved_claude_answer_is_not_live_once_the_attempt_questions_the_sign_i
         let fetched = wall() - 60_000;
         save_answer(&home, ORGANIZATION, ACCOUNT, fetched, 0);
         let (mut service, anthropic, code) = claude_web_on(temp.path(), &home, wall);
-        let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+        let mut collector = crate::account_usage::AccountUsageCollector::new();
         let said = match case {
             Case::OtherAccount => {
                 // Credentials that name no account: only the profile says

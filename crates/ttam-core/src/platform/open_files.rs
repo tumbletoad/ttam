@@ -236,7 +236,7 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
             result.unchecked_owners.extend(candidates);
             result.diagnostics.push(Diagnostic::warning(
                 "codex ownership",
-                "Configured Codex home could not be resolved for ownership matching.",
+                "The sessions of a Codex home can be missing: its folder could not be looked at.",
             ));
             return result;
         }
@@ -282,7 +282,7 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
         result.diagnostics.push(Diagnostic::warning(
             "codex ownership",
             format!(
-                "{} ownership reads of open files were inaccessible; coverage is incomplete.",
+                "Codex sessions can be missing: TTAM could not read {} open files or processes that can hold them.",
                 targets.inaccessible
             ),
         ));
@@ -290,7 +290,7 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
     if targets.limited {
         result.diagnostics.push(Diagnostic::warning(
             "codex ownership",
-            "The bounded scan of open files reached a safety limit; ownership coverage is incomplete.",
+            "Codex sessions can be missing: TTAM reached its limit for looking at open files.",
         ));
     }
     result

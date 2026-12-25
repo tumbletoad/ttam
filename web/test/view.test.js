@@ -171,6 +171,25 @@ test("a closed list has its sums and no lines to keep up", () => {
   assert.deepEqual(lists(true).map((list) => list?.rows.length), [11, 15]);
 });
 
+test("a worktree shows its own folder even if the filter hides the other checkout with the same label", () => {
+  const tree = { project: "/work/cedar", branch: "feature/web", worktree_of: "/work/team/portal" };
+  for (const [other, always] of /** @type {const} */ ([
+    [{ project: "/other/team/portal", branch: "feature/wide" }, true],
+    [{ project: "/other/team/portal", branch: "fix/web" }, false],
+  ])) {
+    const held = line({ captured_at_ms: START_MS }, (snapshot) => {
+      for (const agent of snapshot.agents) {
+        if (agent.row_id === "claude-ttam-ui") Object.assign(agent, tree);
+        if (agent.row_id === "claude-notes") Object.assign(agent, other);
+      }
+    });
+    const page = present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC, NOTHING, false, { filter: "cedar" });
+    assert.deepEqual(page.ids, ["claude-ttam-ui"]);
+    const row = page.pane?.rows.find((item) => item.kind === "agent");
+    assert.equal(row?.cells.project?.own?.always, always, other.branch);
+  }
+});
+
 test("tied project sessions sort by name and then by identity, regardless of scan order", () => {
   const held = line({ captured_at_ms: START_MS }, (snapshot) => {
     const source = snapshot.agents.find((/** @type {any} */ a) => a.row_id === "claude-ttam-ui");
@@ -217,6 +236,24 @@ test("a chosen parent left only for context loses its DETAILS and actions", () =
   const filtered = present(view, UTC, parent, false, { filter: "explore" });
   assert.ok(filtered.pane?.table.parentsOnly.size);
   assert.equal(filtered.details, null);
+});
+
+test("a child can be found by a surface label shown only on its ancestor", () => {
+  const root = "claude-ttam-ui";
+  const child = root + "-explore";
+  const scout = root + "-scout";
+  const held = line({ captured_at_ms: START_MS }, (snapshot) => {
+    for (const agent of snapshot.agents.reverse()) {
+      if (agent.row_id === root) agent.surface = "Cli";
+      if (agent.row_id === child) agent.surface = "terminal";
+      if (agent.row_id === scout) agent.surface = "tui";
+    }
+  });
+  const view = { state: /** @type {const} */ ("live"), line: held, setup: setup(), now_ms: START_MS };
+  const page = present(view, UTC, NOTHING, false, { filter: "scout cli" });
+  assert.deepEqual(page.ids, [scout]);
+  assert.deepEqual(page.pane?.rows.flatMap((row) => row.kind === "agent" ? [textOf(row, "surface")] : []), ["CLI", "", ""]);
+  assert.deepEqual(present(view, UTC, NOTHING, false, { filter: "scout tui" }).ids, [scout]);
 });
 
 test("a filter leaves its matches to choose, and TIMELINE and PAUSES say that they follow it", () => {

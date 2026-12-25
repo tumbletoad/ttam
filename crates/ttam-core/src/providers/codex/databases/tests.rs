@@ -72,18 +72,30 @@ fn stored_tokens_are_never_context_or_request_tokens() {
     assert_eq!(agent.usage.context_capacity, None);
     assert_eq!(agent.usage.input_tokens, None);
     assert_eq!(agent.usage.output_tokens, None);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("no supported context token columns"))
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("pending-approval"))
-    );
+}
+
+/// Each detail of a session comes from its own column.
+#[test]
+fn a_session_shows_the_details_of_its_row() {
+    let fixture = Fixture::new();
+    fixture.thread("session");
+    let result = fixture.collect(&["session"]);
+    let agent = &result.agents[0];
+    assert_eq!(agent.name, "Synthetic title");
+    assert_eq!(agent.project.as_deref(), Some("/synthetic/project"));
+    assert_eq!(agent.model.as_deref(), Some("synthetic-model"));
+    assert_eq!(agent.effort.as_deref(), Some("high"));
+    assert_eq!(agent.version.as_deref(), Some("0.167.1"));
+    assert_eq!(agent.agent_type.as_deref(), Some("worker"));
+    assert_eq!(agent.usage.stored_total_tokens, Some(987654));
+    assert_eq!(agent.usage.observed_at_ms, Some(1794378000000));
+    for note in [
+        "Role: worker",
+        "Model provider: synthetic-provider",
+        "History mode: paginated",
+    ] {
+        assert!(agent.notes.iter().any(|n| n == note), "{:?}", agent.notes);
+    }
 }
 
 #[test]
@@ -254,17 +266,70 @@ fn unsupported_schema_still_keeps_live_identity_and_available_metadata() {
     assert_eq!(result.agents.len(), 1);
     assert_eq!(result.agents[0].model.as_deref(), Some("future-model"));
     assert_eq!(result.agents[0].activity, Activity::Unknown);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("indexed lookup"))
+    assert_eq!(
+        notes(&result),
+        [
+            "Sessions can lack some details: the database of this Codex home does not have them all.",
+            "A subagent can show on its own: TTAM cannot look up in the database of this Codex home which session started it.",
+            "How long a session has been in its state, and its context, can be unknown: the database of this Codex home does not have all times of a turn.",
+            "Sessions can lack a state and context: TTAM cannot look up turns in the database of this Codex home.",
+            "Sessions lack a latest tool: TTAM cannot look up tool calls in the database of this Codex home.",
+            "The context of a Codex session is unknown: TTAM could not look up its latest turn.",
+        ]
     );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("omits"))
+}
+
+/// The notes of a pass, in order.
+fn notes(result: &ProviderResult) -> Vec<&str> {
+    let notes = result.diagnostics.iter();
+    notes.map(|note| note.message.as_str()).collect()
+}
+
+/// Only what TTAM looked up can be said to be missing.
+#[test]
+fn a_note_says_why_the_context_of_a_session_is_unknown() {
+    let fixture = Fixture::new();
+    fixture.thread("session");
+    let why = |expected: &str| {
+        let result = fixture.collect(&["session"]);
+        let note = format!("The context of a Codex session is unknown: {expected}.");
+        assert_eq!(notes(&result).last(), Some(&note.as_str()));
+        let note = format!("Context unknown: {expected}.");
+        let told = &result.agents[0].notes;
+        assert!(told.contains(&note), "{told:?}");
+    };
+    let unreadable = |database: &Connection| {
+        let mode = database.pragma_update(None, "journal_mode", "DELETE");
+        mode.unwrap();
+    };
+    why("the turn database of its home has no entry for it");
+    fixture.turn("session", 1, "completed");
+    why("the database of its home names no rollout of it");
+    unreadable(&fixture.state);
+    why("TTAM could not look up its rollout");
+    unreadable(&fixture.history);
+    why("TTAM could not look up its latest turn");
+}
+
+/// Of a home whose files cannot be listed it is not known which database is
+/// the newest, so none is read.
+#[test]
+fn a_home_that_cannot_be_listed_says_what_its_sessions_can_lack() {
+    let fixture = Fixture::new();
+    fixture.thread("session");
+    let home = Home {
+        path: fixture.home.path.join("missing"),
+        ..fixture.home.clone()
+    };
+    let process = std::slice::from_ref(&fixture.process);
+    let result = CodexCollector::new().collect(&home, process, &[fixture.owner("session")]);
+    assert_eq!(result.agents[0].model, None);
+    assert_eq!(
+        notes(&result),
+        [
+            "Sessions can lack a model, state and context: TTAM could not look at every file of this Codex home, so it read none of its databases.",
+            "The context of a Codex session is unknown: TTAM could not look up its latest turn.",
+        ]
     );
 }
 
@@ -323,7 +388,7 @@ fn an_unknown_status_is_unknown_and_an_ended_turn_idle_or_failed() {
         result
             .diagnostics
             .iter()
-            .filter(|d| d.message.contains("unrecognized Codex turn status"))
+            .filter(|d| d.message.contains("no status that TTAM knows"))
             .count(),
         1
     );
@@ -640,7 +705,7 @@ fn a_turn_that_starts_before_the_recheck_leaves_only_its_thread_unknown() {
         changed
             .notes
             .iter()
-            .any(|n| n.contains("the latest persisted turn changed before its recheck")),
+            .any(|n| n.contains("its latest turn changed during this scan")),
         "{:?}",
         changed.notes
     );
@@ -666,7 +731,7 @@ fn a_recheck_that_gives_no_answer_leaves_every_thread_unknown() {
             agent
                 .notes
                 .iter()
-                .any(|n| n.contains("the latest turn could not be read again after the read")),
+                .any(|n| n.contains("could not read its latest turn again after its rollout")),
             "{:?}",
             agent.notes
         );
@@ -675,8 +740,7 @@ fn a_recheck_that_gives_no_answer_leaves_every_thread_unknown() {
         !result
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("could not be read")
-                || d.message.contains("not in a mode")),
+            .any(|d| d.message.contains("a database of this Codex home")),
         "{:?}",
         result.diagnostics
     );

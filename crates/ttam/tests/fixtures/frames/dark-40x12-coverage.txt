@@ -5,8 +5,8 @@
  │   unverified transcript identity;  │ 
  │   it is omitted.                   │ 
  │ ◐ gap · codex-work                 │ 
- │   1 loaded thread has no persisted │ 
- │   turn state; its activity is      │ 
- │   unknown.                         │ 
+ │   TTAM cannot tell if a session is │ 
+ │   working: the turn database has   │ 
+ │   no entry for it.                 │ 
  ╰────────────────────── 1–8 of 24 ↓ ─╯ 
  q quit  Esc back  ? help      ◐ 2 gaps 

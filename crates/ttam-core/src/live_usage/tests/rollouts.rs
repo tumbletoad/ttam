@@ -61,7 +61,7 @@ fn a_rollout_newer_than_a_successful_live_reading_is_shown_as_live() {
         ),
     )
     .unwrap();
-    let rollout = AccountUsageCollector::with_cache_home(None)
+    let rollout = AccountUsageCollector::new()
         .collect(
             &mut service.sign_ins,
             &PerProvider::claude_codex(Vec::new(), vec![home.clone()]),
