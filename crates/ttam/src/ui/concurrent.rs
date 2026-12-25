@@ -85,14 +85,15 @@ impl Concurrent {
 
     /// Sixteen levels over two cells, with a baseline only on the lower row.
     pub(super) fn stacked(&self, upper: bool, t: Theme) -> impl Iterator<Item = Seg> {
-        let peak = self.peak().max(1);
+        // Keep small workloads on the same scale as sessions start and stop.
+        let scale = self.peak().max(5);
         let steps = SPARK.len();
         self.peaks.iter().map(move |&count| {
             // Even without colour, one active session must differ from zero.
             let height = if count == 0 {
                 1
             } else {
-                (count * 2 * steps / peak).max(2)
+                (count * 2 * steps / scale).max(2)
             };
             let level = if upper {
                 height.saturating_sub(steps)
@@ -118,6 +119,22 @@ impl Concurrent {
             };
             seg(SPARK[level].to_string(), t.s(role))
         })
+    }
+}
+
+#[test]
+fn the_two_row_chart_keeps_a_steady_scale_through_five_workers() {
+    let t = Theme::new(super::theme::Palette::Mono);
+    for peak in 1..=5 {
+        let chart = Concurrent {
+            peaks: (0..=peak).collect(),
+            any: 0,
+            together: 0,
+        };
+        for (upper, expected) in [(true, "   ▁▄█"), (false, "▁▃▆███")] {
+            let row: String = chart.stacked(upper, t).map(|s| s.text).collect();
+            assert_eq!(row, expected.chars().take(peak + 1).collect::<String>());
+        }
     }
 }
 

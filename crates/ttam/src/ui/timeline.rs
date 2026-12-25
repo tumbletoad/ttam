@@ -1086,7 +1086,8 @@ mod tests {
         s.agents[1].timeline[0].since_ms -= 1;
         let both = header(&s);
         assert!(
-            both.contains("2+ at once <1s · peak 2") && both.contains("▁█"),
+            both.lines()
+                .any(|line| line.contains("2+ at once <1s · peak 2") && line.contains("▁▆")),
             "{both}"
         );
         s.agents[1].liveness = Liveness::Reported;
