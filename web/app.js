@@ -137,7 +137,7 @@ function render() {
   filterClear.hidden = filter.value === "";
   if (calling.length > 0) write(notice, "");
   const focus = document.activeElement;
-  const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("#events-pane, .pane[tabindex]") ?? null];
+  const [kept, row, list] = [onSessions(), rowOf(focus), listOf(focus)];
   const listed = buttonsOf(list);
   const onPlan = focus?.classList.contains("b-head");
   const seen = (kept || list !== null || onPlan || (focus === filter && !parkedFilter)) && following(focus === list);
@@ -151,24 +151,25 @@ function render() {
   let lostList = list?.hasAttribute("hidden") === true;
   if (list !== null && !lostList && focus?.isConnected === false) {
     // A link may have disappeared or changed its label.
-    const next = goOn(focus.id, listed, buttonsOf(list));
-    const button = next === null ? list.querySelector("summary") : document.getElementById(next);
+    const button = nextButton(list, focus.id, listed);
     if (button === null) lostList = true;
     else button.focus({ preventScroll: true });
   }
-  if (lostPlan || lostList) {
-    parkedFilter = !seen;
-    filter.focus({ preventScroll: true });
-  }
+  if (lostPlan || lostList) focusFilter(seen);
   // The one place that scrolls after a render: the focus can be on another line
   // now, and new lines above it push it down.
-  if (seen && document.activeElement !== list && !inView()) {
-    if (document.activeElement === filter) pane.scrollIntoView();
-    else intoView();
-  }
+  if (seen && document.activeElement !== list && !inView()) intoView();
 }
+/** @param {Element | null} focus */
+const listOf = (focus) => focus?.closest("#events-pane, .pane[tabindex]") ?? null;
 /** The buttons of a pane, by their ids. @param {Element | null} list */
 const buttonsOf = (list) => [...(list?.querySelectorAll("button") ?? [])].map((button) => button.id);
+
+/** @param {Element} list @param {string} id @param {readonly string[]} before */
+function nextButton(list, id, before) {
+  const next = goOn(id, before, buttonsOf(list));
+  return next === null ? list.querySelector("summary") : document.getElementById(next);
+}
 
 still.addEventListener("change", () => render());
 for (const pane of [hour, pauses, projects, uses]) pane.addEventListener("toggle", () => render());
@@ -188,7 +189,7 @@ function onSessions() {
 function toRow(id, seen = true) {
   const row = draw.row(id);
   if (row === null || (id === null && !seen)) {
-    focusAgain(null);
+    focusPage();
     waitingForRow = true;
     return;
   }
@@ -251,19 +252,57 @@ document.addEventListener("keydown", (event) => {
   choose(next, "details");
 });
 
-/** Gives `was` the focus again, or what is written anew in its place, or the page's start where it is gone or was nothing. @param {Element | null} was */
-function focusAgain(was) {
-  const target = was?.isConnected === false ? document.getElementById(was.id) : was;
-  if (document.activeElement === (target ?? document.body)) return;
-  if (target instanceof HTMLElement && target !== document.body) {
-    target.focus({ preventScroll: true });
-    if (document.activeElement === target) return;
-  }
+/** @param {boolean} seen */
+function focusFilter(seen) {
+  parkedFilter = !seen;
+  filter.focus({ preventScroll: true });
+}
+
+function focusPage() {
+  if (document.activeElement === document.body) return;
   // Tab goes on from what last had the focus, also after a blur, so the page
   // itself takes it once.
   document.body.tabIndex = -1;
   document.body.focus({ preventScroll: true });
   document.body.removeAttribute("tabindex");
+}
+
+/** @param {Element | null | undefined} target */
+function refocus(target) {
+  if (!(target instanceof HTMLElement)) return false;
+  target.focus({ preventScroll: true });
+  return document.activeElement === target;
+}
+
+/** EVENTS and PLAN have no summary to return to. Follow the same
+ * neighbour as a refresh while reading the pane.
+ * @param {Element} focus @param {Element | null} list
+ */
+function rememberControl(focus, list) {
+  if (list?.id === "events-pane") {
+    const before = buttonsOf(list);
+    return () => nextButton(list, focus.id, before);
+  }
+  return draw.rememberBlock(focus) ?? (() => focus.isConnected ? focus : document.getElementById(focus.id));
+}
+
+/** A refresh can replace a control, remove just its line or hide its whole list. */
+function rememberPlace() {
+  const focus = onSessions() ? null : document.activeElement;
+  const list = listOf(focus);
+  const control = focus && rememberControl(focus, list);
+  const seen = following(list !== null && focus === list);
+  const y = scrollY;
+  return () => {
+    if (focus === null) toRow(tabStop(selection, ids), seen);
+    else if (focus === document.body) focusPage();
+    else if (!refocus(control?.()) && !refocus(list?.querySelector("summary"))) {
+      if (pane.hidden) focusPage();
+      else focusFilter(seen);
+    }
+    scrollTo(scrollX, y);
+    if (seen && (document.activeElement === draw.row(null) || !inView(document.activeElement === list))) intoView();
+  };
 }
 
 /** @param {boolean} [paneFocused] */
@@ -283,7 +322,8 @@ function inView(paneFocused = false) {
   return paneFocused ? bottom > 0 && top < innerHeight : top > -1 && bottom < innerHeight + 1;
 }
 function intoView() {
-  document.activeElement?.scrollIntoView({ block: "nearest" });
+  if (document.activeElement === filter) pane.scrollIntoView();
+  else document.activeElement?.scrollIntoView({ block: "nearest" });
   if (document.activeElement === draw.row(null)) messageY = scrollY;
 }
 
@@ -300,11 +340,11 @@ let led = null;
 function opensOnKey(key, name) {
   const details = /** @type {HTMLDetailsElement} */ (element(`${name}-details`));
   const pane = element(`${name}-pane`);
-  /** @type {{ focus: Element | null, y: number, seen: boolean } | null} */
-  let opened = null;
+  /** @type {(() => void) | null} */
+  let back = null;
   // Whoever closes it by hand stays where they are.
   details.addEventListener("toggle", () => {
-    if (!details.open) opened = null;
+    if (!details.open) back = null;
   });
   document.addEventListener("keydown", (event) => {
     // Closing one pane can give the focus back to another, for which the
@@ -319,7 +359,7 @@ function opensOnKey(key, name) {
       return;
     }
     if (!details.open) {
-      opened = { focus: onSessions() ? null : document.activeElement, y: scrollY, seen: following() };
+      back = rememberPlace();
       details.open = true;
       render();
       element(`${name}-head`).focus({ preventScroll: true });
@@ -330,18 +370,13 @@ function opensOnKey(key, name) {
     // and from there Escape to the session.
     const line = led !== null && led.row === rowOf(document.activeElement) ? document.getElementById(led.line) : null;
     if (line !== null && pane.contains(line)) {
-      opened = { focus: null, y: scrollY, seen: inView() };
+      back = rememberPlace();
       line.focus();
       return;
     }
     // Whoever went on from it to another place stays there.
-    const before = reading ? opened : null;
     details.open = false;
-    if (before === null) return;
-    if (before.focus === null) toRow(tabStop(selection, ids), before.seen);
-    else focusAgain(before.focus);
-    scrollTo(scrollX, before.y);
-    if (before.seen) intoView();
+    if (reading) back?.();
   });
 }
 opensOnKey("?", "help");
