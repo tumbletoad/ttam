@@ -15,10 +15,10 @@
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ No Claude, Codex, Antigravity, Cursor or Grok session found.                                   │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ RESOURCES · 2 more ────────────────────────────────────────────────────────────────────────────╮ 
- │  CPU↓    MEM   PID  PROCESS                                                                    │ 
- │  0.0%   260M  7802  helper · Codex app server · VS Code · no loaded threads                    │ 
- │  0.0%   188M  4420  helper · Claude CLI · no prompt seen, sdk-cli session                      │ 
- │  0.0%    96M  4410  helper · Claude CLI · no session registration                              │ 
- ╰────────────────────────────────────────────────────────────────────────────── R all resources ─╯ 
+ ╭ RESOURCES · 0 hosts, 5 helpers · CPU 0.0% · MEM 620M ──────────────────────────────────────────╮ 
+ │   CPU↓        CPU SHARE    MEM   PID  PROVIDER  PROCESS                                        │ 
+ │   0.0%                —   260M  7802  Codex     helper · Codex app server · VS Code · no loa…  │ 
+ │   0.0%                —   188M  4420  Claude    helper · Claude CLI · no prompt seen, sdk-cl…  │ 
+ │   0.0%                —    96M  4410  Claude    helper · Claude CLI · no session registration  │ 
+ ╰ R focus ────────────────────────────────────────────────────────────────────────── 1–3 of 5 ↓ ─╯ 
    q  quit   /  filter   p e r h c  panes   E  events   s  settings   ?  help                    ✓  

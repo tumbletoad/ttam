@@ -296,8 +296,8 @@ fn panes_and_layout_default_to_the_plan() {
         layout.priority.map(Pane::name),
         [
             "agents",
-            "plan",
             "resources",
+            "plan",
             "events",
             "details",
             "helpers",

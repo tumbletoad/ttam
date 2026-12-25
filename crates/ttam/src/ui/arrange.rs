@@ -33,27 +33,46 @@ pub(super) struct Arrangement {
 }
 
 impl Room<'_> {
-    /// AGENTS always shows, at least at its smallest. Then each pane in
-    /// priority order takes the largest size that fits beside the panes that
-    /// outrank it, so a pane only ever gives way to a higher one.
-    pub(super) fn sizes(&self) -> Sizes {
-        let agents = Pane::Agents as usize;
+    /// Reserve a usable minimum for each pane first. Then give the remaining
+    /// rows to panes in priority order, charging shared rows only once.
+    pub(super) fn sizes(&self, focus_resources: bool) -> Sizes {
         let mut sizes: Sizes = [None; Pane::ALL.len()];
+        let agents = Pane::Agents as usize;
+        let resources = Pane::Resources as usize;
         sizes[agents] = self.ranges[agents].map(|(least, _)| least);
-        for pane in self.layout.priority.map(|pane| pane as usize) {
-            let Some((least, full)) = self.ranges[pane] else {
-                continue;
-            };
-            let over = |size| {
-                let mut trial = sizes;
-                trial[pane] = Some(size);
-                total(&self.slots(&trial)).saturating_sub(self.size.height)
-            };
-            if let Some(size) = largest(least, full, over) {
-                sizes[pane] = Some(size);
+        if focus_resources && let Some((least, full)) = self.ranges[resources] {
+            self.grow(&mut sizes, resources, least, full);
+        }
+        let priority = self.layout.priority.map(|pane| pane as usize);
+        for pane in priority {
+            if sizes[pane].is_none()
+                && let Some((least, full)) = self.ranges[pane]
+            {
+                // Reserve up to three process rows together with the graph headings.
+                let wanted = if pane == resources { full } else { least };
+                self.grow(&mut sizes, pane, least, wanted);
+            }
+        }
+        for pane in priority {
+            if let (Some(least), Some((_, full))) = (sizes[pane], self.ranges[pane]) {
+                self.grow(&mut sizes, pane, least, full);
             }
         }
         sizes
+    }
+
+    fn grow(&self, sizes: &mut Sizes, pane: usize, least: u16, full: u16) {
+        if sizes[pane] == Some(full) {
+            return;
+        }
+        let over = |size| {
+            let mut trial = *sizes;
+            trial[pane] = Some(size);
+            total(&self.slots(&trial)).saturating_sub(self.size.height)
+        };
+        if let Some(size) = largest(least, full, over) {
+            sizes[pane] = Some(size);
+        }
     }
 
     /// The panes `sizes` admits, in configured order. Adjacent EVENTS, RESOURCES, HELPERS
@@ -212,24 +231,31 @@ pub(super) enum CardKind {
 pub(super) struct CardRow {
     pub(super) columns: Vec<Vec<CardKind>>,
     pub(super) height: u16,
-    /// The EVENTS column, which gets three parts of the width where every
-    /// other column gets two.
-    pub(super) wide: Option<usize>,
 }
 
 impl CardRow {
+    /// Resource graphs need more space than prose. When RESOURCES is
+    /// absent, keep the wider column for EVENTS.
+    pub(super) fn weights(&self) -> Vec<u16> {
+        let resources = self
+            .columns
+            .iter()
+            .any(|c| matches!(c[..], [CardKind::Resources(_)]));
+        self.columns
+            .iter()
+            .map(|column| match column[..] {
+                [CardKind::Resources(_)] => 5,
+                [CardKind::Events(_)] => 3,
+                _ if resources && self.columns.len() == 2 => 3,
+                _ => 2,
+            })
+            .collect()
+    }
+
     fn new(view: &View<'_>, columns: Vec<Vec<CardKind>>) -> Self {
-        let wide = if columns.len() > 1 {
-            columns
-                .iter()
-                .position(|column| matches!(column[..], [CardKind::Events(_)]))
-        } else {
-            None
-        };
         Self {
             height: row_height(view, &columns),
             columns,
-            wide,
         }
     }
 }

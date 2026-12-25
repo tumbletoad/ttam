@@ -83,6 +83,28 @@ impl Concurrent {
         self.peaks.iter().copied().max().unwrap_or(0)
     }
 
+    /// Sixteen levels over two cells, with a baseline only on the lower row.
+    pub(super) fn stacked(&self, upper: bool, t: Theme) -> impl Iterator<Item = Seg> {
+        let peak = self.peak().max(1);
+        let steps = SPARK.len();
+        self.peaks.iter().map(move |&count| {
+            // Even without colour, one active session must differ from zero.
+            let height = if count == 0 {
+                1
+            } else {
+                (count * 2 * steps / peak).max(2)
+            };
+            let level = if upper {
+                height.saturating_sub(steps)
+            } else {
+                height.min(steps)
+            };
+            let glyph = if level == 0 { ' ' } else { SPARK[level - 1] };
+            let role = if count == 0 { Role::Track } else { Role::Green };
+            seg(glyph.to_string(), t.s(role))
+        })
+    }
+
     /// One peak per cell of the strip, or the largest in a group of minutes.
     pub(super) fn bars(&self, group: usize, color: Role, t: Theme) -> impl Iterator<Item = Seg> {
         let peak = self.peak();
@@ -97,4 +119,17 @@ impl Concurrent {
             seg(SPARK[level].to_string(), t.s(role))
         })
     }
+}
+
+#[test]
+fn a_single_worker_stands_above_the_baseline_even_at_a_high_peak() {
+    let t = Theme::new(super::theme::Palette::Mono);
+    let chart = Concurrent {
+        peaks: vec![0, 1, 16, 32],
+        any: 0,
+        together: 0,
+    };
+    let row = |upper| chart.stacked(upper, t).map(|s| s.text).collect::<String>();
+    assert_eq!(row(true), "   █");
+    assert_eq!(row(false), "▁▂██");
 }

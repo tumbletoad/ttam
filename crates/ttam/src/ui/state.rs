@@ -41,6 +41,13 @@ pub(super) enum Panel {
 }
 
 impl Panel {
+    pub(super) fn resource_order(self) -> Option<resources::Order> {
+        match self {
+            Self::Resources(order) => Some(order),
+            _ => None,
+        }
+    }
+
     /// A panel's own key closes it. EVENTS and PAUSES are two pages of one
     /// panel: `E` closes either, and `W` goes from EVENTS to PAUSES.
     fn closes_on(self, key: char) -> bool {
@@ -269,8 +276,17 @@ impl UiState {
         Self::with_layout(LayoutSettings::default())
     }
 
+    #[cfg(test)]
+    pub(super) fn without_timeline() -> Self {
+        Self {
+            timeline: false,
+            ..Self::new()
+        }
+    }
+
     pub(super) fn with_layout(layout: LayoutSettings) -> Self {
         Self {
+            timeline: true,
             shown: layout.panes,
             layout,
             visible: Visible {
@@ -902,7 +918,7 @@ impl UiState {
             Panel::Events => self.events.step(&view(), size, step, demo),
             Panel::Pauses => self.pauses.step(&view(), size, step, demo),
             Panel::Projects(order) => self.projects.step(&view(), size, order, step),
-            Panel::Resources(order) => self.resources.step(&view(), size, order, step),
+            Panel::Resources(order) => self.resources.step(&view(), order, step),
             Panel::Details => {
                 self.panel_scroll.push(step);
                 self.details.queued_at = size;

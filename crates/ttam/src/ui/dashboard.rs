@@ -104,7 +104,9 @@ pub(super) fn draw(
         state.placed = None;
         if state.settings.open {
             settings_action = settings::draw_settings(buf, body, state, ctx);
-        } else if state.panel != Panel::None {
+        } else if compact && state.panel.resource_order().is_some() {
+            resources::draw_card(buf, body, &view, state, ctx);
+        } else if state.panel != Panel::None && state.panel.resource_order().is_none() {
             draw_panel(buf, body, &view, state, ctx, at_ms, compact);
         } else if compact {
             // No panes here, and a selection here is the whole point:
@@ -297,32 +299,49 @@ fn draw_dashboard(
     let details_full = details.as_ref().map_or(0, |card| card.height() as u16 + 2);
     let rows = view.rows.len() as u16;
     let header = if state.timeline { 6 } else { 4 };
-    let processes = (s.resources.len() + s.helpers.len()).min(5) as u16;
+    let focus = state.panel.resource_order().is_some();
+    let processes = if focus {
+        state.resources.row_count(view).clamp(1, body.height.into()) as u16
+    } else {
+        (s.resources.len() + s.helpers.len()).clamp(1, 3) as u16
+    };
+    let agent_rows = if !focus && state.layout.priority[0] == Pane::Agents {
+        ((u32::from(body.height) * 2 / 5) as u16).max(6)
+    } else {
+        6
+    };
+    let agent_limit = if focus {
+        body.height.saturating_sub(4)
+    } else {
+        body.height
+    };
     let events = s.events.len().clamp(1, EVENTS_DEFAULT) as u16;
     // A pane with nothing to show takes no room.
     let ranges = Pane::ALL.map(|pane| match pane {
         Pane::Plan => plan.as_ref().map(|_| (plan_height, plan_height)),
-        Pane::Agents if view.agent_rows > 0 => {
-            Some(((header + rows.min(6)).min(body.height), header + rows))
-        }
+        Pane::Agents if view.agent_rows > 0 => Some((
+            (header + rows.min(agent_rows)).min(agent_limit),
+            header + rows,
+        )),
         Pane::Agents => Some((5, 5)),
         Pane::Details => details
             .is_some()
             .then_some((details_full.min(4), details_full)),
-        Pane::Resources => (shown.resources && processes > 0).then_some((1, processes)),
+        Pane::Resources => (focus
+            || (shown.resources && (!s.resources.is_empty() || !s.helpers.is_empty())))
+        .then_some((1, processes)),
         Pane::Events => shown.events.then_some((1, events)),
         Pane::Helpers => (shown.helpers && !s.helpers.is_empty()).then_some((0, 0)),
         Pane::Coverage => shown.coverage.then_some((0, 0)),
     });
-    let layout = state.layout.clone();
     let room = Room {
         view,
-        layout: &layout,
+        layout: &state.layout,
         size: body.as_size(),
         ranges,
         timeline: state.timeline,
     };
-    let sizes = room.sizes();
+    let sizes = room.sizes(focus);
     state.placed = Some(sizes.map(|size| size.is_some()));
     if let Some(pane) = fit_check
         && sizes[pane as usize].is_none()
@@ -374,30 +393,21 @@ fn draw_card_row(
     rect: Rect,
     row: &CardRow,
     view: &View<'_>,
-    state: &UiState,
+    state: &mut UiState,
     ctx: &ViewContext,
     at_ms: u64,
 ) {
     let count = row.columns.len() as u16;
     let gap = 1;
     let free = rect.width.saturating_sub(gap * count.saturating_sub(1));
-    // EVENTS takes three parts and every other column two: 60/40 next to one
-    // column, about 43/29/29 in three.
-    let parts = if row.wide.is_some() {
-        2 * count + 1
-    } else {
-        count
-    };
+    let weights = row.weights();
+    let parts: u16 = weights.iter().sum();
     let mut cx = rect.x;
     for (index, column) in row.columns.iter().enumerate() {
         let cw = if index + 1 == row.columns.len() {
             (rect.x + rect.width).saturating_sub(cx)
-        } else if row.wide == Some(index) {
-            free * 3 / parts
-        } else if row.wide.is_some() {
-            free * 2 / parts
         } else {
-            free / parts
+            (u32::from(free) * u32::from(weights[index]) / u32::from(parts)) as u16
         };
         let mut cy = rect.y;
         for (n, &kind) in column.iter().enumerate() {

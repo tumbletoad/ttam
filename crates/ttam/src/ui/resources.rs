@@ -3,11 +3,8 @@
 
 use super::{
     ViewContext,
-    dashboard::{card_block, card_inner, card_title},
-    panels::{
-        Picker, ScrollTitle, draw_scroll_panel, mark_picked, panel_area, panel_table_width,
-        scroll_area,
-    },
+    dashboard::card_title,
+    panels::{Picker, ScrollTitle, draw_scroll_panel, mark_picked, panel_table_width, scroll_area},
     plain::lasted,
     project::Folders,
     state::{Scroll, UiState},
@@ -21,9 +18,8 @@ use super::{
 };
 use ratatui::{
     buffer::Buffer,
-    layout::{Rect, Size},
+    layout::Rect,
     text::{Line, Span},
-    widgets::Widget,
 };
 use std::{cmp::Ordering, collections::HashMap};
 use ttam_core::model::{Agent, Helper, ProcessKey, Provider, ResourceUsage, Snapshot};
@@ -297,13 +293,7 @@ struct Table {
 }
 
 impl Table {
-    fn new(
-        rows: &[Process<'_>],
-        order: Order,
-        width: usize,
-        ctx: &ViewContext,
-        dashboard: bool,
-    ) -> Self {
+    fn new(rows: &[Process<'_>], order: Order, width: usize, ctx: &ViewContext) -> Self {
         let total: Option<f64> = rows.iter().map(|p| order.amount(p)).sum();
         let total = total.filter(|&sum| sum > 0.0);
         // A rate just below 100 can round to "100.0%", wider than "125%".
@@ -326,31 +316,6 @@ impl Table {
         for agent in rows.iter().filter_map(Process::agent) {
             folders.add(agent, ctx);
         }
-        if dashboard {
-            let gap = if width >= cpu + memory + pid + 20 {
-                2
-            } else {
-                1
-            };
-            let mut columns = vec![
-                (Column::Metric(Order::Cpu), cpu),
-                (Column::Metric(Order::Memory), memory),
-            ];
-            let mut name = width.saturating_sub(cpu + memory + gap * 2);
-            if name >= pid + gap + 10 {
-                columns.push((Column::Pid, pid));
-                name -= pid + gap;
-            }
-            columns.push((Column::Name, name));
-            return Self {
-                order,
-                total,
-                scale: 1.0,
-                gap,
-                columns,
-                folders,
-            };
-        }
         let app = rows
             .iter()
             .filter_map(Process::provider)
@@ -369,26 +334,31 @@ impl Table {
         let mut gaps = 2;
         let mut free = width.saturating_sub(cpu + memory + gaps);
         let mut fits = true;
-        let mut take = |cells, name_min| {
-            fits &= free >= cells + 1 + name_min;
+        let mut take = |cells, name_min, gap: bool| {
+            let gap = usize::from(gap);
+            fits &= free >= cells + gap + name_min;
             if !fits {
                 return 0;
             }
-            free -= cells + 1;
-            gaps += 1;
+            free -= cells + gap;
+            gaps += gap;
             cells
         };
-        let pid = take(pid, 10);
-        // Keep the table still when one new process has no CPU rate yet.
-        let mut share = take(5, 9);
+        let pid = take(pid, 10, true);
         let hosts = rows.iter().any(|row| matches!(row.source, Source::Host(_)));
-        let peak = if hosts { take(8, 10) } else { 0 };
+        let mut share = take(5, 9, true);
+        let recent = if hosts { take(READINGS, 10, true) } else { 0 };
+        let peak = if hosts { take(9, 12, true) } else { 0 };
+        // Reserve the share bar before spending space on secondary labels.
+        if share > 0 {
+            share += take(4, 15, false);
+            share += take(2, 17, false);
+        }
         let name_min = 17;
-        let recent = if hosts { take(READINGS, name_min) } else { 0 };
-        let app = take(app, name_min);
+        let app = take(app, name_min, true);
         // The names that this column would cut say more than it does, so
         // beside it neither wider gaps nor SHARE's bar cut them either.
-        let agents = if hosts { take(AGENTS, 21) } else { 0 };
+        let agents = if hosts { take(AGENTS, 21, true) } else { 0 };
         let name_min = if agents > 0 { 21 } else { name_min };
         // Widen gaps only after the last column arrives. Otherwise every
         // added column can pull the previous ones back to the left.
@@ -400,7 +370,7 @@ impl Table {
             1
         };
         if gap == 2 && free >= name_min + 6 {
-            let extra = (free - name_min).min(10);
+            let extra = (free - name_min).min(4);
             share += extra;
             free -= extra;
         }
@@ -576,7 +546,7 @@ pub(super) fn whole(view: &View<'_>, order: Order, ctx: &ViewContext) -> Whole {
     const WIDTH: usize = 1_000;
     let mut rows = processes(view);
     let sums = sums(&rows, view.s, WIDTH, ctx.theme);
-    let table = Table::new(&rows, order, WIDTH, ctx, false);
+    let table = Table::new(&rows, order, WIDTH, ctx);
     rank(&mut rows, order);
     let cells = |p: &Process<'_>| {
         let cell = |&(col, width): &(Column, usize)| table.cell(p, col, width, ctx);
@@ -623,6 +593,16 @@ impl Cursor {
         Some(key)
     }
 
+    pub(super) fn row_count(&self, view: &View<'_>) -> usize {
+        let count = view.s.resources.len() + view.s.helpers.len();
+        if self.inside()
+            && let Some(key) = self.host(view)
+        {
+            return count.max(view.s.agents.iter().filter(|a| a.owner == key).count());
+        }
+        count
+    }
+
     fn open_host<'a>(&self, view: &View<'a>) -> Option<(&'a ResourceUsage, Vec<Member<'a>>)> {
         self.agents.as_ref()?;
         let key = self.picked?;
@@ -664,13 +644,13 @@ impl Cursor {
         rows.iter().position(|row| row.key == key)
     }
 
-    pub(super) fn step(&mut self, view: &View<'_>, size: Option<Size>, order: Order, step: Scroll) {
+    pub(super) fn step(&mut self, view: &View<'_>, order: Order, step: Scroll) {
         if self.inside() {
             if let Some((_, rows)) = self.open_host(view)
                 && let Some(agents) = &mut self.agents
             {
                 let picked = agents.locate(&rows);
-                let next = agents.page.step(view, size, 1, rows.len(), picked, step);
+                let next = agents.page.step_visible(rows.len(), picked, step);
                 agents.picked = Some(rows[next].agent.id.clone());
             } else {
                 self.back();
@@ -684,7 +664,7 @@ impl Cursor {
         }
         rank(&mut rows, order);
         let picked = self.locate(&rows);
-        let next = self.page.step(view, size, 1, rows.len(), picked, step);
+        let next = self.page.step_visible(rows.len(), picked, step);
         self.picked = Some(rows[next].key);
     }
 }
@@ -774,7 +754,11 @@ impl Agents {
         let (area, win) = scroll_area(
             buf,
             rect,
-            ScrollTitle::WithHints(title),
+            ScrollTitle::Resources {
+                title,
+                focused: true,
+                show_key: false,
+            },
             &[header],
             rows.len(),
             |n, h| self.page.window(n, h, picked),
@@ -814,53 +798,18 @@ pub(super) fn draw_card(
     buf: &mut Buffer,
     rect: Rect,
     view: &View<'_>,
-    state: &UiState,
-    ctx: &ViewContext,
-) {
-    let area = card_inner(rect);
-    let width = usize::from(area.width);
-    let t = ctx.theme;
-    let mut rows = processes(view);
-    let count = usize::from(area.height.saturating_sub(1)).min(rows.len());
-    let more = (count < rows.len()).then(|| format!("{} more", rows.len() - count));
-    let title = card_title(t, "RESOURCES", more);
-    card_block(t, title, Role::Track)
-        .title_bottom(state.pane_key(t, "R", "resources", rect.width))
-        .render(rect, buf);
-    if count == 0 {
-        return;
-    }
-    let table = Table::new(&rows, Order::Cpu, width, ctx, true);
-    rank(&mut rows, Order::Cpu);
-    put_line(buf, area.x, area.y, width, &table.line(None, ctx));
-    for (i, row) in rows.iter().take(count).enumerate() {
-        put_line(
-            buf,
-            area.x,
-            area.y + 1 + i as u16,
-            width,
-            &table.line(Some(row), ctx),
-        );
-    }
-}
-
-pub(super) fn draw(
-    buf: &mut Buffer,
-    body: Rect,
-    view: &View<'_>,
-    order: Order,
     state: &mut UiState,
     ctx: &ViewContext,
-    compact: bool,
 ) {
     let t = ctx.theme;
-    let host = state.resources.open_host(view);
-    let lines = host.as_ref().map_or_else(
-        || view.s.resources.len() + view.s.helpers.len(),
-        |(_, rows)| rows.len(),
-    );
-    let rect = panel_area(buf, body, view, state, ctx, compact, lines + 1, false);
+    let focus = state.panel.resource_order();
+    let order = focus.unwrap_or(Order::Cpu);
+    let show_key = state.on_dashboard();
     let cursor = &mut state.resources;
+    if focus.is_none() {
+        *cursor = Cursor::default();
+    }
+    let host = cursor.open_host(view);
     if let (Some((usage, rows)), Some(agents)) = (host, &mut cursor.agents) {
         return agents.draw(buf, rect, &rows, usage, ctx);
     }
@@ -878,14 +827,18 @@ pub(super) fn draw(
         draw_scroll_panel(
             buf,
             rect,
-            ScrollTitle::WithHints(card_title(t, "RESOURCES", None)),
+            ScrollTitle::Resources {
+                title: card_title(t, "RESOURCES", None),
+                focused: true,
+                show_key: false,
+            },
             &[Line::styled(empty, t.s(Role::Dim))],
             &mut state.panel_scroll,
             t,
         );
         return;
     }
-    let table = Table::new(&rows, order, width, ctx, false);
+    let table = Table::new(&rows, order, width, ctx);
     let mut title = card_title(t, "RESOURCES", None);
     // A short window puts the page number on this line. Reserve the
     // longest page even at the top so scrolling keeps the same totals.
@@ -898,7 +851,7 @@ pub(super) fn draw(
     } else {
         sums(&rows, s, room, t)
     };
-    if sums.is_empty() {
+    if focus.is_some() && sums.is_empty() {
         title.push(seg(
             if width < 24 { " Tab" } else { " · Tab" },
             t.s(Role::Dim),
@@ -914,7 +867,11 @@ pub(super) fn draw(
     let (area, win) = scroll_area(
         buf,
         rect,
-        ScrollTitle::WithHints(title),
+        ScrollTitle::Resources {
+            title,
+            focused: focus.is_some(),
+            show_key,
+        },
         &[table.line(None, ctx)],
         rows.len(),
         |n, h| cursor.page.window(n, h, picked),

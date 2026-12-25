@@ -9,8 +9,8 @@
  │       Panes from top to bottom.                                            │ 
  │ ›   layout.priority                reordering                              │ 
  │       › 1  agents                                                          │ 
- │         2  plan                                                            │ 
- │         3  resources                                                       │ 
+ │         2  resources                                                       │ 
+ │         3  plan                                                            │ 
  │         4  events                                                          │ 
  │         5  details                                                         │ 
  │         6  helpers                                                         │ 

@@ -102,7 +102,7 @@ fn a_child_matches_its_own_surface_even_when_the_table_omits_a_repeated_tag() {
         }
     }
     for filter in ["endpoints cli", "endpoints tui"] {
-        let mut state = UiState::new();
+        let mut state = UiState::without_timeline();
         state.filter = filter.into();
         key(&mut state, &s, KeyCode::Home);
         let buf = render(&s, &mut state, 180, 40);
@@ -123,7 +123,7 @@ fn a_child_matches_its_own_surface_even_when_the_table_omits_a_repeated_tag() {
 #[test]
 fn a_matching_parent_and_child_are_both_selectable() {
     let s = demo();
-    let mut state = UiState::new();
+    let mut state = UiState::without_timeline();
     state.filter = "codex working".into();
     for (code, name) in [
         (KeyCode::Home, "API documentation"),
@@ -371,7 +371,7 @@ fn filter_script_keeps_ancestors_and_escape_clears_without_quitting() {
         key(&mut state, &s, KeyCode::Char(c));
     }
     key(&mut state, &s, KeyCode::Enter);
-    let t = text(&render(&s, &mut state, 100, 24));
+    let t = text(&render(&s, &mut state, 100, 40));
     assert!(t.contains("filter \"gpt\" · 6 of 17"), "{t}");
     assert!(
         t.split_once("STATE")
@@ -384,13 +384,13 @@ fn filter_script_keeps_ancestors_and_escape_clears_without_quitting() {
     );
     // A child match keeps its parent.
     state.filter = "Map endpoints".into();
-    let t = text(&render(&s, &mut state, 100, 24));
+    let t = text(&render(&s, &mut state, 100, 40));
     assert!(
         t.contains("API documentation") && t.contains("└─ explorer"),
         "{t}"
     );
     assert_eq!(key(&mut state, &s, KeyCode::Esc), InputResult::Changed);
     assert!(state.filter.is_empty());
-    let t = text(&render(&s, &mut state, 100, 24));
+    let t = text(&render(&s, &mut state, 100, 40));
     assert!(t.contains("ttam-ui"), "{t}");
 }

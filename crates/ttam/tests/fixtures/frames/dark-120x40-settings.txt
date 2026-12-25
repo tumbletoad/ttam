@@ -30,7 +30,7 @@
  │ LAYOUT                                                                                                             │ 
  │     layout.order                   plan, agents, details, events, resources, helpers, coverage                     │ 
  │       Panes from top to bottom.                                                                                    │ 
- │     layout.priority                agents, plan, resources, events, details, helpers, coverage                     │ 
+ │     layout.priority                agents, resources, plan, events, details, helpers, coverage                     │ 
  │       Panes kept longest first when the terminal is too short.                                                     │ 
  │     layout.two_columns_width       110                                                                             │ 
  │       Terminal columns from which EVENTS, RESOURCES, HELPERS and COVERAGE share a row in two columns, 40 to 1000.  │ 

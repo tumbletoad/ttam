@@ -9,40 +9,40 @@
  │                                                   │   credits 1,200                                   │                                                    │ 
  ╰───────────────────────────────────────────────────┴───────────────────────────────────────────────────┴──────────────────────────────────── U all details ─╯ 
  ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
- │ STATE           SURFACE      AGENT                     PROJECT               MODEL               CONTEXT                  LAST ACTIVITY       CPU          │ 
+ │ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k                              ▁▁▁███▄▁▄▄▄▁██▄▁▁▄▄▁▁▄▄▄██ ▁▄▄▄▁▄▄▄▄▄▁                           │ 
+ │ 1+ working 1h · 2+ at once 1h · peak 5                                                    ██████████████████████████▆███████████                           │ 
+ │ STATE           AGENT                        CONTEXT                  LAST ACTIVITY       60m                30m             now   WORKED   WAITED   WROTE │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
- │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                             │ 
- │ ○ idle          CLI          dev-72                    ~/Dev                 opus-5.5·high       ━━━━━  646k  65%          12h  Bash          ▁▁▁▁▁▁▁  0.0 │ 
- │ ‖ suspended     CLI          notes                     ~/notes               haiku-5.5·low       ━━━━━   12k   6%         2h00  Write             ▁▁▁  0.0 │ 
- │ ⠦ working 26m   T3 Code      ttam-ui                   ttam …/wide-layout    opus-5.5·high       ━━━━━  182k  18% +12k      3s  Edit          ▄▆█▆▅▄▅ 23.4 │ 
- │ … quiet                      ├─ general-purpose · C…                         opus-5.5·high       ━━━━━   41k   4%          18m  Bash                       │ 
- │ ⠼ working 10m                └─ Explore · Audit ren…                         opus-5.5·high       ━━━━━   64k   6% +3.1k     1s  Read                       │ 
- │ ⠏ working  4m                   └─ scout · scan fix…                         haiku-5.5·low       ━━━━━   18k   9% +900      1s  Grep                       │ 
- │ ◆ approve 12m   SDK          sdk-docs-6f               reference main        sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright…   ▁▂▂▂▂▁▂  2.1 │ 
- │ ◆ answer  28m   CLI          dev-72                    ~/Dev                 opus-5.5·high       ↳ shared 3812               —                     ▁▁  0.1 │ 
- │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                               host 7700 · 3 threads     ▁▁▂▁▁  1.2 │ 
- │ ? unknown       app-server   Old migration plan        api docs/openapi      gpt-6.1-sol·high              —                1d                ↳ 7700       │ 
- │›○ idle          CLI          Debug Bluetooth pairing   firmware …/pairing…   gpt-6.1-sol·xhigh   ━━━━━   50k  12% +5.1k   3h57  shell         ↳ 7700       │ 
- │ ⠹ working  9m   T3 Code      API documentation         api docs/openapi      gpt-6.1-sol·high    ━━━━━  121k  30% +8.7k     2s  edit          ▂▂▄▂▃▃▃  6.8 │ 
- │ ⠦ working  5m                └─ explorer · Map endp…                         gpt-6.1-sol·med     ━━━━━   33k   8%           4s  shell                      │ 
- │ ❯ shell    3m   exec         Release checklist         release release/1.4   gpt-6.1-sol·med     ━━━━━  372k  93%           1s  shell         ↳ 7700       │ 
- │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                                             │ 
- │ ✗ failed        CLI          Garden planner            garden main           gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  usage limit       ▁▁▁  0.4 │ 
- │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                                                             │ 
- │ ○ idle          CLI          Fix the flaky upload t…   uploader …/flaky-u…   gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command      ▁▁▁▁  0.0 │ 
- │ ⠸ working  4m   T3 Code      Port the tile cache to…   atlas rust-tile-ca…   gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command    ▁▂▃▂▃▂  4.6 │ 
- │ ⠧ working  3m                └─ Reviewer · Review t…                         gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · P projects ─╯ 
+ │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                       1h10      50m     19k │ 
+ │ ○ idle          dev-72                       ━━━━━  646k  65%          12h  Bash          ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
+ │ ‖ suspended     notes                        ━━━━━   12k   6%         2h00  Write         ║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║        0        0       0 │ 
+ │ ⠦ working 26m   ttam-ui                      ━━━━━  182k  18% +12k      3s  Edit          ▆▆▆▆▆◆◆◆▆▆▁▁▆▆▆▆▆▆◆◆◆◆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆      46m      10m     16k │ 
+ │ … quiet         ├─ general-purpose · Chec…   ━━━━━   41k   4%          18m  Bash                                ▆▆▆▆▆……………………………       7m        0       — │ 
+ │ ⠼ working 10m   └─ Explore · Audit render…   ━━━━━   64k   6% +3.1k     1s  Read                                         ▆▆▆▆▆▆▆      10m        0    4.0k │ 
+ │ ⠏ working  4m      └─ scout · scan fixtur…   ━━━━━   18k   9% +900      1s  Grep                                             ▆▆▆       4m        0     900 │ 
+ │ ◆ approve 12m   sdk-docs-6f                  ━━━━━  185k  18% +2.2k    12m  playwright…            ▆▆▆▆▁▆▆▆▆▆▁▁▁▁▆▆▁▁▆▆▆◆◆◆◆◆◆◆◆      22m      12m    2.2k │ 
+ │ ◆ answer  28m   dev-72                       ↳ shared 3812               —                                   ▆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆       2m      28m       — │ 
+ │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                    host 7700 · 3 threads      43m        ?    8.7k │ 
+ │ ? unknown       Old migration plan                     —                1d                ??????????????????????????????????????        ?        ?       — │ 
+ │›○ idle          Debug Bluetooth pairing      ━━━━━   50k  12% +5.1k   3h57  shell         ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
+ │ ⠹ working  9m   API documentation            ━━━━━  121k  30% +8.7k     2s  edit          ▁▆▆▆▆▆▆▆▆▁▁▆▆▆▁▁▁▁▆▆▆▆▆▁▁▆▆▆▁▁▁▁▆▆▆▆▆▆      39m        0    8.7k │ 
+ │ ⠦ working  5m   └─ explorer · Map endpoin…   ━━━━━   33k   8%           4s  shell                                           ▆▆▆▆       5m        0       — │ 
+ │ ❯ shell    3m   Release checklist            ━━━━━  372k  93%           1s  shell                                          ▆▆▆❯❯       4m        0       — │ 
+ │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                        10m        0       — │ 
+ │ ✗ failed        Garden planner               ╌╌╌╌╌   80k    ?          50m  usage limit   ▆▆▆▆▆▆✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗      10m        0       — │ 
+ │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                                       1h15        0    8.1k │ 
+ │ ○ idle          Fix the flaky upload test    ╌╌╌╌╌   58k    ? +2.6k     6m  run_command   ▆▁▁▆▆▆▁▆▆▆▆▁▁▆▆▆▆▁▁▁▆▆▁▆▆▁▁▁▆▆▆▆▆▆▁▁▁▁      37m        0    2.6k │ 
+ │ ⠸ working  4m   Port the tile cache to Ru…   ╌╌╌╌╌   96k    ? +4.3k    12s  run_command   ▁▁▁▁▆▆▆▆▆▆▁▁▆▆▆▁▁▆▆▆▆▆▆▆▆▁▁▁▆▆▆▆▆▁▁▆▆▆      38m        0    5.5k │ 
+ │ ⠧ working  3m   └─ Reviewer · Review the…    ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                                       ▆▆       3m        0    1.2k │ 
+ ╰ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ───────────────────────────── t hide timeline ─╯ 
  ╭ DETAILS · Debug Bluetooth pairing ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                             ACTIVITY                                             RESOURCES AND USAGE                              │ 
  │ liveness  verified · exact live process identity     state     idle for 3h57                              cpu/mem   host 7700 · 1.2% · 340M · counted onc… │ 
  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
- ╭ RESOURCES · 10 more ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │  CPU↓    MEM    PID  PROCESS                                                                                                                               │ 
- │ 23.4%   412M  41230  ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout                                                                               │ 
- │  6.8%   220M   7801  API documentation · T3 Code · ~/Dev/api docs/openapi                                                                                  │ 
- │  4.6%   270M   8810  Port the tile cache to Rust · T3 Code · ~/Projects/atlas rust-tile-cache                                                              │ 
- │  2.1%   290M   5520  sdk-docs-6f · SDK · ~/Dev/Bookstore/docs/sdk/reference main                                                                           │ 
- │  1.2%   340M   7700  3 threads · shared host                                                                                                               │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── R all resources ─╯ 
+ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G · agents idle over 1h: 1 host, 380M ───────────────────────────────────────────────────────────╮ 
+ │   CPU↓        CPU SHARE    MEM    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                                                       │ 
+ │  23.4%  ━━━━━━━━━━  61%   412M  ▂▂▃▆▅▄▆█▆▅▄▅      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout       │ 
+ │   6.8%  ━━━━━━━━━━  18%   220M       ▁▂▃▂▂▂▂       9.0%   7801  ⠹ working   9m  Codex        API documentation · T3 Code · ~/Dev/api docs/openapi          │ 
+ │   4.6%  ━━━━━━━━━━  12%   270M        ▁▂▂▂▂▂       6.2%   8810  ⠹ working   4m  Antigravity  Port the tile cache to Rust · T3 Code · atlas rust-tile-cac…  │ 
+ ╰ R focus ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 1–3 of 15 ↓ ─╯ 
    q  quit   ↑↓  select   w  waiting   /  filter   Esc  clear   Enter  open   x  check kill   p e r h c  panes   E  events   s  settings   ?  help    C 2 gaps  

@@ -227,9 +227,9 @@ Missing data is unavailable, never zero.
 
 ### Timeline
 
-`t` adds the last hour to the session table: a strip for each row, how long the row worked, how long
-it waited for you and what it wrote. The table leaves out columns to make room, and a second `t`
-brings them back. On the browser page the timeline is a pane of its own.
+The session table starts with the timeline on. Each row shows the last hour of activity, time
+spent working and waiting for you, and output written. Press `t` to hide the timeline and make
+room for more columns. On the browser page the timeline is a pane of its own.
 
 - **The strip** has the state that took most of each part. It begins where TTAM first saw the row,
   or where the provider dates the state it then had, and is blank before that. `?` counts as neither
@@ -250,7 +250,8 @@ brings them back. On the browser page the timeline is a pane of its own.
   there is room, each group heading gives the totals for that home. Two sessions that work for the
   same half hour make an hour of work. When sessions overlap, a separate row shows clock time.
   `1+ working` counts time with at least one session at work and `2+ at once` counts time with at
-  least two. `peak` is the most at once, and a bar shows it for each part of the hour.
+  least two. `peak` is the most at once, and a bar shows it for each part of the hour. The bars
+  use both summary lines when they fit beside the totals.
 
 TTAM keeps the hour in memory, so it begins anew with TTAM. A session that ends takes its row along,
 until the same process opens it again; [pauses](#pauses) and [projects](#projects) still count it.
@@ -264,20 +265,20 @@ errors apart.
 
 ### Lists
 
-Four keys open a list over the panes: `E` all [events](#events), `W` the last hour's
-[pauses](#pauses), `R` the [hosts and helpers](#resources) and `P` the last hour's
-[projects](#projects). They work alike:
+`E` opens all [events](#events), `W` the last hour’s [pauses](#pauses) and `P` its
+[projects](#projects). `R` moves the cursor into [RESOURCES](#resources) on the dashboard.
+All four lists use the same navigation keys.
 
 - `↑` and `↓` pick a line. It stays picked while the list changes, until it leaves the list. A
   pause, or a session of a project, is also let go when that session ends or comes back. For an
   event or a pause AGENTS highlights the session, where the table fits above the list.
-- Enter selects the line's session in AGENTS and closes the list. For a host or a project it first
+- Enter selects the line's session and returns to AGENTS. For a host or a project it first
   opens the sessions behind the line, and there Enter selects one. A session that has ended, or that
   the filter leaves out, cannot be selected.
 - Tab sorts PROJECTS and the list of processes in RESOURCES by the next column. `↓` marks that
   column, and SHARE is each line's part of its total. Between EVENTS and PAUSES, Tab goes from one
   to the other.
-- Esc goes back a step, and the list's own key closes it.
+- Esc goes back a step, and the list's own key returns to AGENTS.
 
 ### Pauses
 
@@ -313,10 +314,14 @@ Models appear when every line fits with them at your chosen spacing.
 
 ### Resources
 
-The dashboard shows the busiest processes by CPU when there is room. Press `r` to hide or show
-RESOURCES and `R` to open the full list. Both include hosts and helpers regardless of the AGENTS
-filter. A shared host appears once with its thread count. On narrow screens `h` marks a helper.
-In the full list, Tab switches between CPU and resident memory.
+RESOURCES ranks hosts and helpers by CPU, regardless of the AGENTS filter. A shared host
+appears once with its thread count. On narrow screens `h` marks a helper. Press `r` to hide
+or show the pane.
+
+Press `R` to focus the pane, even when it is hidden. Tab switches between CPU and resident
+memory. Use the arrow keys or PgUp and PgDn to browse the processes. Enter shows a host’s
+sessions in the same pane. Esc goes back. Press `R` again to return to AGENTS and restore
+the previous layout.
 
 - AGENTS, in a window with room for it, is what the agents of a host do now: `waiting` where one of
   them waits for you, else what the busiest does, so `idle` means that all of them are. Its time
@@ -345,12 +350,16 @@ those it saw longest ago. AGENTS says what the project's agents do now, as in
 
 ### Layout
 
-The session table always shows. Up to 40 columns or 12 lines it fills the window without a
-border. The other panes take room in the order of `layout.priority`: by default the table, PLAN,
-RESOURCES, EVENTS, DETAILS, HELPERS and COVERAGE. A pane that cannot fit at its smallest is left
-out. The table scrolls, RESOURCES and EVENTS show fewer rows and DETAILS is clipped. EVENTS,
-RESOURCES, HELPERS and COVERAGE share rows of cards, two columns from 110 terminal columns and
-three from 240. RESOURCES takes its own row if sharing would leave too little room for names.
+Up to 40 columns or 12 lines, one pane fills the space between the bars. Press `R` to switch
+focus between AGENTS and RESOURCES. In larger windows, AGENTS keeps space for its rows and the
+other panes fit in `layout.priority` order. The default order is AGENTS, RESOURCES, PLAN,
+EVENTS, DETAILS, HELPERS and COVERAGE. RESOURCES makes room for up to three processes before
+more panes join it. Press `R` to expand the list while keeping AGENTS in view. Press `R` again
+to restore the layout.
+
+Adjacent EVENTS, RESOURCES, HELPERS and COVERAGE panes can share a row, with two columns from
+110 terminal columns and three from 240. RESOURCES gets the widest column for its graphs.
+It takes its own row if sharing would leave too little room for names.
 
 Below 20 columns or five lines, TTAM shows a summary. After a resize, wait for the controls
 to reappear before typing. TTAM ignores edits read while the screen was being restored.
@@ -370,7 +379,7 @@ an open confirmation takes the key.
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `r` `h` `c` | show or hide PLAN, EVENTS, RESOURCES, HELPERS, COVERAGE for this run |
 | `E` | all [events](#events), newest first |
-| `R` | [hosts and helpers](#resources) by CPU or memory |
+| `R` | focus [RESOURCES](#resources) or return to AGENTS |
 | `P` | the last hour's [projects](#projects) |
 | `C` | the current stalled read, if any, then all coverage notes, gaps first |
 | `U` | usage details |
@@ -757,7 +766,7 @@ coverage = false
 
 [layout]
 order = ["plan", "agents", "details", "events", "resources", "helpers", "coverage"]      # top to bottom
-priority = ["agents", "plan", "resources", "events", "details", "helpers", "coverage"]   # kept longest first
+priority = ["agents", "resources", "plan", "events", "details", "helpers", "coverage"]   # kept longest first
 two_columns_width = 110      # terminal columns from which cards share a row in two columns
 three_columns_width = 240    # and in three
 stack_helpers_coverage = true

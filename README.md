@@ -17,28 +17,28 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
 ```text
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00
  ╭ AGENTS ───────────────────────────────────────────────────────────────────────────── W pauses ─╮
- │ STATE           AGENT                               CONTEXT                  LAST ACTIVITY     │
+ │ last hour · 12 sessions worked 3h18 · waited 50m            ▁██▄▄█▄▄▁▄█▁▄▄▄▄                   │
+ │ 1+ working 1h · 2+ at once 1h · peak 5                      ████████████████                   │
+ │ STATE           AGENT                   CONTEXT      LAST   60m          now   WORKED   WAITED │
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │
- │ ○ idle          dev-72                              ━━━━━  646k  65%          12h  Bash        │
- │ ‖ suspended     notes                               ━━━━━   12k   6%         2h00  Write       │
- │ ⠦ working 26m   ttam-ui                             ━━━━━  182k  18% +12k      3s  Edit        │
- │ … quiet         ├─ general-purpose · Check resiz…   ━━━━━   41k   4%          18m  Bash        │
- │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │
- │ ◆ approve 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │
- │ ◆ answer  28m   dev-72                              ↳ shared 3812               —              │
- │ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ 3h00   host 7700 · 3 threads │
- │ ○ idle          Debug Bluetooth pairing             ━━━━━   50k  12% +5.1k   3h57  shell       │
- │ ⠹ working  9m   API documentation                   ━━━━━  121k  30% +8.7k     2s  edit        │
- │ ❯ shell    3m   Release checklist                   ━━━━━  372k  93%           1s  shell       │
- │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │
- │ ✗ failed        Garden planner                      ╌╌╌╌╌   80k    ?          50m  usage limit │
- ╰────────────────────────────────────────────── t timeline · U usage · R resources · P projects ─╯
+ │ ○ idle          dev-72                   646k  65%    12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │
+ │ ‖ suspended     notes                     12k   6%   2h00   ║║║║║║║║║║║║║║║║        0        0 │
+ │ ⠦ working 26m   ttam-ui                  182k  18%     3s   ▆▆◆▆▁▆▆▆◆▆▆▆▆▆▆▆      46m      10m │
+ │ … quiet         ├─ general-purpose ·…     41k   4%    18m            ▆▆……………       7m        0 │
+ │ ⠼ working 10m   └─ Explore · Audit r…     64k   6%     1s                ▆▆▆      10m        0 │
+ ╰───────────────────────────────────────────────────── t hide timeline · U usage · 1–13 of 21 ↓ ─╯
+ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ───────────────────────────────────╮
+ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                      │
+ │  23.4% ━━━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code            │
+ │   6.8% ━━━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation · T3 Code  │
+ │   4.6% ━━━━━━  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Antigravity Port the tile cache to Rust  │
+ ╰ R focus ───────────────────────────────────────────────────────────────────────── 1–3 of 15 ↓ ─╯
   q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help   C 2 gaps
 ```
 
-A wider terminal adds the PLAN pane with each account's limits, and the SURFACE, PROJECT, MODEL,
-UP, CPU, MEM and PID columns. `ttam --demo` shows this view with synthetic sessions.
+Press `t` to hide the timeline and make room for more session columns. Press `R` to explore
+processes in RESOURCES. Try `ttam --demo` with synthetic sessions.
 
 ## Install
 
@@ -109,7 +109,7 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 | `p` `e` `r` `h` `c` | show or hide PLAN, EVENTS, RESOURCES, HELPERS, COVERAGE |
 | `E` | all events, and from one to its session. Tab switches between events and pauses |
 | `U` | every usage window with its source |
-| `R` | agent hosts and helpers by CPU or memory, Tab to switch |
+| `R` | focus RESOURCES, Tab to switch between CPU and memory |
 | `P` | what each project did in the last hour, and by which sessions |
 | `C` | all coverage notes, gaps first |
 | `t` | show or hide what each session did in the last hour |

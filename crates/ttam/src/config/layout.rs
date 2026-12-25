@@ -118,8 +118,8 @@ impl Default for LayoutSettings {
             order: Pane::ALL,
             priority: [
                 Pane::Agents,
-                Pane::Plan,
                 Pane::Resources,
+                Pane::Plan,
                 Pane::Events,
                 Pane::Details,
                 Pane::Helpers,

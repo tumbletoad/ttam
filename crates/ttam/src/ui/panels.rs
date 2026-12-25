@@ -6,7 +6,7 @@ use super::{
     dashboard::{bottom_note, card_block, card_inner, card_title, compact_layout, panel_body},
     details, events, pauses,
     plan::details::usage_detail_lines,
-    projects, resources,
+    projects,
     session::{header_rows, panel_split},
     state::{Panel, PanelScroll, Scroll, UiState, page_step},
     table::{Window, draw_table, scroll_note},
@@ -61,10 +61,12 @@ pub(super) fn panel_table_width(width: u16) -> u16 {
 #[derive(Debug, Default)]
 pub(super) struct Picker {
     top: usize,
+    height: usize,
 }
 
 impl Picker {
     pub(super) fn window(&mut self, total: usize, height: usize, picked: Option<usize>) -> Window {
+        self.height = height;
         if let Some(row) = picked {
             self.top = self.top.min(row).max((row + 1).saturating_sub(height));
         }
@@ -94,6 +96,13 @@ impl Picker {
             let content = panel_rects(panel).1;
             (usize::from(content.height) - header_rows(content, headers)).max(1)
         });
+        self.height = height;
+        self.step_visible(n, picked, step)
+    }
+
+    // A dashboard pane shares its row with other cards. Page by the rows actually drawn.
+    pub(super) fn step_visible(&mut self, n: usize, picked: Option<usize>, step: Scroll) -> usize {
+        let height = self.height.max(1);
         let win = self.window(n, height, picked);
         let next = match step {
             Scroll::Home => 0,
@@ -141,6 +150,11 @@ pub(super) fn mark_picked(
 pub(super) enum ScrollTitle {
     Details(details::Heading),
     WithHints(Vec<Seg>),
+    Resources {
+        title: Vec<Seg>,
+        focused: bool,
+        show_key: bool,
+    },
     History(pauses::Heading),
 }
 
@@ -153,7 +167,15 @@ pub(super) fn scroll_area(
     window: impl FnOnce(usize, usize) -> Window,
     t: Theme,
 ) -> (Rect, Window) {
-    let (outer, mut content) = panel_rects(body);
+    let focused = matches!(title, ScrollTitle::Resources { focused: true, .. });
+    let (outer, mut content) = if matches!(title, ScrollTitle::Resources { .. })
+        && body.height >= 4
+        && body.width >= PANEL_BORDER_AT
+    {
+        (Some(body), card_inner(body))
+    } else {
+        panel_rects(body)
+    };
     if !headers.is_empty() && content.height > 1 {
         content.width = panel_table_width(body.width);
         content.x = body.x + (body.width - content.width).div_ceil(2);
@@ -184,6 +206,13 @@ pub(super) fn scroll_area(
             let (title, arrows) = heading.fit(t, body.width, rows, outer.is_some());
             (title, false, arrows)
         }
+        ScrollTitle::Resources {
+            title, show_key, ..
+        } => {
+            let hint = (show_key && below.is_some_and(|room| room >= 9))
+                .then(|| Line::styled(" R focus ", t.bold(Role::Bright)));
+            (title, true, hint)
+        }
         ScrollTitle::WithHints(title) => (title, true, None),
         ScrollTitle::History(heading) => {
             let (title, switch) = heading.fit(room, below.unwrap_or(0), t);
@@ -191,7 +220,7 @@ pub(super) fn scroll_area(
         }
     };
     if let Some(outer) = outer {
-        let mut block = card_block(t, title, Role::Track);
+        let mut block = card_block(t, title, if focused { Role::Accent } else { Role::Track });
         if let Some(switch) = bottom {
             block = block.title_bottom(switch);
         }
@@ -287,7 +316,7 @@ pub(super) fn draw_panel(
     let width = panel_rects(body).1.width as usize;
     let t = ctx.theme;
     let (title, lines) = match state.panel {
-        Panel::None => return,
+        Panel::None | Panel::Resources(_) => return,
         Panel::Details => return details::draw(buf, body, view, state, ctx),
         Panel::Events => return events::draw(buf, body, view, state, ctx, compact),
         Panel::Pauses => {
@@ -312,9 +341,7 @@ pub(super) fn draw_panel(
                 coverage_detail_lines(view, ctx, width),
             )
         }
-        Panel::Resources(order) => {
-            return resources::draw(buf, body, view, order, state, ctx, compact);
-        }
+
         Panel::Projects(order) => {
             let list = projects::List::showing(view, &mut state.projects);
             let lines = list.rows.len() + 1;

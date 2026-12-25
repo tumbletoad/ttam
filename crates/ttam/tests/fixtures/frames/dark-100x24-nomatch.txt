@@ -15,10 +15,10 @@
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ No sessions match "zz". Esc clears the filter.                                                 │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ RESOURCES · 12 more ───────────────────────────────────────────────────────────────────────────╮ 
- │  CPU↓    MEM    PID  PROCESS                                                                   │ 
- │ 23.4%   412M  41230  ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout                   │ 
- │  6.8%   220M   7801  API documentation · T3 Code · ~/Dev/api docs/openapi                      │ 
- │  4.6%   270M   8810  Port the tile cache to Rust · T3 Code · ~/Projects/atlas rust-tile-cache  │ 
- ╰────────────────────────────────────────────────────────────────────────────── R all resources ─╯ 
+ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ───────────────────────────────────╮ 
+ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                      │ 
+ │  23.4% ━━━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code            │ 
+ │   6.8% ━━━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation · T3 Code  │ 
+ │   4.6% ━━━━━━  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Antigravity Port the tile cache to Rust  │ 
+ ╰ R focus ───────────────────────────────────────────────────────────────────────── 1–3 of 15 ↓ ─╯ 
   q  quit   /  filter   Esc  clear   p e r h c  panes   E  events   s  settings   ?  help  C 2 gaps 

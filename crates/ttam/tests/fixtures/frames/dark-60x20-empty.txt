@@ -8,13 +8,13 @@
  ╭ EVENTS ────────────────────────────────────────────────╮ 
  │ No starts or exits since TTAM opened.                  │ 
  ╰────────────────────────────────────────────────────────╯ 
- ╭ RESOURCES ─────────────────────────────────────────────╮ 
- │  CPU↓    MEM   PID  PROCESS                            │ 
- │  0.0%   260M  7802  helper · Codex app server · VS Co… │ 
- │  0.0%   188M  4420  helper · Claude CLI · no prompt s… │ 
- │  0.0%    96M  4410  helper · Claude CLI · no session…  │ 
- │  0.0%    52M  7740  helper · Codex node launcher       │ 
- │  0.0%    24M  7690  helper · Codex daemon supervisor   │ 
+ ╭ RESOURCES · 0 hosts, 5 helpers · CPU 0.0% · MEM 620M ──╮ 
+ │   CPU↓   CPU SHARE   MEM  PID PROCESS                  │ 
+ │   0.0%           —  260M 7802 helper · Codex app ser…  │ 
+ │   0.0%           —  188M 4420 helper · Claude CLI      │ 
+ │   0.0%           —   96M 4410 helper · Claude CLI      │ 
+ │   0.0%           —   52M 7740 helper · Codex node la…  │ 
+ │   0.0%           —   24M 7690 helper · Codex daemon…   │ 
  │                                                        │ 
- ╰────────────────────────────────────── R all resources ─╯ 
+ ╰ R focus ───────────────────────────────────────────────╯ 
   q quit  / filter  E events  s settings  ? help         ✓  

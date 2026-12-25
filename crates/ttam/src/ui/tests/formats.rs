@@ -35,7 +35,7 @@ fn a_state_shows_how_long_it_has_lasted() {
         // Not every record says what a session waits for.
         a.waiting_for = a.waiting_for.filter(|asks| *asks != WaitingFor::Question);
     }
-    let frame = text(&render(&s, &mut UiState::new(), 200, 60));
+    let frame = text(&render(&s, &mut UiState::without_timeline(), 200, 60));
     for cell in [
         "◆ approve 12m ",
         "◆ waiting 12m ",
@@ -53,7 +53,7 @@ fn a_state_shows_how_long_it_has_lasted() {
     assert!(once.contains("idle for 12m"), "{once}");
     assert!(!once.contains("quiet for"), "{once}");
     // A clock set back after the pass does not shorten them.
-    let mut state = UiState::new();
+    let mut state = UiState::without_timeline();
     select(&mut state, &s, "sdk-docs-6f");
     let dark = ctx(Palette::Dark, false);
     let earlier = s.captured_at_ms - 13 * 60_000;
@@ -73,7 +73,7 @@ fn a_state_shows_how_long_it_has_lasted() {
     for a in &mut s.agents {
         a.activity_since_ms = None;
     }
-    let frame = text(&render(&s, &mut UiState::new(), 200, 60));
+    let frame = text(&render(&s, &mut UiState::without_timeline(), 200, 60));
     assert!(frame.contains("◆ approve       SDK"), "{frame}");
 }
 
@@ -470,9 +470,9 @@ fn spare_width_goes_to_names_and_paths_up_to_their_longest_value() {
     // The longest path and the longest path with its branch.
     assert!(plan.width(Col::Project) > longest(Col::Project));
     assert!(plan.width(Col::Agent) > 40 && longest(Col::Project) > 28);
-    let t = text(&render(&s, &mut UiState::new(), 320, 60));
+    let t = text(&render(&s, &mut UiState::without_timeline(), 320, 60));
     // The quiet state's glyph is the only `…`.
-    for row in session_rows(&render(&s, &mut UiState::new(), 320, 60)) {
+    for row in session_rows(&render(&s, &mut UiState::without_timeline(), 320, 60)) {
         let glyphs = usize::from(row.contains("… quiet"));
         assert_eq!(row.matches('…').count(), glyphs, "nothing is cut\n{t}");
     }
@@ -653,7 +653,7 @@ fn a_branch_is_found_and_named_in_text() {
 fn a_worktree_goes_by_its_repository() {
     let mut s = demo();
     let row = |s: &Snapshot| {
-        let drawn = lines(&render(s, &mut UiState::new(), 280, 50));
+        let drawn = lines(&render(s, &mut UiState::without_timeline(), 280, 50));
         drawn
             .into_iter()
             .find(|line| line.contains("ttam-ui"))
@@ -667,7 +667,7 @@ fn a_worktree_goes_by_its_repository() {
         line.contains(" ~/Projects/ttam feature/wide-layout "),
         "{line}"
     );
-    let mut state = UiState::new();
+    let mut state = UiState::without_timeline();
     state.selected_id = Some(agent.id.clone());
     let details = text(&render(&s, &mut state, 200, 70));
     for says in [&folder, "of ~/Projects/ttam"] {
@@ -682,7 +682,7 @@ fn a_worktree_goes_by_its_repository() {
     assert!(format_once(&s).contains(" · ~/Projects/ttam · branch feature/wide-layout"));
     // RESOURCES and PAUSES say it too, beside AGENTS.
     for open in ['R', 'W'] {
-        let mut state = UiState::new();
+        let mut state = UiState::without_timeline();
         key(&mut state, &s, KeyCode::Char(open));
         let drawn = lines(&render(&s, &mut state, 280, 50));
         let named = drawn.iter().filter(|line| {
@@ -697,7 +697,7 @@ fn a_worktree_goes_by_its_repository() {
     other.worktree_of = Some("~/Projects/ttam".into());
     other.branch = Some("fix/row-alignment".into());
     for width in [160, 200] {
-        let drawn = lines(&render(&s, &mut UiState::new(), width, 50));
+        let drawn = lines(&render(&s, &mut UiState::without_timeline(), width, 50));
         for (name, branch) in [("ttam-ui", "wide-layout"), ("API doc", "row-align")] {
             let line = drawn.iter().find(|line| line.contains(name)).unwrap();
             let told = line.contains("ttam ") && line.contains(branch);
@@ -759,13 +759,15 @@ fn worktrees_of_a_repository_read_apart_at_every_width() {
             (Some('W'), "TIME↓", "PROJECT", None),
             (Some('R'), "CPU↓", "PROCESS", None),
         ] {
-            let mut state = UiState::new();
+            let mut state = UiState::without_timeline();
+            state.shown.events = false;
+            state.shown.plan = false;
             if let Some(open) = open {
                 key(&mut state, &s, KeyCode::Char(open));
             }
             let mut told = 0;
             for width in (85..=175).step_by(2) {
-                let drawn = lines(&render(&s, &mut state, width, 40));
+                let drawn = lines(&render(&s, &mut state, width, 60));
                 let list = drawn.iter().skip_while(|line| !line.contains(heading));
                 let list: Vec<_> = list.take_while(|line| !line.contains('╰')).collect();
                 let at = |word| {
@@ -808,7 +810,7 @@ fn shared_hosts_sit_in_the_cpu_mem_and_pid_columns() {
     };
     // At 200 columns: CPU, MEM and PID end where a session row's do, and
     // the label sits left of the CPU column.
-    let all = lines(&render(&s, &mut UiState::new(), 200, 50));
+    let all = lines(&render(&s, &mut UiState::without_timeline(), 200, 50));
     let host = row_of(&all, "▍CODEX · codex-work");
     let own = row_of(&all, "API documentation");
     assert_eq!(
@@ -834,12 +836,12 @@ fn shared_hosts_sit_in_the_cpu_mem_and_pid_columns() {
     assert!(!cpu.contains('%'), "no percent sign, like the rows: {host}");
     // Without a PID column the label carries the PID; without CPU, MEM
     // and PID the label alone ends at the table's last column.
-    let all = lines(&render(&s, &mut UiState::new(), 130, 30));
+    let all = lines(&render(&s, &mut UiState::without_timeline(), 130, 50));
     let host = row_of(&all, "▍CODEX · codex-work");
     let own = row_of(&all, "API documentation");
     assert!(host.contains("host 7700 · 3 threads"), "{host}");
     assert_eq!(end_col(&host, "1.2"), end_col(&own, "6.8"), "{host}\n{own}");
-    let all = lines(&render(&s, &mut UiState::new(), 100, 24));
+    let all = lines(&render(&s, &mut UiState::without_timeline(), 100, 50));
     let host = row_of(&all, "▍CODEX · codex-work");
     assert!(host.contains("host 7700 · 3 threads"), "{host}");
     assert!(!host.contains("1.2") && !host.contains("340M"), "{host}");
@@ -848,7 +850,7 @@ fn shared_hosts_sit_in_the_cpu_mem_and_pid_columns() {
     for agent in long.agents.iter_mut().filter(|a| a.profile == "codex-work") {
         agent.profile = "codex-work-with-a-rather-long-profile-label-here-too".into();
     }
-    let all = lines(&render(&long, &mut UiState::new(), 130, 60));
+    let all = lines(&render(&long, &mut UiState::without_timeline(), 130, 60));
     let host = row_of(&all, "▍CODEX · codex-work");
     assert!(
         host.contains("host 7700") && !host.contains("threads"),
@@ -868,19 +870,24 @@ fn shared_hosts_sit_in_the_cpu_mem_and_pid_columns() {
         .collect();
     assert_eq!(hosts, [7900]);
     assert_eq!(view.agent_rows, 19, "host lines are not sessions");
-    let all = lines(&render(&wide, &mut UiState::new(), 235, 50));
+    let all = lines(&render(&wide, &mut UiState::without_timeline(), 235, 50));
     let first = row_of(&all, "▍CODEX · codex-work");
     let second = row_of(&all, "host · 2 threads");
     assert!(first.contains("host · 3 threads"), "{first}");
     assert_eq!(end_col(&first, "7700"), end_col(&second, "7900"));
     assert_eq!(end_col(&first, "340M"), end_col(&second, "280M"));
-    let t = text(&render(&wide, &mut UiState::new(), 235, 50));
+    let t = text(&render(&wide, &mut UiState::without_timeline(), 235, 50));
+    let t = t.split("╭ RESOURCES").next().unwrap();
     assert_eq!(t.matches("280M").count(), 1, "{t}");
     assert_eq!(t.matches("↳ 7900").count(), 2, "{t}");
     // Without the CPU, MEM and PID columns the label ends at the last
     // column and carries the PID, and a host's own line is never blank.
     for (w, h) in [(80, 24), (100, 30), (100, 40), (110, 40)] {
-        let buf = render(&wide, &mut UiState::new(), w, h);
+        let mut state = UiState::without_timeline();
+        state.shown.plan = false;
+        state.shown.events = false;
+        state.shown.resources = false;
+        let buf = render(&wide, &mut state, w, h);
         let columns = header(&buf);
         assert!(
             !columns.contains("CPU") && !columns.contains("MEM") && !columns.contains("PID"),
@@ -902,7 +909,7 @@ fn shared_hosts_sit_in_the_cpu_mem_and_pid_columns() {
         );
     }
     // Selection skips host lines in a short window too.
-    let mut state = UiState::new();
+    let mut state = UiState::without_timeline();
     state.selected_id = Some("codex-work-api".into());
     for _ in 0..20 {
         key(&mut state, &wide, KeyCode::Up);
@@ -941,7 +948,7 @@ fn shared_hosts_alone_still_get_the_mem_and_pid_columns() {
             spacing,
             ..LayoutSettings::default()
         };
-        let buf = render_layout(&s, layout, &[], 235, 50);
+        let buf = render_layout(&s, layout, &[KeyCode::Char('t')], 235, 50);
         let columns = header(&buf);
         let t = text(&buf);
         for col in ["CPU", "MEM", "PID"] {
@@ -971,7 +978,7 @@ fn agents_keep_the_whole_rate_and_memory_unit_on_each_kind_of_process_line() {
             .find(|r| r.owner.pid == 3812)
             .unwrap()
             .cpu_percent = None;
-        let buf = render(&s, &mut UiState::new(), 320, 60);
+        let buf = render(&s, &mut UiState::without_timeline(), 320, 60);
         let rows = lines(&buf);
         let line = rows
             .iter()
@@ -1018,7 +1025,7 @@ fn crossing_one_full_core_does_not_shift_the_columns() {
             .find(|r| r.owner.pid == 41230)
             .unwrap()
             .cpu_percent = Some(cpu);
-        let buf = render(&s, &mut UiState::new(), 192, 32);
+        let buf = render(&s, &mut UiState::without_timeline(), 192, 32);
         let labels = header(&buf);
         let reference = heading.get_or_insert_with(|| labels.clone());
         assert_eq!(&labels, reference, "{cpu}");
@@ -1083,7 +1090,7 @@ fn a_wide_shared_host_pid_sets_the_pid_column_width() {
     );
     let plan = plan_columns(&view, &ctx(Palette::Dark, false), 314, 0);
     assert_eq!(plan.width(Col::Pid), 10);
-    let buf = render(&s, &mut UiState::new(), 320, 60);
+    let buf = render(&s, &mut UiState::without_timeline(), 320, 60);
     let t = text(&buf);
     assert!(t.contains("4000000000") && !t.contains("4000…"), "{t}");
     let columns = header(&buf);
@@ -1108,7 +1115,13 @@ fn spacing_widens_every_column_gap_and_the_top_bar() {
             spacing,
             ..LayoutSettings::default()
         };
-        let buf = render_layout(&s, layout, &[KeyCode::Char('h')], 200, 50);
+        let buf = render_layout(
+            &s,
+            layout,
+            &[KeyCode::Char('t'), KeyCode::Char('h')],
+            200,
+            50,
+        );
         let all = lines(&buf);
         let header = header(&buf);
         let top = all.iter().position(|l| l.contains("╭ PLAN")).unwrap();
@@ -1357,7 +1370,7 @@ fn two_homes_under_one_label_stay_two_groups() {
 #[test]
 fn a_selection_survives_a_pass_that_reorders_the_groups() {
     let mut s = demo();
-    let mut state = UiState::new();
+    let mut state = UiState::without_timeline();
     select(&mut state, &s, "Garden planner");
     let chosen = state.selected_id.clone();
     render(&s, &mut state, 200, 50);

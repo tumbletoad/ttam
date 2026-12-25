@@ -31,6 +31,23 @@ fn golden_frames_match() {
     );
 }
 
+#[test]
+fn default_timeline_keeps_context_on_a_laptop_and_skips_empty_history() {
+    let frame = text(&render(&demo(), &mut UiState::new(), 100, 24));
+    let header = frame.lines().find(|line| line.contains("STATE")).unwrap();
+    assert!(
+        header.contains("CONTEXT") && header.contains("60m"),
+        "{frame}"
+    );
+    let mut empty = demo();
+    empty.agents.clear();
+    let frame = text(&render(&empty, &mut UiState::new(), 100, 24));
+    assert!(
+        frame.contains("╭ AGENTS") && !frame.contains("WORKED"),
+        "{frame}"
+    );
+}
+
 /// The picture leaves a few rows out.
 #[test]
 fn the_readme_shows_the_dashboard_as_it_is() {
@@ -105,7 +122,15 @@ fn tiny_and_odd_sizes_never_panic_and_stay_in_bounds() {
 #[test]
 fn frame_matrix_meets_the_audit_row_and_column_targets() {
     let s = claude_and_codex();
-    let frame = |w, h| render(&s, &mut UiState::new(), w, h);
+    let frame = |w, h| {
+        let mut state = UiState::without_timeline();
+        if h <= 30 {
+            state.shown.plan = false;
+            state.shown.events = false;
+            state.shown.resources = false;
+        }
+        render(&s, &mut state, w, h)
+    };
 
     let f = frame(200, 50);
     let t = text(&f);
@@ -202,7 +227,8 @@ fn tree_connectors_reach_grandchildren_at_every_width() {
         (60, 20, "   └─ scout"),
         (40, 12, "   └─ scout"),
     ] {
-        let mut state = UiState::new();
+        let mut state = UiState::without_timeline();
+        state.shown.resources = false;
         let t = text(&render(&s, &mut state, w, h));
         let found = t.contains(grandchild) || t.contains(&grandchild.replace("│", " "));
         assert!(found, "{w}x{h} lacks a depth-2 connector\n{t}");
@@ -230,7 +256,7 @@ fn cell_at<'b>(buf: &'b Buffer, row: &str, needle: &str) -> &'b ratatui::buffer:
 fn colors_mark_values_by_their_role() {
     let s = demo();
     let theme = Theme::new(Palette::Dark);
-    let buf = render(&s, &mut UiState::new(), 200, 50);
+    let buf = render(&s, &mut UiState::without_timeline(), 200, 50);
     let role = |row: &str, needle: &str| theme.role_of(cell_at(&buf, row, needle).fg);
     // Session table.
     assert_eq!(role("ttam-ui", "opus-5.5"), Some(Role::Accent), "model");
@@ -314,7 +340,10 @@ fn colors_mark_values_by_their_role() {
     );
 
     // Color marks values, but greys still dominate.
-    let share = export::accent_share(&render(&s, &mut UiState::new(), 160, 40), Palette::Dark);
+    let share = export::accent_share(
+        &render(&s, &mut UiState::without_timeline(), 160, 40),
+        Palette::Dark,
+    );
     assert!((0.15..=0.40).contains(&share), "color share {share:.3}");
 }
 
@@ -323,7 +352,7 @@ fn ansi_keeps_claude_red_on_the_group_and_plan_only() {
     let s = demo();
     let buf = render_with(
         &s,
-        &mut UiState::new(),
+        &mut UiState::without_timeline(),
         &ctx(Palette::Ansi, false),
         200,
         50,
@@ -857,7 +886,7 @@ fn visible_columns_always_follow_the_requested_order() {
             assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{inner}: {ranks:?}");
         }
         for w in 41..=240 {
-            let buf = render(&snapshot, &mut UiState::new(), w, 40);
+            let buf = render(&snapshot, &mut UiState::without_timeline(), w, 40);
             let ranks: Vec<usize> = header(&buf)
                 .split_whitespace()
                 .filter_map(|word| order.iter().position(|o| *o == word))
@@ -869,7 +898,7 @@ fn visible_columns_always_follow_the_requested_order() {
             );
         }
     }
-    let wide = header(&render(&demo(), &mut UiState::new(), 200, 50));
+    let wide = header(&render(&demo(), &mut UiState::without_timeline(), 200, 50));
     let words: Vec<&str> = wide
         .split_whitespace()
         .filter(|w| order.contains(w))
@@ -881,7 +910,7 @@ fn visible_columns_always_follow_the_requested_order() {
 #[test]
 fn surface_has_its_own_column_and_leaves_the_agent_cell() {
     let s = demo();
-    let buf = render(&s, &mut UiState::new(), 200, 50);
+    let buf = render(&s, &mut UiState::without_timeline(), 200, 50);
     let all = lines(&buf);
     let row = |name: &str| {
         all.iter()
@@ -921,7 +950,7 @@ fn surface_has_its_own_column_and_leaves_the_agent_cell() {
         "{columns}"
     );
     // DETAILS names the surface and its evidence.
-    let mut state = UiState::new();
+    let mut state = UiState::without_timeline();
     state.selected_id = Some("codex-work-api".into());
     let details = text(&render(&s, &mut state, 200, 58));
     assert!(
@@ -936,7 +965,7 @@ fn surface_has_its_own_column_and_leaves_the_agent_cell() {
         .find(|a| a.id == "codex-work-api-explorer")
         .unwrap()
         .surface = Some("exec".into());
-    let line = lines(&render(&own, &mut UiState::new(), 200, 50))
+    let line = lines(&render(&own, &mut UiState::without_timeline(), 200, 50))
         .into_iter()
         .find(|l| l.contains("explorer · Map endpoints"))
         .unwrap();
@@ -947,7 +976,7 @@ fn surface_has_its_own_column_and_leaves_the_agent_cell() {
     for agent in &mut none.agents {
         agent.surface = None;
     }
-    let buf = render(&none, &mut UiState::new(), 200, 50);
+    let buf = render(&none, &mut UiState::without_timeline(), 200, 50);
     assert!(!header(&buf).contains("SURF"), "{}", text(&buf));
     let mut one = demo();
     for agent in &mut one.agents {
@@ -955,7 +984,7 @@ fn surface_has_its_own_column_and_leaves_the_agent_cell() {
             agent.surface = None;
         }
     }
-    let buf = render(&one, &mut UiState::new(), 200, 50);
+    let buf = render(&one, &mut UiState::without_timeline(), 200, 50);
     assert!(header(&buf).contains("SURFACE"), "{}", text(&buf));
     let notes = lines(&buf)
         .into_iter()
@@ -975,7 +1004,7 @@ fn surface_has_its_own_column_and_leaves_the_agent_cell() {
     for agent in &mut short.agents {
         agent.surface = agent.surface.take().map(|_| "cli".into());
     }
-    let columns = header(&render(&short, &mut UiState::new(), 200, 50));
+    let columns = header(&render(&short, &mut UiState::without_timeline(), 200, 50));
     assert!(
         columns.contains("SURF ") && !columns.contains("SURFACE"),
         "{columns}"
@@ -1194,7 +1223,7 @@ fn agents_names_its_readers_in_its_frame() {
                 let shown = [
                     all.iter().any(|l| l.contains(t)),
                     all.iter()
-                        .any(|l| l.contains(" R resources ") || l.contains(" R all resources ")),
+                        .any(|l| l.contains(" R resources ") || l.contains(" R focus ")),
                 ];
                 let case = format!("{filter:?} {timeline} {w}x{h}\n{}", all.join("\n"));
                 // The way to all usage is before R, or in PLAN's frame.
@@ -1219,7 +1248,12 @@ fn agents_names_its_readers_in_its_frame() {
     // Where something else has the keys, no border names one.
     let keys = |s: &Snapshot, state: &mut UiState| {
         let shown = text(&render(s, state, 160, 60));
-        let named = ["t timeline", "U all details", "E all events", "C all notes"];
+        let named = [
+            "t hide timeline",
+            "U all details",
+            "E all events",
+            "C all notes",
+        ];
         named.map(|key| shown.contains(key))
     };
     for opens in ["", "/", "?", "s"] {
@@ -1639,7 +1673,10 @@ fn short_group_lines_give_up_the_usage_in_order() {
     assert_eq!(seen, [0, 1, 2, 3, 4, 5, 6, 7]);
     // At 60 columns, where PLAN has no room, every group line on
     // screen shows its usage, also a shared host's.
-    let frame = lines(&render(&demo(), &mut UiState::new(), 60, 20));
+    let mut state = UiState::without_timeline();
+    state.shown.resources = false;
+    state.shown.events = false;
+    let frame = lines(&render(&demo(), &mut state, 60, 20));
     let groups: Vec<&String> = frame.iter().filter(|l| l.contains('▍')).collect();
     assert!(groups.len() > 1, "{}", frame.join("\n"));
     for line in groups {
@@ -1658,7 +1695,13 @@ fn a_group_line_keeps_its_usage_in_a_wider_window() {
         for width in 30..=130 {
             let mut state = UiState::new();
             state.timeline = timeline;
-            let frame = lines(&render(&s, &mut state, width, 26));
+            state.shown = crate::config::Panes {
+                plan: false,
+                resources: false,
+                events: false,
+                ..state.shown
+            };
+            let frame = lines(&render(&s, &mut state, width, 32));
             let shows = |group: &str, what: &str| {
                 let line = frame.iter().find(|l| l.contains('▍') && l.contains(group));
                 line.is_some_and(|line| line.contains(what))
@@ -1766,7 +1809,7 @@ fn a_groups_totals_leave_a_long_name_whole() {
 fn a_shared_host_keeps_its_label_beside_the_usage() {
     let s = demo();
     let without = {
-        let mut state = UiState::new();
+        let mut state = UiState::without_timeline();
         state.shown.plan = false;
         let mut s = s.clone();
         s.account_usage.clear();
@@ -1896,7 +1939,7 @@ fn spare_height_puts_a_blank_line_under_the_summary() {
 #[test]
 fn output_stays_visible_when_filtering_to_agents_without_capacity() {
     let s = demo();
-    let mut state = UiState::new();
+    let mut state = UiState::without_timeline();
     for ch in "/Antigravity".chars() {
         key(&mut state, &s, KeyCode::Char(ch));
     }
