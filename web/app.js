@@ -393,8 +393,23 @@ for (const list of ["projects", "resources"]) {
   });
 }
 
-/** Whether a click only ended a drag that selected text. A click on a button leaves a selection elsewhere as it is. @param {MouseEvent} event */
-const dragged = (event) => event.detail > 0 && event.target instanceof Element && event.target.closest("button") === null && getSelection()?.isCollapsed === false;
+// A tap can replace the selection's range without changing the text.
+// Measure between pointer events. A click rounds down fractional coordinates.
+let pressPoint = { x: 0, y: 0 };
+let pressDistance = 0;
+addEventListener("pointerdown", ({ clientX, clientY }) => {
+  pressPoint = { x: clientX, y: clientY };
+  pressDistance = 0;
+});
+addEventListener("pointerup", ({ clientX, clientY }) => {
+  pressDistance = Math.hypot(clientX - pressPoint.x, clientY - pressPoint.y);
+});
+
+/** @param {MouseEvent} event */
+function dragged(event) {
+  if (event.detail === 0 || !(event.target instanceof Element) || event.target.closest("button")) return false;
+  return pressDistance > 4 && getSelection()?.isCollapsed === false;
+}
 
 /** Enter a folder or host, or go back to its row even if it has moved. @param {keyof typeof picked} name @param {string | null} key */
 function showList(name, key) {
@@ -499,7 +514,7 @@ agents.addEventListener("keydown", (event) => {
 });
 agents.addEventListener("click", (event) => {
   const id = rowOf(event.target);
-  if (id !== null) choose(afterPick(selection, id), "details");
+  if (id !== null && !dragged(event)) choose(afterPick(selection, id), "details");
 });
 // A block opens and closes by a click or tap anywhere outside its details,
 // whose text stays free to select, and by its head's button from the
