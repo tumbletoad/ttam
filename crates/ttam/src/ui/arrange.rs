@@ -263,7 +263,7 @@ fn row_height(view: &View<'_>, columns: &[Vec<CardKind>]) -> u16 {
         .unwrap_or(0)
 }
 
-/// Rows for a run of adjacent card panes. HELPERS and COVERAGE
+/// Rows for the cards below the tables. HELPERS and COVERAGE
 /// share one column, next to EVENTS when there is room for two columns.
 fn card_rows(view: &View<'_>, kinds: &[CardKind], columns: usize) -> Vec<CardRow> {
     // Give EVENTS its own column opposite the stack. In three columns

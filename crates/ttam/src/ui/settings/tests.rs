@@ -1484,7 +1484,7 @@ fn changes_are_saved_at_once_and_a_failed_save_changes_nothing() {
 fn saving_keeps_the_file_comments() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("config.toml");
-    let text = "# synthetic\ntheme = 'light' # mine\n\n[layout]\n# wide\ntwo_columns_width = 170\n";
+    let text = "# synthetic\ntheme = 'light' # mine\n\n[layout]\n# wide\nspacing = 1\n";
     fs::write(&path, text).unwrap();
     let mut state = state_with(SettingsSource {
         file: ConfigFile {
@@ -1505,7 +1505,7 @@ fn saving_keeps_the_file_comments() {
     assert_eq!(finish_save(&mut state), InputResult::Changed);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        "# synthetic\ntheme = \"ansi\" # mine\n\n[layout]\n# wide\ntwo_columns_width = 170\nspacing = 2\n"
+        "# synthetic\ntheme = \"ansi\" # mine\n\n[layout]\n# wide\nspacing = 2\n"
     );
 }
 

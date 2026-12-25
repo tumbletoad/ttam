@@ -358,7 +358,7 @@ TTAM keeps space for AGENTS, then fits RESOURCES, PLAN, EVENTS, DETAILS, HELPERS
 COVERAGE in that order. RESOURCES makes room for up to two processes before more panes
 join it.
 
-Adjacent EVENTS, RESOURCES, HELPERS and COVERAGE panes can share a row, with two columns from
+EVENTS, RESOURCES, HELPERS and COVERAGE can share a row, with two columns from
 110 terminal columns and three from 240. In two columns EVENTS runs down the left. RESOURCES,
 HELPERS and COVERAGE share the wider right column. Long coverage notes wrap when space allows.
 In three columns RESOURCES gets its own column.

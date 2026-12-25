@@ -337,7 +337,11 @@ fn layout_errors_name_the_key() {
     assert!(layout_of("[layout]\nspacing = 1.5\n").is_err());
     assert!(layout_of("[panes]\nevent = true\n").is_err());
     assert!(layout_of("[layout]\ncolumns = 2\n").is_err());
-    assert!(layout_of("[layout]\nprioritiy = []\n").is_err());
+    let error = layout_of("[layout]\nspcing = 2\n").unwrap_err().to_string();
+    assert!(
+        error.contains("spcing") && error.contains("spacing") && !error.contains("order"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -367,17 +371,8 @@ theme = 'light' # the palette
 helpers = true  # handy
 
 [layout]
-# kept longest first
-priority = [
-    'agents',
-    'plan',
-    'resources',
-    'events',
-    'details',
-    'helpers',
-    'coverage',
-]
-two_columns_width = 120
+# extra spaces
+spacing = 1
 
 [codex]
 homes = { work = '~/.codex-synthetic' }
@@ -410,9 +405,9 @@ fn edits_set_replace_and_remove_one_key_and_keep_the_rest() {
     );
 
     // A new key goes to the end of its table; a new table to the end.
-    let text = set(COMMENTED, "layout.spacing", Integer(2));
+    let text = set(COMMENTED, "panes.events", Bool(false));
     assert!(
-        text.contains("two_columns_width = 120\nspacing = 2\n"),
+        text.contains("helpers = true  # handy\nevents = false\n"),
         "{text}"
     );
     let text = set(COMMENTED, "usage.live", Bool(false));
@@ -429,17 +424,11 @@ fn edits_set_replace_and_remove_one_key_and_keep_the_rest() {
     );
 
     // Removing a key takes its own comment lines along and nothing else.
-    let (text, _) = edit_config_text(COMMENTED, "layout.priority", None).unwrap();
-    assert_eq!(
-        text,
-        COMMENTED.replace(
-            "# kept longest first\npriority = [\n    'agents',\n    'plan',\n    'resources',\n    'events',\n    'details',\n    'helpers',\n    'coverage',\n]\n",
-            ""
-        )
-    );
+    let (text, _) = edit_config_text(COMMENTED, "layout.spacing", None).unwrap();
+    assert_eq!(text, COMMENTED.replace("# extra spaces\nspacing = 1\n", ""));
     // Removing what is not there changes nothing, and creates no table.
     for text in [COMMENTED, COMMENTED.trim_end(), ""] {
-        for key in ["claude.binary", "layout.order"] {
+        for key in ["claude.binary", "panes.plan"] {
             assert_eq!(edit_config_text(text, key, None).unwrap().0, text);
         }
     }
@@ -453,7 +442,7 @@ fn a_file_with_windows_line_ends_keeps_them() {
         ("theme", Some(Text("dark".into()))),
         ("layout.spacing", Some(Integer(2))),
         ("usage.live", Some(Bool(false))),
-        ("layout.priority", None),
+        ("layout.spacing", None),
     ] {
         let edit = |text: &str| edit_config_text(text, key, value.as_ref()).unwrap().0;
         assert_eq!(
@@ -522,10 +511,10 @@ fn removing_a_key_keeps_comments_that_are_not_about_it() {
     // A table's last key gives them to the next table.
     assert_eq!(
         remove(
-            "[panes]\n# about panes\n\nhelpers = true\n[layout]\ntwo_columns_width = 160\n",
+            "[panes]\n# about panes\n\nhelpers = true\n[layout]\nspacing = 1\n",
             "panes.helpers"
         ),
-        "[panes]\n# about panes\n\n[layout]\ntwo_columns_width = 160\n"
+        "[panes]\n# about panes\n\n[layout]\nspacing = 1\n"
     );
     // Blank lines alone are not kept.
     assert_eq!(

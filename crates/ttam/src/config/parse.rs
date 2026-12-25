@@ -117,20 +117,9 @@ struct PanesConfig {
     coverage: Option<bool>,
 }
 #[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct LayoutConfig {
-    // Discard retired placement rules without accepting typos in other keys.
-    // In particular, a saved list must never depend on today's set of panes.
-    #[serde(rename = "order")]
-    _order: Option<serde::de::IgnoredAny>,
-    #[serde(rename = "priority")]
-    _priority: Option<serde::de::IgnoredAny>,
-    #[serde(rename = "two_columns_width")]
-    _two_columns_width: Option<serde::de::IgnoredAny>,
-    #[serde(rename = "three_columns_width")]
-    _three_columns_width: Option<serde::de::IgnoredAny>,
-    #[serde(rename = "stack_helpers_coverage")]
-    _stack_helpers_coverage: Option<serde::de::IgnoredAny>,
+    #[serde(flatten)]
+    other: BTreeMap<String, serde::de::IgnoredAny>,
     spacing: Option<i64>,
 }
 #[derive(Debug, Default, Deserialize)]
@@ -206,6 +195,19 @@ fn layout_settings(panes: PanesConfig, layout: LayoutConfig) -> Result<LayoutSet
     let defaults = LayoutSettings::default();
     if panes.agents == Some(false) {
         bail!("panes.agents cannot be false: the agents pane is always shown");
+    }
+    // Ignore saved placement rules without suggesting them on a typo.
+    for key in layout.other.keys() {
+        match key.as_str() {
+            "order"
+            | "priority"
+            | "two_columns_width"
+            | "three_columns_width"
+            | "stack_helpers_coverage" => {}
+            _ => bail!(
+                "Invalid TTAM configuration: unknown setting layout.{key}, expected layout.spacing"
+            ),
+        }
     }
     let spacing = match layout.spacing {
         None => defaults.spacing,
