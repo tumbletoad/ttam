@@ -314,20 +314,30 @@ fn a_call_without_a_name_or_a_time_leaves_the_tool_unknown() {
     }
 }
 
-/// TTAM reads such a call: what is broken is in its input.
+/// TTAM reads such a call: what is broken is in its input, or in the text of a
+/// reply.
 #[test]
 fn a_call_with_a_broken_character_is_the_latest() {
     for after in [300, 92_000] {
         let f = registered(Some(4000));
         let write = tool_call("b", 3200, "Write").replace("{}", "{\"content\":\"?\"}");
-        let path = transcript(&f, &[tool_call("a", 3100, "Read"), write]);
+        let reply = answer("c", 3300, 1).replace("ignored", "?");
+        let records = [
+            tool_call("a", 3100, "Read"),
+            write,
+            reply,
+            prompt(3350),
+            filler(3400, after),
+        ];
+        let path = transcript(&f, &records);
         let mut bytes = fs::read(&path).unwrap();
-        let broken = bytes.iter().rposition(|byte| *byte == b'?').unwrap();
-        bytes[broken] = 0xff;
+        let broken = bytes.iter_mut().filter(|byte| **byte == b'?');
+        assert_eq!(broken.map(|byte| *byte = 0xff).count(), 2);
         fs::write(&path, bytes).unwrap();
-        append(&path, &(answer("c", 3300, 1) + &filler(3400, after)));
         let result = f.collect(&mut ClaudeCollector::new());
-        assert_eq!(result.agents[0].last_tool.as_deref(), Some("Write"));
+        let row = &result.agents[0];
+        assert_eq!(row.last_tool.as_deref(), Some("Write"));
+        assert_eq!(row.usage.context_tokens, Some(1111));
         assert_eq!(gaps(&result), [""; 0], "{after}");
     }
 }
