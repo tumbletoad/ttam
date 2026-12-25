@@ -847,10 +847,16 @@ fn a_burst_hides_no_newer_tool() {
 }
 
 /// TTAM does not keep a record this long as it comes in. The start of it tells
-/// whether it is a call.
+/// whether it is a call, also where that ends inside a character.
 #[test]
 fn a_long_new_record_hides_the_tool_if_it_calls_one() {
-    for (kind, latest) in [("tool_use", None), ("tool_result", Some("Read"))] {
+    let long = "é".repeat(MAX_LINE / 2);
+    for (kind, latest, before) in [
+        ("tool_use", None, ""),
+        ("tool_use", None, "x"),
+        ("tool_result", Some("Read"), ""),
+        ("tool_result", Some("Read"), "x"),
+    ] {
         let f = Fixture::new();
         let path = transcript(&f, &[tool_call("a", 3100, "Read")]);
         let mut stream = Stream::new(StreamKind::RootTranscript);
@@ -864,11 +870,10 @@ fn a_long_new_record_hides_the_tool_if_it_calls_one() {
             stream.data().last_tool
         };
         assert_eq!(tool().as_deref(), Some("Read"));
-        let long = "x".repeat(MAX_LINE);
         append(
             &path,
             &format!(
-                "{{\"message\":{{\"content\":[{{\"type\":\"{kind}\",\"input\":\"{long}\"}}]}}}}\n"
+                "{{\"message\":{{\"content\":[{{\"type\":\"{kind}\",\"input\":\"{before}{long}\"}}]}}}}\n"
             ),
         );
         assert_eq!(tool().as_deref(), latest);
