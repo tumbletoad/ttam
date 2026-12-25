@@ -744,7 +744,7 @@ fn projects_gain_columns_as_the_window_widens() {
 #[test]
 fn the_projects_key_stays_on_the_border_as_the_window_widens() {
     let s = demo();
-    let mut state = UiState::new();
+    let mut state = UiState::without_timeline();
     for timeline in [false, true] {
         for height in [12, 24] {
             let mut widths = 60..=200;

@@ -1576,7 +1576,7 @@ fn an_age_over_a_day_shows_whole() {
     s.events.truncate(6);
     s.events[0].at_ms = NOW - 36 * HOUR;
     s.events.sort_by_key(|e| std::cmp::Reverse(e.at_ms));
-    let t = text(&render(&s, &mut UiState::new(), 200, 50));
+    let t = text(&render(&s, &mut UiState::without_timeline(), 200, 50));
     let line = |name: &str| {
         t.lines()
             .find(|l| l.contains(&format!(" {name} ")))
@@ -1592,7 +1592,7 @@ fn an_age_over_a_day_shows_whole() {
         column(&line("notes"), "  Write "),
         "{t}"
     );
-    let mut state = UiState::new();
+    let mut state = UiState::without_timeline();
     key(&mut state, &s, KeyCode::Char('E'));
     let t = text(&render(&s, &mut state, 100, 30));
     let marks: Vec<usize> = t

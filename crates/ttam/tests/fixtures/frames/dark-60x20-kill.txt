@@ -1,7 +1,7 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
  ╭ AGENTS ────────────────────────────────────────────────╮ 
- │ STATE           AGENT                CONTEXT      LAST │ 
- │ ────────────────────────────────────────────────────── │ 
+ │ work 3h18 · wait 50m    ▁█▄▄█▄▄█▁▄▄▄                   │ 
+ │ 2+ working 1h · peak 5  ████████████                   │ 
  │ ╭ KILL ──────────────────────────────────────────────╮ │ 
  │ │ End this agent's process?                          │ │ 
  │ │                                                    │ │ 
@@ -11,10 +11,10 @@
  │ │ PID        9001, up 1h20                           │ │ 
  │ │ Also ends  nothing else                            │ │ 
  │ │ Stop       SIGTERM (graceful)                      │ │ 
- │ │                                                    │ │ 
- │ │  y  kill    any other key  cancel                  │ │ 
+ ╰ │                                                    │ ╯ 
+ ╭ │  y  kill    any other key  cancel                  │ ╮ 
  │ ╰────────────────────────────────────────────────────╯ │ 
- │ ▍CODEX · codex-personal     ✗ week 100%  ● 1m          │ 
- │›✗ failed        Garden planner         80k    ?    50m │ 
- ╰───────────────────────────────────────── 5–17 of 21 ↕ ─╯ 
+ │  23.4%   61%  412M ▂▂▃▆▅▄▆█▆▅▄▅ 41230 ttam-ui          │ 
+ │   6.8%   18%  220M      ▁▂▃▂▂▂▂  7801 API documentat…  │ 
+ ╰────────────────────────────────────────── 1–2 of 15 ↓ ─╯ 
    y  kill   any other key  cancel                ◐ 2 gaps  

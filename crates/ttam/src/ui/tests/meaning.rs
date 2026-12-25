@@ -82,7 +82,7 @@ fn context_shares_agree_at_half_points_and_only_read_empty_or_full_when_exact() 
             output_since_start: Some(725),
             ..Usage::default()
         };
-        let mut state = UiState::new();
+        let mut state = UiState::without_timeline();
         let frame = text(&render(&s, &mut state, 160, 40));
         let row = frame.lines().find(|line| line.contains("Garden")).unwrap();
         assert!(row.contains(&format!(" {table} +725")), "{used}: {row}");
@@ -112,7 +112,7 @@ fn a_context_share_stays_whole_in_the_selected_session_pane() {
             context_source: Some("last request".into()),
             ..Usage::default()
         };
-        let mut state = UiState::new();
+        let mut state = UiState::without_timeline();
         select(&mut state, &s, "Garden planner");
         for width in [41, 78, 118, 160] {
             let frame = text(&render(&s, &mut state, width, 68));
@@ -146,7 +146,7 @@ fn a_context_pair_survives_the_last_visible_line_of_details() {
             context_source: Some("last request".into()),
             ..Usage::default()
         };
-        let mut state = UiState::new();
+        let mut state = UiState::without_timeline();
         select(&mut state, &s, "Garden planner");
         state.shown.resources = false;
         // Without PLAN and with it.
@@ -395,7 +395,7 @@ fn malformed_parent_cycles_and_vanishing_selection_are_safe() {
     let b = s.agents[1].id.clone();
     s.agents[0].parent_id = Some(b);
     s.agents[1].parent_id = Some(a);
-    let t = text(&render(&s, &mut UiState::new(), 120, 30));
+    let t = text(&render(&s, &mut UiState::new(), 120, 55));
     assert!(t.contains("ttam-ui") && t.contains("Audit ren"), "{t}");
     let mut state = UiState::new();
     select(&mut state, &s, "ttam-ui");
@@ -417,7 +417,7 @@ fn malformed_parent_cycles_and_vanishing_selection_are_safe() {
         parent = agent.id.clone();
         deep.agents.push(agent);
     }
-    let t = text(&render(&deep, &mut UiState::new(), 200, 120));
+    let t = text(&render(&deep, &mut UiState::without_timeline(), 200, 120));
     assert!(t.contains("…│  └─ ") || t.contains("…   └─ "), "{t}");
 }
 

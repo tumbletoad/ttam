@@ -263,7 +263,7 @@ fn turned_spinners_give_the_frame_of_a_whole_draw() {
     use ratatui::backend::TestBackend;
     let s = demo();
     let ctx = ctx(Palette::Dark, false);
-    for (w, h) in [(160, 40), (60, 20), (40, 16), (24, 6)] {
+    for (w, h) in [(160, 40), (60, 32), (40, 16), (24, 6)] {
         let mut uncovered = 0;
         for open in ["", "row", "kill", "help"] {
             let mut state = kill_state(&s, "ttam-ui");
@@ -276,6 +276,10 @@ fn turned_spinners_give_the_frame_of_a_whole_draw() {
                 "help" => state.help = true,
                 _ => {}
             }
+            state.shown.plan = false;
+            state.shown.resources = false;
+            state.shown.events = false;
+            state.timeline = false;
             let (first, later) = (NOW + 500, NOW + 800);
             let again = first + SPINNER.len() as u64 * 100;
             let mut screen = Terminal::new(TestBackend::new(w, h)).unwrap();
@@ -290,7 +294,10 @@ fn turned_spinners_give_the_frame_of_a_whole_draw() {
             match (w, open) {
                 (160, "" | "row") => assert_eq!(turned, 7),
                 (60, "row") => uncovered = turned,
-                (60, "kill") => assert!((1..uncovered).contains(&turned)),
+                (60, "kill") => assert!(
+                    (1..uncovered).contains(&turned),
+                    "turned {turned}/{uncovered}"
+                ),
                 (_, "help") => assert_eq!(turned, 0, "{w}x{h} {open}"),
                 _ => {}
             }

@@ -1,30 +1,30 @@
   ◆    agents 12    working 7    waiting 2            ◌ waiting 12 s for a step after the saved sign-in of claude:work  
  ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
- │ STATE           AGENT                               MODEL               CONTEXT                  LAST ACTIVITY     │ 
+ │ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k          ▁██▄▄▄█▁▄▁▄█▁▄▄▄▄▄                           │ 
+ │ 1+ working 1h · 2+ at once 1h · peak 5                                ██████████████████                           │ 
+ │ STATE           AGENT                             CONTEXT      LAST   60m            now   WORKED   WAITED   WROTE │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d17h  ● 0m                                     │ 
- │ ○ idle          dev-72                              opus-5.5·high       ━━━━━  646k  65%          12h  Bash        │ 
- │ ‖ suspended     notes                               haiku-5.5·low       ━━━━━   12k   6%         2h00  Write       │ 
- │ ⠋ working 26m   ttam-ui                             opus-5.5·high       ━━━━━  182k  18% +12k     15s  Edit        │ 
- │ … quiet         ├─ general-purpose · Check resiz…   opus-5.5·high       ━━━━━   41k   4%          18m  Bash        │ 
- │ ⠇ working 10m   └─ Explore · Audit renderer pari…   opus-5.5·high       ━━━━━   64k   6% +3.1k    13s  Read        │ 
- │ ⠸ working  4m      └─ scout · scan fixtures         haiku-5.5·low       ━━━━━   18k   9% +900     13s  Grep        │ 
- │ ◆ approve 12m   sdk-docs-6f                         sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright… │ 
- │ ◆ answer  28m   dev-72                              opus-5.5·high       ↳ shared 3812               —              │ 
+ │ ○ idle          dev-72                             646k  65%    12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
+ │ ‖ suspended     notes                               12k   6%   2h00   ║║║║║║║║║║║║║║║║║║        0        0       0 │ 
+ │ ⠋ working 26m   ttam-ui                            182k  18%    15s   ▆▆◆◆▆▁▆▆▆◆▆▆▆▆▆▆▆▆      46m      10m     16k │ 
+ │ … quiet         ├─ general-purpose · Check res…     41k   4%    18m             ▆▆▆……………       7m        0       — │ 
+ │ ⠇ working 10m   └─ Explore · Audit renderer pa…     64k   6%    13s                  ▆▆▆      10m        0    4.0k │ 
+ │ ⠸ working  4m      └─ scout · scan fixtures         18k   9%    13s                   ▆▆       4m        0     900 │ 
+ │ ◆ approve 12m   sdk-docs-6f                        185k  18%    12m       ▆▆▆▆▆▁▁▆▁▆◆◆◆◆      22m      12m    2.2k │ 
+ │ ◆ answer  28m   dev-72                            ↳ 3812          —            ▆◆◆◆◆◆◆◆◆       2m      28m       — │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 3d23h  ○ cached 3h00      host 7700 · 3 threads │ 
- │ ? unknown       Old migration plan                  gpt-6.1-sol·high              —                1d              │ 
- │ ○ idle          Debug Bluetooth pairing             gpt-6.1-sol·xhigh   ━━━━━   50k  12% +5.1k   3h57  shell       │ 
- │ ⠦ working  9m   API documentation                   gpt-6.1-sol·high    ━━━━━  121k  30% +8.7k    14s  edit        │ 
- │ ⠋ working  5m   └─ explorer · Map endpoints         gpt-6.1-sol·med     ━━━━━   33k   8%          16s  shell       │ 
- │ ❯ shell    3m   Release checklist                   gpt-6.1-sol·med     ━━━━━  372k  93%          13s  shell       │ 
+ │ ? unknown       Old migration plan                    —          1d   ??????????????????        ?        ?       — │ 
+ │ ○ idle          Debug Bluetooth pairing             50k  12%   3h57   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
+ │ ⠦ working  9m   API documentation                  121k  30%    14s   ▁▆▆▆▁▆▆▁▆▆▆▁▆▁▁▆▆▆      39m        0    8.7k │ 
+ │ ⠋ working  5m   └─ explorer · Map endpoints         33k   8%    16s                   ▆▆       5m        0       — │ 
+ │ ❯ shell    3m   Release checklist                  372k  93%    13s                  ▆▆❯       4m        0       — │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d14h  ● 1m                                     │ 
- │ ✗ failed        Garden planner                      gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  usage limit │ 
- │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 5d23h  ● 0m                                     │ 
- │ ○ idle          Fix the flaky upload test           gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command │ 
- │ ⠧ working  4m   Port the tile cache to Rust         gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    24s  run_command │ 
- │ ⠙ working  3m   └─ Reviewer · Review the cache e…   gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k    14s  run_command │ 
- ╰────────────────────────────────────────────────────────────────── t timeline · U usage · R resources · P projects ─╯ 
- ╭ EVENTS · 22 more ──────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                          │ 
- ╰───────────────────────────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────── t hide timeline · U usage · 1–16 of 21 ↓ ─╯ 
+ ╭ EVENTS · 19 more ───────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ───────────╮ 
+ │   3m ▲ Review the cache eviction        │ │   CPU↓ CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS            │ 
+ │   4m ▲ Claude · scan fixtures started   │ │  23.4% ━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui · T3 Code  │ 
+ │   5m ▲ Codex · Map endpoints started    │ │   6.8% ━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentation  │ 
+ │   7m ▲ Release checklist started        │ │   4.6% ━━━━  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Port the tile ca…  │ 
+ ╰────────────────────────── E all events ─╯ ╰ R focus ───────────────────────────────────────────────── 1–3 of 15 ↓ ─╯ 
    q  quit   ↑↓  select   w  waiting   /  filter   p e r h c  panes   E  events   s  settings   ?  help       C 2 gaps  

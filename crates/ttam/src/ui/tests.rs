@@ -176,7 +176,7 @@ fn lines(buf: &Buffer) -> Vec<String> {
 /// The group line of `title` at `width` with PLAN hidden, inside the
 /// table's border.
 fn group_line(s: &Snapshot, width: u16, title: &str) -> String {
-    let mut state = UiState::new();
+    let mut state = UiState::without_timeline();
     state.shown.plan = false;
     let all = lines(&render(s, &mut state, width, 60));
     let line = all

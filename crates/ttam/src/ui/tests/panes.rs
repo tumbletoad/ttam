@@ -79,7 +79,7 @@ fn one_or_two_lines_left_go_to_the_bottom_pane_and_more_to_older_events() {
             ranges,
             timeline: false,
         };
-        let slots = room.arrange(&room.sizes(), 0).slots;
+        let slots = room.arrange(&room.sizes(false), 0).slots;
         let [Slot::Cards(rows), Slot::Agents(height)] = &slots[..] else {
             panic!("{} panes", slots.len());
         };
@@ -132,7 +132,13 @@ fn a_line_that_split_cards_leave_shows_one_more_session_of_a_table_that_is_cut()
         stack_helpers_coverage: false,
         ..cards_first()
     };
-    let frame = text(&render_layout(&s, layout, &HC, 160, 37));
+    let frame = text(&render_layout(
+        &s,
+        layout,
+        &[HC[0], HC[1], KeyCode::Char('r'), KeyCode::Char('t')],
+        160,
+        37,
+    ));
     for pane in ["EVENTS", "PLAN", "HELPERS", "COVERAGE"] {
         assert!(frame.contains(pane), "{pane}\n{frame}");
     }
@@ -140,7 +146,7 @@ fn a_line_that_split_cards_leave_shows_one_more_session_of_a_table_that_is_cut()
 }
 
 #[test]
-fn short_bodies_drop_panes_from_the_lowest_priority_and_shrink_the_table_last() {
+fn short_bodies_keep_agents_visible_and_admit_other_panes_by_priority() {
     let s = demo();
     let keys = [KeyCode::Down, KeyCode::Char('h'), KeyCode::Char('c')];
     // Priority order, highest first.
@@ -148,8 +154,8 @@ fn short_bodies_drop_panes_from_the_lowest_priority_and_shrink_the_table_last() 
         let t = text(buf);
         [
             t.contains("STATE"),
-            t.contains("╭ PLAN"),
             t.contains("╭ RESOURCES"),
+            t.contains("╭ PLAN"),
             t.contains("EVENTS"),
             t.contains("DETAILS ·"),
             t.contains("HELPERS"),
@@ -159,8 +165,8 @@ fn short_bodies_drop_panes_from_the_lowest_priority_and_shrink_the_table_last() 
     // The key that hides each pane of `shown`.
     let hide = [
         None,
-        Some(KeyCode::Char('p')),
         Some(KeyCode::Char('r')),
+        Some(KeyCode::Char('p')),
         Some(KeyCode::Char('e')),
         Some(KeyCode::Esc),
         Some(KeyCode::Char('h')),
@@ -199,10 +205,16 @@ fn short_bodies_drop_panes_from_the_lowest_priority_and_shrink_the_table_last() 
                 );
             }
         }
-        // The table keeps every row while any card below it is shown.
-        if now[2..].iter().any(|&on| on) || card {
-            assert_eq!(visible_names(&buf), 17, "{h}: the table shrank first\n{t}");
-        }
+        let rows = t
+            .lines()
+            .skip_while(|line| !line.contains("STATE"))
+            .skip(2)
+            .take_while(|line| !line.contains("╰"))
+            .count();
+        assert!(
+            rows >= usize::from(((h - 2) * 2 / 5).min(21)),
+            "{h}: too few agents\n{t}"
+        );
         assert_complete_cards(&buf, &format!("200x{h}"));
         previous = Some((now, card));
     }
@@ -537,7 +549,6 @@ fn resources_share_a_row_with_events_and_leave_the_side_cards_stacked() {
 fn timeline_preserves_plan_and_shows_overlap_above_an_open_panel() {
     let s = demo();
     let mut state = UiState::new();
-    key(&mut state, &s, KeyCode::Char('t'));
     let dashboard = text(&render(&s, &mut state, 160, 40));
     assert!(
         dashboard.contains("╭ PLAN") && dashboard.contains("peak 5"),
@@ -630,7 +641,7 @@ fn helpers_and_coverage_stack_next_to_events_when_there_is_room() {
         LayoutSettings::default(),
         &[KeyCode::Char('r'), HC[0], HC[1]],
         200,
-        40,
+        36,
     );
     let t = text(&buf);
     assert!(t.contains("HELPERS") && !t.contains("COVERAGE ·"), "{t}");
@@ -779,7 +790,7 @@ fn pane_toggles_show_and_hide_each_pane_and_gaps_stay_marked() {
     key(&mut state, &s, KeyCode::Char('r'));
     // Only the table is left, and it keeps its place under the bar.
     let all = lines(&render(&s, &mut state, 200, 50));
-    assert!(all[3].contains("STATE"), "{}", all.join("\n"));
+    assert!(all[5].contains("STATE"), "{}", all.join("\n"));
     key(&mut state, &s, KeyCode::Char('p'));
     key(&mut state, &s, KeyCode::Char('e'));
     let t = render_text(&mut state, &s);
@@ -817,11 +828,11 @@ fn pane_toggles_show_and_hide_each_pane_and_gaps_stay_marked() {
 fn hiding_a_pane_that_is_not_on_screen_says_so() {
     let s = demo();
     let mut state = UiState::new();
-    // At 100x24 EVENTS is on but has no room.
-    let t = text(&render(&s, &mut state, 100, 24));
+    // At 100x16 EVENTS is on but has no room.
+    let t = text(&render(&s, &mut state, 100, 16));
     assert!(!t.contains("EVENTS"), "{t}");
     key(&mut state, &s, KeyCode::Char('e'));
-    let t = text(&render(&s, &mut state, 100, 24));
+    let t = text(&render(&s, &mut state, 100, 16));
     assert!(t.contains("EVENTS hidden"), "{t}");
     // A pane on screen just goes away.
     render(&s, &mut state, 100, 40);
@@ -1123,7 +1134,7 @@ fn stale_snapshots_turn_the_clock_and_border_red_until_fresh() {
     let theme = Theme::new(Palette::Dark);
     let buf = render_with(
         &s,
-        &mut UiState::new(),
+        &mut UiState::without_timeline(),
         &ctx(Palette::Dark, false),
         120,
         30,
@@ -1137,7 +1148,7 @@ fn stale_snapshots_turn_the_clock_and_border_red_until_fresh() {
         theme.role_of(buf[(1, y)].fg)
     };
     assert_eq!(corner(&buf), Some(Role::Red));
-    let fresh = render(&s, &mut UiState::new(), 120, 30);
+    let fresh = render(&s, &mut UiState::without_timeline(), 120, 30);
     assert!(!text(&fresh).contains("stale"));
     assert_eq!(corner(&fresh), Some(Role::Track));
 }
@@ -1150,9 +1161,9 @@ fn first_collection_empty_and_no_match_states() {
     let mut first = Snapshot::empty();
     first.captured_at_ms = NOW;
     for (w, h) in [(100, 24), (60, 20)] {
-        let t = text(&render(&first, &mut UiState::new(), w, h));
+        let t = text(&render(&first, &mut UiState::without_timeline(), w, h));
         assert!(t.contains("collecting") && !t.contains('╭'), "{t}");
-        let buf = render(&empty, &mut UiState::new(), w, h);
+        let buf = render(&empty, &mut UiState::without_timeline(), w, h);
         let t = text(&buf);
         // The providers' names where they fit.
         let named = no_sessions();
@@ -1166,14 +1177,14 @@ fn first_collection_empty_and_no_match_states() {
         let top = all.iter().position(|l| l.contains("STATE")).unwrap() - 1;
         let bottom = top + all[top..].iter().position(|l| l.contains('╰')).unwrap();
         assert_eq!(bottom - top + 1, 5, "the empty table card is 5 lines\n{t}");
-        let mut state = UiState::new();
+        let mut state = UiState::without_timeline();
         state.filter = "zz".into();
         let t = text(&render(&demo(), &mut state, w, h));
         assert!(t.contains("No sessions match \"zz\""), "{t}");
     }
-    let t = text(&render(&empty, &mut UiState::new(), 36, 10));
+    let t = text(&render(&empty, &mut UiState::without_timeline(), 36, 10));
     assert!(t.contains("No sessions found.") && !t.contains('╭'), "{t}");
-    let mut state = UiState::new();
+    let mut state = UiState::without_timeline();
     state.filter = "e".into();
     let t = text(&render(&demo(), &mut state, 24, 8));
     assert!(t.contains("filter \"e\""), "{t}");
@@ -1211,7 +1222,10 @@ fn every_palette_is_legible_and_paints_no_background() {
                 }
             }
         }
-        assert_eq!(visible_names(&buf), 17, "{palette:?}");
+        assert!(
+            selected_line(&buf).is_some_and(|line| line.contains("Garden planner")),
+            "{palette:?}"
+        );
     }
 }
 

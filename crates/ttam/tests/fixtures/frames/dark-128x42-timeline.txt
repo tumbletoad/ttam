@@ -11,16 +11,16 @@
  │   credits 1,200                                    │   week · Argon               ━━━━━━━━━━   0%                          │ 
  ╰────────────────────────────────────────────────────┴─────────────────────────────────────────────────────── U all details ─╯ 
  ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
- │ last hour · 4 sessions worked 1h29 · waited 10m · wrote 25k                                                                │ 
- │ 1+ working 58m · 2+ at once 27m · peak 3                        ▃▅▅▅▅▃▅▅▃▃▅▅▃▃▅▅▃▃▅▅▅▅▅▅▃▃▃▅███▅                           │ 
- │ STATE           AGENT                       CONTEXT      LAST   60m             30m          now   WORKED   WAITED   WROTE │ 
+ │ last hour · 4 sessions worked 1h29 · waited 10m · wrote 25k               ▂▂▂ ▂▂▂▂▂ ▂ ▂▂▂▂▂ ▂██▂                           │ 
+ │ 1+ working 58m · 2+ at once 27m · peak 3                                  ███▅█████▅█▅█████▅████                           │ 
+ │ STATE           AGENT                    CONTEXT            LAST          60m        30m     now   WORKED   WAITED   WROTE │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   1 session           week  36% 2d18h  ● 0m                                              46m      10m     16k │ 
- │›⠦ working 26m   ttam-ui                      182k  18%     3s   ▆▆▆▆◆◆◆▆▆▁▆▆▆▁▆◆◆◆▆▆▆▆▆▆▆▆▆▆▆▆▆▆      46m      10m     16k │ 
+ │›⠦ working 26m   ttam-ui                  ━━━━━  182k  18%     3s  Edit    ▆▆▆◆◆▆▁▆▆▆▆◆▆▆▆▆▆▆▆▆▆▆      46m      10m     16k │ 
  │ ▍CODEX · codex-work   3 sessions   week  71% 4d     ○ cached 3h00          host 7700 · 2 threads      43m        0    8.7k │ 
- │ ○ idle          Debug Bluetooth pairing       50k  12%   3h57   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
- │ ⠹ working  9m   API documentation            121k  30%     2s   ▁▆▆▆▆▆▆▁▁▆▆▆▁▁▁▆▆▆▆▁▁▆▆▁▁▁▁▆▆▆▆▆      39m        0    8.7k │ 
- │ ❯ shell    3m   Release checklist            372k  93%     1s                               ▆▆❯❯       4m        0       — │ 
+ │ ○ idle          Debug Bluetooth pairi…   ━━━━━   50k  12%   3h57  shell   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
+ │ ⠹ working  9m   API documentation        ━━━━━  121k  30%     2s  edit    ▁▆▆▆▆▁▆▆▁▁▆▆▆▁▆▆▁▁▁▆▆▆      39m        0    8.7k │ 
+ │ ❯ shell    3m   Release checklist        ━━━━━  372k  93%     1s  shell                      ▆▆❯       4m        0       — │ 
  ╰ ▆ working   ◆ waiting   ❯ shell   ▁ idle   blank: no history ──────────────────────────────────────────── t hide timeline ─╯ 
  ╭ DETAILS · ttam-ui ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                  ACTIVITY                                  RESOURCES AND USAGE                    │ 
@@ -30,13 +30,13 @@
  │ version   2.1.311                         model     claude-opus-5-5                 output    +12k since TTAM started      │ 
  │ surface   T3 Code · Claude session re…    effort    high                            usage     transcript per-message dedu… │ 
  │ uptime    1h12                            project   ~/.t3/worktrees/ttam/t3-5e1…    note      Synthetic demo row.          │ 
+ │ evidence  exact process start identit…    branch    feature/wide-layout                                                    │ 
  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
- ╭ EVENTS · 17 more ───────────────────────────────────────────────────────╮ ╭ RESOURCES · 3 more ────────────────────────────╮ 
- │   3m  ▲  Antigravity · Review the cache eviction started                │ │  CPU↓    MEM    PID  PROCESS                   │ 
- │   4m  ▲  Claude · scan fixtures started                                 │ │ 23.4%   412M  41230  ttam-ui · T3 Code         │ 
- │   5m  ▲  Codex · Map endpoints started                                  │ │  6.8%   220M   7801  API documentation         │ 
- │   7m  ▲  Codex · Release checklist started                              │ │  1.2%   340M   7700  2 threads · shared host   │ 
- │   9m  ▼  Antigravity · Draft the tile format notes ended                │ │  0.0%   260M   7802  helper · Codex app server │ 
- │  10m  ▲  Claude · Audit renderer parity started                         │ │  0.0%   188M   4420  helper · Claude CLI       │ 
- ╰────────────────────────────────────────────────────────── E all events ─╯ ╰────────────────────────────── R all resources ─╯ 
+ ╭ EVENTS · 18 more ──────────────────────────╮ ╭ RESOURCES · all 3 hosts + 5 helpers · CPU 31.4% · MEM 1.6G ─────────────────╮ 
+ │   3m ▲ Review the cache eviction started   │ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS               │ 
+ │   4m ▲ Claude · scan fixtures started      │ │  23.4% ━━━━━━  75%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui · T3 Code     │ 
+ │   5m ▲ Codex · Map endpoints started       │ │   6.8% ━━━━━━  22%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentation     │ 
+ │   7m ▲ Codex · Release checklist started   │ │   1.2% ━━━━━━   4%  340M        ▁▁▂▁▁      3.9%  7700 2 threads             │ 
+ │   9m ▼ Draft the tile format notes ended   │ │   0.0% ━━━━━━   0%  260M            —         —  7802 helper · Codex app…   │ 
+ ╰───────────────────────────── E all events ─╯ ╰ R focus ─────────────────────────────────────────────────────── 1–4 of 8 ↓ ─╯ 
   q quit  ↑↓ select  / filter  Esc clear  Enter open  x kill  p e r h c panes  E events  s settings  ? help           C 2 gaps  

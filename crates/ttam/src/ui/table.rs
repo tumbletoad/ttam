@@ -166,7 +166,7 @@ pub(super) fn draw_table(
     };
     let width = usize::from(inner.width);
     let spacing = state.layout.spacing.into();
-    let plan = if state.timeline {
+    let plan = if state.timeline && view.agent_rows > 0 {
         // The border's own two cells, and the two beside it.
         let borderless = if bordered { 0 } else { 4 };
         timeline::plan_with_hour(view, ctx, width, borderless, spacing)
@@ -185,17 +185,35 @@ pub(super) fn draw_table(
     let overview = (bordered || (inner.height >= 10 && width >= 35))
         && view.agent_rows > 0
         && table.plan.hour.is_some();
-    let separate = overview && state.panel == Panel::None;
+    let separate = overview && matches!(state.panel, Panel::None | Panel::Resources(_));
     let mut chart_above_header = false;
     if overview && let Some(hour) = &table.plan.hour {
         let t = ctx.theme;
+        let span = table.plan.span(Col::Hour);
+        let mut stacked = false;
         if separate {
+            let mut summary = hour.summary(width, 0, false, t);
+            if let (Some((before, cells)), Some(work)) = (span, &hour.working) {
+                let shorter = hour.beside_chart(before.saturating_sub(2), t);
+                if !shorter.is_empty() || summary.is_empty() {
+                    summary = shorter;
+                    stacked = true;
+                    put(
+                        buf,
+                        inner.x + before as u16,
+                        inner.y,
+                        cells,
+                        work.stacked(true, t).collect(),
+                        Align::Left,
+                    );
+                }
+            }
             put(
                 buf,
                 inner.x,
                 inner.y,
-                width,
-                hour.summary(width, 0, false, t),
+                width_of(&summary),
+                summary,
                 Align::Left,
             );
             table.inner.y += 2;
@@ -203,8 +221,9 @@ pub(super) fn draw_table(
         }
         // Above an open panel the summary stays in the title and the chart
         // takes the space of the rule, leaving the same number of agent rows.
-        if let Some((before, cells)) = table.plan.span(Col::Hour)
-            && let Some(work) = hour.work_line(before, table.plan.width(Col::Worked) > 0, t)
+        if let Some((before, cells)) = span
+            && let Some(work) =
+                hour.work_line(before, table.plan.width(Col::Worked) > 0, stacked, t)
         {
             put(
                 buf,

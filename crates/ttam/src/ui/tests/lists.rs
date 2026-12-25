@@ -239,7 +239,7 @@ fn events_are_newest_first_labelled_and_expand_to_thirty() {
     let mut s = demo();
     // Producer order must not matter.
     s.events.reverse();
-    let t = text(&render(&s, &mut UiState::new(), 200, 50));
+    let t = text(&render(&s, &mut UiState::new(), 260, 50));
     let first = t.find("scan fixtures started").unwrap();
     let second = t.find("Audit renderer parity started").unwrap();
     assert!(first < second, "{t}");
@@ -718,7 +718,7 @@ fn the_pause_chart_keeps_its_scale_as_times_and_the_peak_change_width() {
 #[test]
 fn pauses_keep_the_dashboard_beside_the_wait_totals() {
     let s = demo();
-    let mut state = UiState::new();
+    let mut state = UiState::without_timeline();
     for (w, h) in [(66, 12), (66, 13), (80, 24)] {
         let frame = text(&render(&s, &mut state, w, h));
         assert!(frame.contains("W pauses"), "{frame}");
@@ -763,7 +763,6 @@ fn a_long_pause_list_keeps_the_whole_screen_when_the_table_would_crowd_it_out() 
 fn a_wide_borderless_timeline_offers_pauses_beside_the_other_keys() {
     let s = demo();
     let mut state = UiState::new();
-    key(&mut state, &s, KeyCode::Char('t'));
     // The extra shortcut must not cost the session count or another key.
     for width in [120, 160] {
         let frame = text(&render(&s, &mut state, width, 12));
@@ -781,7 +780,6 @@ fn a_timeline_of_only_a_matching_child_still_offers_pauses() {
     let s = demo();
     let mut state = UiState::new();
     state.filter = "scout".into();
-    key(&mut state, &s, KeyCode::Char('t'));
     for height in [12, 24] {
         let frame = text(&render(&s, &mut state, 160, height));
         assert!(

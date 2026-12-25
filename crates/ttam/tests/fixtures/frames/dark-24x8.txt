@@ -1,8 +1,8 @@
  ◆ 12 work 7 wait 2   ● 
-     AGENT              
+    AGENT           now 
  ──────── 1–4 of 21 ↓ ─ 
  ▍CLAUDE CODE   5 sess… 
- ○   dev-72             
- ‖   notes              
- ⠦   ttam-ui            
+ ○  dev-72       ▁▁▁▁▁▁ 
+ ‖  notes        ║║║║║║ 
+ ⠦  ttam-ui      ▆▆▆▆▆▆ 
   q  quit   ?  help     

@@ -9,6 +9,69 @@ fn resources_text(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> String {
 }
 
 #[test]
+fn the_dashboard_shares_a_row_and_expands_resources_on_focus() {
+    use KeyCode::*;
+    let s = demo();
+    let mut state = UiState::new();
+    for (width, height) in [(120, 30), (120, 40), (160, 40), (240, 60)] {
+        let normal = render(&s, &mut state, width, height);
+        let frame = text(&normal);
+        let start = find(&normal, "╭ RESOURCES").expect(&frame);
+        let (x, y) = find(&normal, "╭ EVENTS").expect(&frame);
+        assert_eq!(y, start.1);
+        assert!(usize::from(width) - start.0 > start.0 - x, "{frame}");
+        for label in [
+            "CPU SHARE",
+            "RECENT CPU",
+            "PEAK CPU",
+            "R focus",
+            "t hide timeline",
+        ] {
+            assert!(frame.contains(label), "{frame}");
+        }
+        let axis = find(&normal, "60m").expect(&frame);
+        let peak = (axis.0..find(&normal, " now ").unwrap().0 + 4).any(|x| {
+            (1..=2).all(|offset| normal[(x as u16, (axis.1 - offset) as u16)].symbol() == "█")
+        });
+        assert!(peak, "{frame}");
+        key(&mut state, &s, Char('R'));
+        key(&mut state, &s, Tab);
+        let sorted = render(&s, &mut state, width, height);
+        let expanded = find(&sorted, "╭ RESOURCES").unwrap();
+        assert_eq!(expanded.0, start.0);
+        assert!(find(&sorted, "╭ AGENTS").unwrap().1 < expanded.1);
+        if height >= 40 {
+            assert!(!text(&sorted).contains("of 15"), "{}", text(&sorted));
+        }
+        assert!(text(&sorted).contains("MEM SHARE"));
+        key(&mut state, &s, Esc);
+        assert_eq!(render(&s, &mut state, width, height), normal);
+    }
+    key(&mut state, &s, Char('t'));
+    let plain = text(&render(&s, &mut state, 160, 40));
+    assert!(
+        !plain.contains("WAITED") && plain.contains("RECENT CPU"),
+        "{plain}"
+    );
+}
+
+#[test]
+fn dashboard_pages_by_process_rows_and_restores_the_hidden_pane_setting() {
+    use KeyCode::*;
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, Char('r'));
+    key(&mut state, &s, Char('R'));
+    let first = resources_text(&s, &mut state, 100, 24);
+    assert!(first.contains("1–7 of 15"), "{first}");
+    key(&mut state, &s, PageDown);
+    let next = resources_text(&s, &mut state, 100, 24);
+    assert!(next.contains("7–13 of 15"), "{next}");
+    key(&mut state, &s, Esc);
+    assert!(!text(&render(&s, &mut state, 160, 40)).contains("╭ RESOURCES"));
+}
+
+#[test]
 fn dashboard_shows_the_busiest_hosts_even_when_agents_are_filtered() {
     use KeyCode::*;
     let s = demo();
@@ -117,6 +180,8 @@ fn the_host_names_each_request_but_the_whole_process_only_says_waiting() {
         a.waiting_for = request;
     }
     let mut state = UiState::new();
+    state.shown.events = false;
+    state.shown.plan = false;
     key(&mut state, &s, KeyCode::Char('R'));
     let processes = resources_text(&s, &mut state, 160, 40);
     assert!(
@@ -128,7 +193,7 @@ fn the_host_names_each_request_but_the_whole_process_only_says_waiting() {
     key(&mut state, &s, KeyCode::Home);
     key(&mut state, &s, KeyCode::Enter);
     for w in [24, 100] {
-        let list = text(&render(&s, &mut state, w, 24));
+        let list = text(&render(&s, &mut state, w, 42));
         let (_, host) = list.split_once("HOST 41230").expect(&list);
         for word in ["approve", "answer", "dialog", "waiting"] {
             let line = host
@@ -332,8 +397,10 @@ fn resources_say_what_each_hosts_agents_do() {
     let mut s = demo();
     let panel = |s: &Snapshot| {
         let mut state = UiState::new();
+        state.shown.events = false;
+        state.shown.plan = false;
         key(&mut state, s, KeyCode::Char('R'));
-        resources_text(s, &mut state, 140, 44)
+        resources_text(s, &mut state, 140, 54)
     };
     let shows = |s: &Snapshot, hosts: &[(&str, &str)], idle: &str| {
         let panel = panel(s);
@@ -425,6 +492,8 @@ fn resources_keep_totals_in_snapshot_order_for_both_sorts() {
 fn resources_show_the_share_next_to_the_ranked_metric() {
     let s = demo();
     let mut state = UiState::new();
+    state.shown.events = false;
+    state.shown.plan = false;
     key(&mut state, &s, KeyCode::Char('R'));
     for (sort, value, share) in [("CPU↓", "23.4%", "61%"), ("MEM↓", "412M", "13%")] {
         let panel = resources_text(&s, &mut state, 40, 12);
@@ -512,9 +581,11 @@ fn resources_beside_agents_tell_long_names_apart_at_every_width() {
         session.unwrap().name = name.into();
     }
     let mut state = UiState::new();
+    state.shown.events = false;
+    state.shown.plan = false;
     key(&mut state, &s, KeyCode::Char('R'));
     let shows = |width| {
-        let panel = resources_text(&s, &mut state, width, 24);
+        let panel = resources_text(&s, &mut state, width, 54);
         let agents = panel.contains(" AGENTS ");
         assert!(
             !agents || names.iter().all(|name| panel.contains(name)),
@@ -622,8 +693,10 @@ fn resources_distinguish_a_trace_from_zero_in_totals_shares_and_peaks() {
 fn resources_keep_missing_cpu_distinct_from_zero_after_refresh() {
     let mut s = demo();
     let mut state = UiState::new();
+    state.shown.events = false;
+    state.shown.plan = false;
     key(&mut state, &s, KeyCode::Char('R'));
-    let before = resources_text(&s, &mut state, 120, 46);
+    let before = resources_text(&s, &mut state, 120, 54);
     assert!(before.find("41230").unwrap() < before.find("3812").unwrap());
     assert!(
         before.contains("CPU SHARE") && before.contains("CPU 38.6%"),
@@ -638,14 +711,14 @@ fn resources_keep_missing_cpu_distinct_from_zero_after_refresh() {
     s.resources[0].cpu_percent = None;
     s.resources[0].cpu_history.clear();
     state.reconcile(&s, NOW);
-    let after = resources_text(&s, &mut state, 120, 46);
+    let after = resources_text(&s, &mut state, 120, 54);
     assert!(after.contains("CPU —"), "{after}");
     let columns = before
         .lines()
         .find(|line| line.contains("CPU SHARE"))
         .unwrap();
     assert!(after.lines().any(|line| line == columns), "{after}");
-    let first = resources_text(&export::without_cpu_rates(demo()), &mut state, 120, 46);
+    let first = resources_text(&export::without_cpu_rates(demo()), &mut state, 120, 54);
     assert!(first.lines().any(|line| line == columns), "{first}");
     assert!(
         after.find("41230").unwrap() > after.find("3812").unwrap(),
@@ -679,6 +752,8 @@ fn resources_share_counts_helpers_and_peak_uses_only_recent_known_rates() {
         r.cpu_percent = Some(0.0);
     }
     let mut state = UiState::new();
+    state.shown.events = false;
+    state.shown.plan = false;
     key(&mut state, &s, KeyCode::Char('R'));
     let idle = resources_text(&s, &mut state, 120, 44);
     assert!(
@@ -784,7 +859,7 @@ fn resources_page_over_processes_without_counting_the_header() {
 #[test]
 fn shared_host_numbers_appear_once_and_totals_sum_owners() {
     let s = demo();
-    let t = text(&render(&s, &mut UiState::new(), 200, 50));
+    let t = text(&render(&s, &mut UiState::without_timeline(), 200, 50));
     let t = t.split("╭ RESOURCES").next().unwrap();
     assert_eq!(t.matches("340M").count(), 1, "host memory once\n{t}");
     assert_eq!(
@@ -845,7 +920,7 @@ fn separate_child_process_resources_are_visible_once() {
         View::build(&s, "", NOW).owned(child),
         Owned::Own(Some(_))
     ));
-    let t = text(&render(&s, &mut UiState::new(), 200, 50));
+    let t = text(&render(&s, &mut UiState::without_timeline(), 200, 50));
     let t = t.split("╭ RESOURCES").next().unwrap();
     assert_eq!(t.matches("181M").count(), 1, "{t}");
     assert!(!t.contains("↳ 9999"), "{t}");
@@ -856,7 +931,7 @@ fn separate_child_process_resources_are_visible_once() {
     sibling.name = "Other child".into();
     s.agents.push(sibling);
     assert!(matches!(View::build(&s, "", NOW).owned(child), Owned::Hosted(p) if p == owner));
-    let t = text(&render(&s, &mut UiState::new(), 200, 50));
+    let t = text(&render(&s, &mut UiState::without_timeline(), 200, 50));
     let t = t.split("╭ RESOURCES").next().unwrap();
     assert_eq!(t.matches("181M").count(), 1, "{t}");
     assert_eq!(t.matches("↳ 9999").count(), 2, "{t}");

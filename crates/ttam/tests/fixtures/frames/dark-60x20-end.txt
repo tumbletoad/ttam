@@ -1,20 +1,20 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
  ╭ AGENTS ───────────────────────────────────── W pauses ─╮ 
- │ STATE           AGENT                CONTEXT      LAST │ 
+ │ work 3h18 · wait 50m    ▁█▄▄█▄▄█▁▄▄▄                   │ 
+ │ 2+ working 1h · peak 5  ████████████                   │ 
+ │     AGENT               60m      now   WORKED   WAITED │ 
  │ ────────────────────────────────────────────────────── │ 
- │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 
- │ ◆ answer  28m   dev-72               ↳ 3812          — │ 
- │ ▍CODEX · codex-work           week  71%  ○ 3h00        │ 
- │ ? unknown       Old migration plan       —          1d │ 
- │ ○ idle          Debug Bluetooth p…     50k  12%   3h57 │ 
- │ ⠹ working  9m   API documentation     121k  30%     2s │ 
- │ ⠦ working  5m   └─ explorer · Map…     33k   8%     4s │ 
- │ ❯ shell    3m   Release checklist     372k  93%     1s │ 
  │ ▍CODEX · codex-personal     ✗ week 100%  ● 1m          │ 
- │ ✗ failed        Garden planner         80k    ?    50m │ 
+ │ ✗   Garden planner      ▆▆✗✗✗✗✗✗✗✗✗✗      10m        0 │ 
  │ ▍ANTIGRAVITY              wk·Gemi…  30%  ● 0m          │ 
- │ ○ idle          Fix the flaky upl…     58k    ?     6m │ 
- │ ⠸ working  4m   Port the tile cac…     96k    ?    12s │ 
- │›⠧ working  3m   └─ Reviewer · Rev…     32k    ?     2s │ 
- ╰──── t timeline · U usage · R resources · 9–21 of 21 ↑ ─╯ 
+ │ ○   Fix the flaky up…   ▁▆▆▆▆▁▆▆▁▆▆▁      37m        0 │ 
+ │ ⠸   Port the tile ca…   ▁▆▆▁▆▆▆▆▁▆▁▆      38m        0 │ 
+ │›⠧   └─ Reviewer · Re…              ▆       3m        0 │ 
+ │                                                        │ 
+ ╰──────────── t hide timeline · U usage · 16–21 of 21 ↑ ─╯ 
+ ╭ RESOURCES · 10 hosts, 5 helpers ───────────────────────╮ 
+ │   CPU↓ SHARE   MEM   RECENT CPU   PID PROCESS          │ 
+ │  23.4%   61%  412M ▂▂▃▆▅▄▆█▆▅▄▅ 41230 ttam-ui          │ 
+ │   6.8%   18%  220M      ▁▂▃▂▂▂▂  7801 API documentat…  │ 
+ ╰ R focus ───────────────────────────────── 1–2 of 15 ↓ ─╯ 
    q  quit   ?  help  DETAILS does not fit · Enter opens it 

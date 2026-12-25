@@ -17,8 +17,8 @@ use ttam_core::model::{Activity, Agent, EndedSession, Stretch};
 
 /// The shortest strip beside the totals, and the longest without them.
 const SHORT: usize = 12;
-/// The shortest strip beside WROTE, which a window of 100 columns has room for.
-const SHORT_BY_WROTE: usize = 18;
+/// The shortest strip beside WROTE.
+const SHORT_BY_WROTE: usize = 17;
 /// The shortest strip, in a window of the smallest size.
 const SHORTEST: usize = 6;
 /// WORKED and WAITED.
@@ -466,7 +466,13 @@ impl Timeline {
 
     /// Each bar lines up with its column
     /// of history, even on a table too narrow for the totals.
-    pub(super) fn work_line(&self, before: usize, totals: bool, t: Theme) -> Option<Vec<Seg>> {
+    pub(super) fn work_line(
+        &self,
+        before: usize,
+        totals: bool,
+        stacked: bool,
+        t: Theme,
+    ) -> Option<Vec<Seg>> {
         let work = self.working.as_ref()?;
         let dim = |text: &str| seg(text, t.s(Role::Dim));
         let duration = |ms| seg(elapsed(ms, 6), t.s(Role::Green));
@@ -493,7 +499,11 @@ impl Timeline {
         let gap = before.checked_sub(width_of(&line) + 1)?;
         line.push(dim(" "));
         line.push(dim(&" ".repeat(gap)));
-        line.extend(work.bars(1, Role::Green, t));
+        if stacked {
+            line.extend(work.stacked(false, t));
+        } else {
+            line.extend(work.bars(1, Role::Green, t));
+        }
         Some(line)
     }
 
@@ -527,6 +537,25 @@ impl Timeline {
         }
         let fits = forms(total.compact(t)).into_iter().find(fits);
         fits.map(|(form, _)| form).unwrap_or_default()
+    }
+
+    pub(super) fn beside_chart(&self, width: usize, t: Theme) -> Vec<Seg> {
+        let summary = self.summary(width, 0, false, t);
+        if summary.is_empty()
+            && let Some((_, total)) = &self.total
+        {
+            let [worked, waited, _] = total.compact(t);
+            let short = vec![
+                seg("work ", t.s(Role::Dim)),
+                worked,
+                seg(" · wait ", t.s(Role::Dim)),
+                waited,
+            ];
+            if width_of(&short) <= width {
+                return short;
+            }
+        }
+        summary
     }
 
     /// The legend in one line of at most `width` cells, or nothing. What a
@@ -567,8 +596,9 @@ pub(super) fn plan_with_hour(
     let mark = StateMode::Mark.width();
     let gap = GAP + spacing;
     let totals = 3 * gap + 2 * TOTAL_W;
-    // The mark, and a name as narrow as the table makes it.
-    let first = mark + gap + 16;
+    // Give the table a head start for a name, compact context and last activity
+    // before growing the strip or adding WROTE.
+    let first = mark + gap + 16 + gap + 10 + gap + 4;
     let mut plan;
     if let Some(room) = width
         .checked_sub(totals + borderless)
@@ -662,8 +692,11 @@ mod tests {
         export::text(&buf).lines().map(str::to_owned).collect()
     }
 
+    // At default spacing each cell covers one minute at this width.
+    const MINUTE_WIDTH: u16 = 201;
+
     fn row(s: &Snapshot) -> String {
-        let lines = drawn(s, &mut UiState::new(), 181, 10);
+        let lines = drawn(s, &mut UiState::new(), MINUTE_WIDTH, 10);
         let row = lines.iter().find(|line| line.contains("ttam-ui"));
         row.expect("the session")
             .trim_end_matches(['│', ' '])
@@ -814,7 +847,7 @@ mod tests {
         let minutes = did(&[(Working, 60), (Waiting, 1)]);
         let mut s = minutes.clone();
         s.agents[0].timeline[1].since_ms -= 1_000;
-        let lines = drawn(&s, &mut UiState::new(), 181, 10);
+        let lines = drawn(&s, &mut UiState::new(), MINUTE_WIDTH, 10);
         assert!(
             lines[1].contains("worked 58m59s · waited 1m01s"),
             "{}",
@@ -856,7 +889,7 @@ mod tests {
             "▆".repeat(9)
         );
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
-        let lines = drawn(&s, &mut UiState::new(), 181, 10);
+        let lines = drawn(&s, &mut UiState::new(), MINUTE_WIDTH, 10);
         let summary = "│ last hour · 1 session worked 24m · waited 15m · wrote 1.9k in 23m";
         assert!(lines[0].contains("W pauses"));
         assert!(lines[1].starts_with(summary), "{}", lines[1]);
@@ -914,6 +947,13 @@ mod tests {
                 let axis: Vec<_> = lines[3].chars().collect();
                 let start = chart.chars().position(bar).expect("work bars");
                 let end = start + chart.chars().filter(|&ch| bar(ch)).count();
+                if width == 60 && spacing == 1 {
+                    assert!(
+                        lines[1].chars().skip(start).take(end - start).any(bar),
+                        "{}",
+                        lines[1]
+                    );
+                }
                 assert_eq!(
                     axis[start..start + 3],
                     ['6', '0', 'm'],
@@ -934,7 +974,7 @@ mod tests {
             "▆".repeat(20)
         );
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
-        let lines = drawn(&s, &mut UiState::new(), 181, 10);
+        let lines = drawn(&s, &mut UiState::new(), MINUTE_WIDTH, 10);
         assert!(lines[9].contains("▆ working   blank: no history ─"));
     }
 
@@ -946,7 +986,7 @@ mod tests {
             "{}",
             row(&s)
         );
-        let lines = drawn(&s, &mut UiState::new(), 181, 10);
+        let lines = drawn(&s, &mut UiState::new(), MINUTE_WIDTH, 10);
         assert!(lines[1].contains("1 session worked ? · waited ? · wrote "));
     }
 
@@ -1065,7 +1105,11 @@ mod tests {
         }
         let wrote = |s: &Snapshot| {
             let lines = drawn(s, &mut UiState::new(), 200, 40);
-            let summary = lines[1].trim_end_matches(['│', ' ']);
+            let summary = lines[1]
+                .split("  ")
+                .find(|s| s.contains("waited"))
+                .unwrap()
+                .trim_end();
             let (_, sum) = summary.split_once("waited 50m").unwrap();
             let cell = |line: &String| {
                 line.trim_end_matches([' ', '│'])
