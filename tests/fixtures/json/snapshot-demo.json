@@ -1731,7 +1731,7 @@
     },
     {
       "severity": "warning",
-      "source": "claude",
+      "source": "claude:claude",
       "message": "1 workflow member has an unverified transcript identity; it is omitted."
     },
     {
@@ -1741,7 +1741,7 @@
     },
     {
       "severity": "info",
-      "source": "account_usage",
+      "source": "plan usage",
       "message": "Live usage is off here; this reading comes from cached usage."
     },
     {

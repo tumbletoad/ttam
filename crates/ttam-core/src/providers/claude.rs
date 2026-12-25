@@ -319,6 +319,9 @@ impl ClaudeCollector {
             );
         }
         out.incomplete = budget.remaining == 0 || !complete;
+        for note in &mut out.diagnostics {
+            note.source = home.source(Provider::Claude);
+        }
         out
     }
 
@@ -501,8 +504,9 @@ impl crate::providers::Sessions for ClaudeCollector {
     }
 }
 
+/// A note on the home that is collected, which gives it its source.
 fn warn(out: &mut ProviderResult, message: &str) {
     if out.diagnostics.len() < 64 && !out.diagnostics.iter().any(|d| d.message == message) {
-        out.diagnostics.push(Diagnostic::warning("claude", message));
+        out.diagnostics.push(Diagnostic::warning("", message));
     }
 }
