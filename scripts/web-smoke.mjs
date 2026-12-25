@@ -510,6 +510,19 @@ async function click(tab, selector, hold) {
   await afterPaint(tab, `click ${selector}`);
 }
 
+/** @param {any} tab @param {number} from @param {number} to @param {number} y */
+async function drag(tab, from, to, y) {
+  const mouse = (/** @type {string} */ type, /** @type {number} */ x) =>
+    tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  await mouse("mousePressed", from);
+  try {
+    await mouse("mouseMoved", to);
+  } finally {
+    await mouse("mouseReleased", to);
+  }
+  await afterPaint(tab, "drag over an agent name");
+}
+
 /** What DETAILS names, or null while it is hidden. */
 const DETAILS = `document.getElementById("details-pane").hidden ? null : document.getElementById("details-heading").textContent`;
 /** Of the row with the focus and of DETAILS, its heading and each section, what is in the window. */
@@ -1150,15 +1163,7 @@ async function choose(tab, dir) {
     const box = cell.getBoundingClientRect();
     return [box.left + 1, box.right - 1, box.top + box.height / 2];
   })()`);
-  const mouse = (/** @type {string} */ type, /** @type {number} */ x) =>
-    tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
-  await mouse("mousePressed", left);
-  try {
-    await mouse("mouseMoved", right);
-  } finally {
-    await mouse("mouseReleased", right);
-  }
-  await afterPaint(tab, "drag over an agent name");
+  await drag(tab, left, right, y);
   const copied = await evaluate(tab, "getSelection().toString().trim()");
   check(copied !== "" && (await evaluate(tab, DETAILS)) === null, "dragging over an agent name selects text without opening DETAILS");
   await click(tab, `[data-row-id="${second}"] .c-agent`);
@@ -1185,6 +1190,22 @@ async function choose(tab, dir) {
     await tab.send("Emulation.setTouchEmulationEnabled", { enabled: false });
     await evaluate(tab, "getSelection().removeAllRanges()");
   }
+  await press(tab, "Escape");
+
+  await resize(tab, 390, 844, 2);
+  const [start, middle] = await evaluate(tab, `(() => {
+    const cell = document.querySelector('[data-row-id="${second}"] .c-agent');
+    cell.scrollIntoView({ block: "center" });
+    const text = document.createRange();
+    text.selectNodeContents(cell);
+    const box = text.getBoundingClientRect();
+    // Cross the middle of the first character, starting between whole CSS pixels.
+    return [Math.floor(box.left) + 6.5, Math.floor(box.top + box.height / 2) + 0.5];
+  })()`);
+  await drag(tab, start, start - 4, middle);
+  const letter = await evaluate(tab, "!getSelection().isCollapsed");
+  check(letter && (await evaluate(tab, DETAILS)) !== null, "a four-pixel slip to the left on a scaled display opens DETAILS even when it selects a letter");
+  await evaluate(tab, "getSelection().removeAllRanges()");
   await press(tab, "Escape");
   await tab.send("Emulation.clearDeviceMetricsOverride");
 }

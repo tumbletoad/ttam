@@ -359,14 +359,21 @@ for (const list of ["projects", "resources"]) {
 }
 
 // A tap can replace the selection's range without changing the text.
-// Allow four pixels of movement in a click or tap.
+// Measure between pointer events. A click rounds down fractional coordinates.
 let pressPoint = { x: 0, y: 0 };
-addEventListener("pointerdown", ({ clientX, clientY }) => { pressPoint = { x: clientX, y: clientY }; });
+let pressDistance = 0;
+addEventListener("pointerdown", ({ clientX, clientY }) => {
+  pressPoint = { x: clientX, y: clientY };
+  pressDistance = 0;
+});
+addEventListener("pointerup", ({ clientX, clientY }) => {
+  pressDistance = Math.hypot(clientX - pressPoint.x, clientY - pressPoint.y);
+});
 
 /** @param {MouseEvent} event */
 function dragged(event) {
   if (event.detail === 0 || !(event.target instanceof Element) || event.target.closest("button")) return false;
-  return getSelection()?.isCollapsed === false && Math.hypot(event.clientX - pressPoint.x, event.clientY - pressPoint.y) > 4;
+  return pressDistance > 4 && getSelection()?.isCollapsed === false;
 }
 
 /** Enter a folder or host, or go back to its row even if it has moved. @param {keyof typeof picked} name @param {string | null} key */
