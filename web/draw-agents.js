@@ -197,8 +197,8 @@ export function drawAgents({ keeping, element, span, holding, writeProject }, at
     fill(children);
   }
 
-  /** The element of an agent row. @param {string} id */
-  const row = (id) => rows.get(`agent ${id}`)?.node ?? null;
+  /** An agent row, or the message in an empty table. @param {string | null} id */
+  const row = (id) => rows.get(id === null ? "empty" : `agent ${id}`)?.node ?? null;
 
   return {
     /** @param {Text} text @param {Selection} selection */
