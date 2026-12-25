@@ -743,14 +743,18 @@ fn the_latest_tool_is_found_behind_the_sample_or_is_missing() {
         let ends = file.match_indices('\n').map(|(end, _)| end + 1);
         // The last of these is the whole file at once.
         let splits = ends.flat_map(|end| [end.saturating_sub(65), end]);
-        for (split, history) in splits.flat_map(|split| [(split, 0), (split, 1 << 20)]) {
+        // The search can lack the time for its turn at the first scan.
+        for (split, in_time) in splits.flat_map(|split| [(split, false), (split, true)]) {
             let f = Fixture::new();
             let path = transcript(&f, &[file[..split].to_owned()]);
             let mut stream = Stream::new(StreamKind::RootTranscript);
             let mut noted = false;
-            let mut tool = |history| {
+            let mut tool = |in_time: bool| {
                 let mut out = ProviderResult::default();
-                let mut startup = history_budget(history);
+                let mut startup = roomy_startup();
+                if !in_time {
+                    startup.history.time = Duration::ZERO;
+                }
                 stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
                 noted |= out
                     .diagnostics
@@ -760,7 +764,7 @@ fn the_latest_tool_is_found_behind_the_sample_or_is_missing() {
                 let place = format!("{tool:?} at {split} of {}", file.len());
                 (tool, noted, place)
             };
-            let (first, _, place) = tool(history);
+            let (first, _, place) = tool(in_time);
             if split == file.len() {
                 assert!(
                     first.is_none() || first.as_deref() == Some(latest),
@@ -769,7 +773,7 @@ fn the_latest_tool_is_found_behind_the_sample_or_is_missing() {
             }
             append(&path, &file[split..]);
             for _ in 0..2 {
-                let (shown, noted, place) = tool(1 << 20);
+                let (shown, noted, place) = tool(true);
                 assert!(shown.is_some() || noted, "{place}");
                 assert!(
                     shown.is_none() || shown.as_deref() == Some(latest),
@@ -778,7 +782,7 @@ fn the_latest_tool_is_found_behind_the_sample_or_is_missing() {
                 assert!(split < file.len() || shown.is_some() == found, "{place}");
             }
             append(&path, &tool_call("d", 4100, "Edit"));
-            assert_eq!(tool(1 << 20).0.as_deref(), Some("Edit"), "{place}");
+            assert_eq!(tool(true).0.as_deref(), Some("Edit"), "{place}");
         }
     }
 }
