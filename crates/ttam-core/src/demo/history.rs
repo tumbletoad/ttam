@@ -16,29 +16,32 @@ pub(super) fn fill(s: &mut Snapshot, now: u64) {
             .usage
             .output_since_start
             .map(|_| opened.max(agent.started_at_ms.unwrap_or(0)));
-        let mut push = |at_ms, kind, message| {
+        let mut push = |at_ms, kind, waiting_for, failure| {
             s.events.push(Event {
                 at_ms,
-                message,
                 kind,
-                provider: Some(agent.provider),
-                label: agent.name.clone(),
-                row_id: Some(agent.id.clone()),
+                provider: agent.provider,
+                home_id: agent.home_id.clone(),
+                row_id: agent.id.clone(),
+                name: agent.name.clone(),
+                waiting_for,
+                failure,
                 model: agent.model.clone(),
                 effort: agent.effort.clone(),
             });
         };
-        let name = &agent.name;
         if let Some(at) = agent.started_at_ms.filter(|&at| at >= opened) {
-            push(at, EventKind::Started, format!("Observed {name}"));
+            push(at, EventKind::Started, None, None);
         }
-        for Stretch {
-            activity, since_ms, ..
-        } in &agent.timeline
-        {
-            if activity.is_event() {
-                let state = activity.label();
-                push(*since_ms, EventKind::State, format!("{name}: {state}"));
+        for stretch in &agent.timeline {
+            if let Some(kind) = EventKind::for_activity(stretch.activity) {
+                let failure = if kind == EventKind::Failed && agent.timeline.last() == Some(stretch)
+                {
+                    agent.failure
+                } else {
+                    None
+                };
+                push(stretch.since_ms, kind, stretch.waiting_for, failure);
             }
         }
     }
@@ -79,14 +82,16 @@ pub(super) fn fill(s: &mut Snapshot, now: u64) {
     ];
     s.ended_sessions.clear();
     for (age, provider, name, model, effort, hour) in ended {
-        if let Some((project, states, wrote)) = hour
-            && let Some(home) = s.agents.iter().find(|agent| agent.provider == provider)
-        {
+        let Some(home) = s.homes.iter().find(|home| home.provider == provider) else {
+            continue;
+        };
+        let row_id = name.to_lowercase().replace(' ', "-");
+        if let Some((project, states, wrote)) = hour {
             let begun = now.saturating_sub(states[0].1 * MIN);
             s.ended_sessions.push(EndedSession {
-                row_id: name.to_lowercase().replace(' ', "-"),
+                row_id: row_id.clone(),
                 provider,
-                home_id: home.home_id.clone(),
+                home_id: home.id.clone(),
                 name: name.into(),
                 project: Some(project.into()),
                 worktree_of: None,
@@ -101,11 +106,13 @@ pub(super) fn fill(s: &mut Snapshot, now: u64) {
         }
         s.events.push(Event {
             at_ms: now.saturating_sub(age),
-            message: format!("No longer observed: {name}"),
             kind: EventKind::Ended,
-            provider: Some(provider),
-            label: name.into(),
-            row_id: None,
+            provider,
+            home_id: home.id.clone(),
+            name: name.into(),
+            row_id,
+            waiting_for: None,
+            failure: None,
             model: model.map(Into::into),
             effort: effort.map(Into::into),
         });

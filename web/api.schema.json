@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json",
   "title": "TTAM web page answers",
-  "description": "What `ttam web` answers its own page beside the snapshot line of schemas/lines-v8.schema.json. Private to the page: no other consumer may rely on it.",
+  "description": "What `ttam web` answers its own page beside the snapshot line of schemas/lines-v9.schema.json. Private to the page: no other consumer may rely on it.",
   "$defs": {
     "Setup": {
       "type": "object",
@@ -20,22 +20,22 @@
         "graceful"
       ],
       "properties": {
-        "hello": { "$ref": "../schemas/lines-v8.schema.json#/$defs/Hello" },
+        "hello": { "$ref": "../schemas/lines-v9.schema.json#/$defs/Hello" },
         "demo": { "type": "boolean", "description": "Whether the snapshots are the invented demo." },
         "interval_ms": {
-          "$ref": "../schemas/snapshot-v8.schema.json#/$defs/SafeUInt",
+          "$ref": "../schemas/snapshot-v9.schema.json#/$defs/SafeUInt",
           "description": "The collection interval."
         },
         "stale_after_ms": {
-          "$ref": "../schemas/snapshot-v8.schema.json#/$defs/SafeUInt",
+          "$ref": "../schemas/snapshot-v9.schema.json#/$defs/SafeUInt",
           "description": "A snapshot captured longer ago than this is stale."
         },
         "quiet_after_ms": {
-          "$ref": "../schemas/snapshot-v8.schema.json#/$defs/SafeUInt",
+          "$ref": "../schemas/snapshot-v9.schema.json#/$defs/SafeUInt",
           "description": "How long without activity makes a row quiet."
         },
         "home": {
-          "$ref": "../schemas/snapshot-v8.schema.json#/$defs/NullableString",
+          "$ref": "../schemas/snapshot-v9.schema.json#/$defs/NullableString",
           "description": "The user's home directory, for shortening paths. null when it is not known."
         },
         "live_usage": {
@@ -56,11 +56,11 @@
     },
     "Waiting": {
       "type": "object",
-      "description": "The value of the Ttam-Waiting header of an answer to GET /api/snapshot, a refusal included, while the server's pass has stood still for 5 seconds: the fields of the waiting line of schemas/lines-v8.schema.json, every character past ASCII escaped. An answer without the header says the pass does not stand still.",
+      "description": "The value of the Ttam-Waiting header of an answer to GET /api/snapshot, a refusal included, while the server's pass has stood still for 5 seconds: the fields of the waiting line of schemas/lines-v9.schema.json, every character past ASCII escaped. An answer without the header says the pass does not stand still.",
       "required": ["subject", "since_ms"],
       "properties": {
         "subject": { "type": "string", "description": "As the waiting line's." },
-        "since_ms": { "$ref": "../schemas/snapshot-v8.schema.json#/$defs/SafeUInt", "description": "As the waiting line's." }
+        "since_ms": { "$ref": "../schemas/snapshot-v9.schema.json#/$defs/SafeUInt", "description": "As the waiting line's." }
       }
     },
     "Legend": {
@@ -94,7 +94,7 @@
       "type": "object",
       "required": ["id", "label", "product", "title", "default_aliases"],
       "properties": {
-        "id": { "$ref": "../schemas/snapshot-v8.schema.json#/$defs/Provider" },
+        "id": { "$ref": "../schemas/snapshot-v9.schema.json#/$defs/Provider" },
         "label": { "type": "string", "description": "The short name." },
         "product": { "type": "string", "description": "The product a user runs." },
         "title": { "type": "string", "description": "The agents pane's group title." },
@@ -111,7 +111,7 @@
       "required": ["row_id", "owner", "force"],
       "properties": {
         "row_id": { "type": "string" },
-        "owner": { "$ref": "../schemas/snapshot-v8.schema.json#/$defs/ProcessKey" },
+        "owner": { "$ref": "../schemas/snapshot-v9.schema.json#/$defs/ProcessKey" },
         "force": { "type": "boolean" }
       }
     },

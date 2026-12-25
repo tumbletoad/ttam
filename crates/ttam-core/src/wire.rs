@@ -22,7 +22,7 @@ pub mod schema_check;
 
 /// The JSON schema version of every document. Until 1.0.0 every breaking
 /// change of the output raises it; an added field does not.
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 
 /// 2^53 − 1, the largest integer a JavaScript `Number` holds exactly.
 pub const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;

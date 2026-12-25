@@ -346,9 +346,7 @@ fn characters_that_only_direct_text_change_nothing_that_is_drawn() {
         one.name.push_str(" \u{202c}");
     }
     for event in &mut marked.events {
-        let name = event.label.clone();
-        mark(&mut event.label);
-        event.message = event.message.replacen(&name, &event.label, 1);
+        mark(&mut event.name);
         mark(event.effort.get_or_insert_default());
     }
     for helper in &mut marked.helpers {

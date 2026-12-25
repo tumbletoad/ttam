@@ -3,7 +3,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["jsonschema>=4.23,<5"]
 # ///
-"""Validate TTAM JSON output against schemas/*-v8.schema.json.
+"""Validate TTAM JSON output against schemas/*-v9.schema.json.
 
 Uses the reference `jsonschema` implementation (Draft 2020-12). Each document
 is checked twice: against the published schemas, which tolerate fields and
@@ -54,7 +54,7 @@ UNKNOWN_PROVIDER = "example"
 def load_schemas() -> dict[str, dict]:
     schemas = {}
     for name in ("snapshot", "explain", "usage", "lines"):
-        schema = json.loads((SCHEMAS / f"{name}-v8.schema.json").read_text(encoding="utf-8"))
+        schema = json.loads((SCHEMAS / f"{name}-v9.schema.json").read_text(encoding="utf-8"))
         Draft202012Validator.check_schema(schema)
         schemas[name] = schema
     return schemas
@@ -131,6 +131,13 @@ def identity_problems(doc: dict) -> list[str]:
         if row.get("child_id") is not None and parent is not None and (
                 parent.get("conversation") != conversation or parent.get("owner") != row.get("owner")):
             problems.append(f"{at}: child row outside its parent's conversation or process")
+    for i, event in enumerate(doc.get("events", [])):
+        row = rows.get(event["row_id"])
+        if row and any(event[key] != row[key] for key in ("provider", "home_id")):
+            problems.append(f"$.events[{i}] disagrees with its row")
+        for field, kind in (("waiting_for", "waiting"), ("failure", "failed")):
+            if event[field] is not None and event["kind"] != kind:
+                problems.append(f"$.events[{i}].{field} on a different kind of event")
     for i, usage in enumerate(doc.get("account_usage", [])):
         if usage.get("home_id") not in homes:
             problems.append(f"$.account_usage[{i}].home_id is not a listed home")
@@ -291,7 +298,11 @@ def self_test(open_validators, strict_validators) -> list[str]:
         "numeric creation token": lambda d: d["agents"][0]["owner"].update(started=int(d["agents"][0]["owner"]["started"])),
         "integer beyond 2^53-1": lambda d: d["agents"][0]["usage"].update(input_tokens=2**53),
         "missing field": lambda d: d["agents"][0].pop("conversation"),
-        "wrong schema version": lambda d: d.update(schema_version=1),
+        "wrong schema version": lambda d: d.update(schema_version=8),
+        "missing event home": lambda d: d["events"][0].pop("home_id"),
+        "null event row": lambda d: d["events"][0].update(row_id=None),
+        "reason on a start": lambda d: d["events"][0].update(kind="started", waiting_for="question"),
+        "too many events": lambda d: d.update(events=d["events"][:1] * 31),
         "non-canonical decimal": lambda d: d["agents"][0]["owner"].update(started="0123"),
         "dangling parent row": lambda d: d["agents"][1].update(parent_row_id="missing"),
         "child outside its conversation": lambda d: d["agents"][1]["conversation"].update(session_id="other"),
@@ -302,7 +313,8 @@ def self_test(open_validators, strict_validators) -> list[str]:
     failures += decimal_boundaries(open_validators)
     # Forward compatibility: the published schema accepts additions, strict mode flags them.
     for name, edit in {
-        "new field": lambda d: d["agents"][0].update(actions=[]),
+        "new field": lambda d: d["agents"][0].update(future_field=True),
+        "new event kind": lambda d: d["events"][0].update(kind="resumed"),
         "new enum value": lambda d: d["agents"][0].update(kind="team_member"),
     }.items():
         doc = mutated(edit)

@@ -121,7 +121,7 @@ fn claude_and_codex() -> Snapshot {
     s.resources.retain(|r| !owners.contains(&r.owner));
     s.account_usage.retain(|a| a.provider != agy);
     s.homes.retain(|h| h.provider != agy);
-    s.events.retain(|e| e.provider != Some(agy));
+    s.events.retain(|e| e.provider != agy);
     s.diagnostics
         .retain(|d| !d.source.starts_with("antigravity:"));
     s

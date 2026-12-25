@@ -13,10 +13,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub const SNAPSHOT: &str = "schemas/snapshot-v8.schema.json";
-pub const EXPLAIN: &str = "schemas/explain-v8.schema.json";
-pub const USAGE: &str = "schemas/usage-v8.schema.json";
-pub const LINES: &str = "schemas/lines-v8.schema.json";
+pub const SNAPSHOT: &str = "schemas/snapshot-v9.schema.json";
+pub const EXPLAIN: &str = "schemas/explain-v9.schema.json";
+pub const USAGE: &str = "schemas/usage-v9.schema.json";
+pub const LINES: &str = "schemas/lines-v9.schema.json";
 /// What `ttam web` answers its own page beside the snapshot line.
 pub const WEB_API: &str = "web/api.schema.json";
 

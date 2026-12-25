@@ -2311,7 +2311,7 @@
       "cards": {
         "coverage": [[["○ ","dim"],["exits are detected at the next collection (every 1 s)","subtle"]]],
         "coverage_title": [["COVERAGE","subtle","bold"]],
-        "events": [[["   5s","dim"],[" ‖ ","purple"],["Claude","provider-claude"],[" · ","dim"],["notes","text"],[" suspended","subtle"]],[["   9s","dim"],[" ◇ ","dim"],["Codex","provider-codex"],[" · ","dim"],["Release","text"],[" compacting","subtle"]],[["   1m","dim"],[" ◇ ","dim"],["Grok","provider-grok"],[" · ","dim"],["a state change without a row","text"]],[[" 4h00","dim"],[" ▲ ","green"],["Started: an unnamed session","text"]],[[" 1d2h","dim"],[" ▼ ","red"],["Cursor","provider-cursor"],[" · ","dim"],["Composer","text"],[" ended","subtle"]],[[" 1d6h","dim"],[" ▲ ","green"],["Codex","provider-codex"],[" · ","dim"],["gpt-6.1-sol","accent"],[" · ","dim"],["Blank effort","text"],[" started","subtle"]],[["1d12h","dim"],[" ▲ ","green"],["Codex","provider-codex"],[" · ","dim"],["gpt-6.1-sol","accent"],["·","dim"],["xhigh","accent"],[" · ","dim"],["Release","text"],[" started","subtle"]]],
+        "events": [[["   5s","dim"],[" ‖ ","purple"],["Claude","provider-claude"],[" · ","dim"],["notes","text"],[" suspended","subtle"]],[["   9s","dim"],[" ◆ ","yellow"],["Codex","provider-codex"],[" · ","dim"],["Release: failed","text"],[" waiting","subtle"]],[["   1m","dim"],[" ✗ ","red"],["Grok","provider-grok"],[" · ","dim"],["unnamed","text"],[" failed","subtle"]],[[" 4h00","dim"],[" ▲ ","green"],["Claude","provider-claude"],[" · ","dim"],["unnamed","text"],[" started","subtle"]],[[" 1d2h","dim"],[" ▼ ","red"],["Cursor","provider-cursor"],[" · ","dim"],["Composer","text"],[" ended","subtle"]],[[" 1d6h","dim"],[" ▲ ","green"],["Codex","provider-codex"],[" · ","dim"],["gpt-6.1-sol","accent"],[" · ","dim"],["Blank effort","text"],[" started","subtle"]],[["1d12h","dim"],[" ▲ ","green"],["Codex","provider-codex"],[" · ","dim"],["gpt-6.1-sol","accent"],["·","dim"],["xhigh","accent"],[" · ","dim"],["Release","text"],[" started","subtle"]]],
         "events_title": [["EVENTS","subtle","bold"]],
         "helpers": [],
         "helpers_title": [["HELPERS","subtle","bold"],[" · not counted as agents","dim"]],
@@ -4224,7 +4224,7 @@
         {"cpu_history":[40.0,150.0],"cpu_percent":150.0,"owner":{"pid":9001,"started":"16001"},"rss_bytes":1610612736},
         {"cpu_history":[2.0,5.0,9.0,4.0,7.0,8.0,6.8],"cpu_percent":23.45,"owner":{"pid":7801,"started":"14801"},"rss_bytes":230686720}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "cli row": {
       "account_usage": [],
@@ -4256,7 +4256,7 @@
       "resources": [
         {"cpu_history":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"cpu_percent":0.0,"owner":{"pid":3812,"started":"10812"},"rss_bytes":398458880}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "collecting": {
       "account_usage": [],
@@ -4284,7 +4284,7 @@
         6.54
       ],
       "resources": [],
-      "schema_version": 8
+      "schema_version": 9
     },
     "edges": {
       "account_usage": [],
@@ -4476,7 +4476,7 @@
         {"cpu_history":[],"cpu_percent":0.0,"owner":{"pid":20079,"started":"27079"},"rss_bytes":104857600},
         {"cpu_history":[],"cpu_percent":0.0,"owner":{"pid":20080,"started":"27080"},"rss_bytes":104857600}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "empty": {
       "account_usage": [],
@@ -4504,7 +4504,7 @@
         6.54
       ],
       "resources": [],
-      "schema_version": 8
+      "schema_version": 9
     },
     "every provider": {
       "account_usage": [
@@ -4556,7 +4556,7 @@
         6.54
       ],
       "resources": [],
-      "schema_version": 8
+      "schema_version": 9
     },
     "helpers alone": {
       "account_usage": [],
@@ -4590,7 +4590,7 @@
         6.54
       ],
       "resources": [],
-      "schema_version": 8
+      "schema_version": 9
     },
     "hosts": {
       "account_usage": [
@@ -4628,29 +4628,29 @@
         {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000,"waiting_for":null},{"activity":"idle","since_ms":1794384780000,"waiting_for":null}],"worktree_of":null}
       ],
       "events": [
-        {"at_ms":1794385620000,"effort":null,"kind":"started","label":"Review the cache eviction","message":"Observed Review the cache eviction","model":"gemini-4-flash","provider":"antigravity","row_id":"agy-atlas-reviewer"},
-        {"at_ms":1794385560000,"effort":"low","kind":"started","label":"scan fixtures","message":"Observed scan fixtures","model":"claude-haiku-5-5","provider":"claude","row_id":"claude-ttam-ui-scout"},
-        {"at_ms":1794385500000,"effort":"medium","kind":"started","label":"Map endpoints","message":"Observed Map endpoints","model":"gpt-6.1-sol","provider":"codex","row_id":"codex-work-api-explorer"},
-        {"at_ms":1794385380000,"effort":"medium","kind":"started","label":"Release checklist","message":"Observed Release checklist","model":"gpt-6.1-sol","provider":"codex","row_id":"codex-work-release"},
-        {"at_ms":1794385260000,"effort":null,"kind":"ended","label":"Draft the tile format notes","message":"No longer observed: Draft the tile format notes","model":null,"provider":"antigravity","row_id":null},
-        {"at_ms":1794385200000,"effort":"high","kind":"started","label":"Audit renderer parity","message":"Observed Audit renderer parity","model":"claude-opus-5-5","provider":"claude","row_id":"claude-ttam-ui-explore"},
-        {"at_ms":1794385080000,"effort":"medium","kind":"state","label":"sdk-docs-6f","message":"sdk-docs-6f: waiting","model":"claude-sonnet-5-5","provider":"claude","row_id":"claude-sdk-docs"},
-        {"at_ms":1794384900000,"effort":"medium","kind":"ended","label":"Lint the workspace","message":"No longer observed: Lint the workspace","model":"claude-sonnet-5-5","provider":"claude","row_id":null},
-        {"at_ms":1794384300000,"effort":"high","kind":"started","label":"Check resize behaviour","message":"Observed Check resize behaviour","model":"claude-opus-5-5","provider":"claude","row_id":"claude-ttam-ui-general"},
-        {"at_ms":1794384120000,"effort":"high","kind":"state","label":"dev-72","message":"dev-72: waiting","model":"claude-opus-5-5","provider":"claude","row_id":"claude-dev-72-reader"},
-        {"at_ms":1794384000000,"effort":"high","kind":"started","label":"dev-72","message":"Observed dev-72","model":"claude-opus-5-5","provider":"claude","row_id":"claude-dev-72-reader"},
-        {"at_ms":1794383940000,"effort":"high","kind":"state","label":"ttam-ui","message":"ttam-ui: waiting","model":"claude-opus-5-5","provider":"claude","row_id":"claude-ttam-ui"},
-        {"at_ms":1794383100000,"effort":"medium","kind":"started","label":"sdk-docs-6f","message":"Observed sdk-docs-6f","model":"claude-sonnet-5-5","provider":"claude","row_id":"claude-sdk-docs"},
-        {"at_ms":1794382800000,"effort":"medium","kind":"state","label":"Garden planner","message":"Garden planner: failed","model":"gpt-6.1","provider":"codex","row_id":"codex-personal-garden"},
-        {"at_ms":1794382680000,"effort":"high","kind":"state","label":"ttam-ui","message":"ttam-ui: waiting","model":"claude-opus-5-5","provider":"claude","row_id":"claude-ttam-ui"},
-        {"at_ms":1794381480000,"effort":"high","kind":"started","label":"ttam-ui","message":"Observed ttam-ui","model":"claude-opus-5-5","provider":"claude","row_id":"claude-ttam-ui"},
-        {"at_ms":1794381000000,"effort":"medium","kind":"started","label":"Garden planner","message":"Observed Garden planner","model":"gpt-6.1","provider":"codex","row_id":"codex-personal-garden"},
-        {"at_ms":1794380400000,"effort":"high","kind":"started","label":"API documentation","message":"Observed API documentation","model":"gpt-6.1-sol","provider":"codex","row_id":"codex-work-api"},
-        {"at_ms":1794378600000,"effort":"low","kind":"state","label":"notes","message":"notes: suspended","model":"claude-haiku-5-5","provider":"claude","row_id":"claude-notes"},
-        {"at_ms":1794377520000,"effort":"high","kind":"ended","label":"Nightly import","message":"No longer observed: Nightly import","model":"gpt-6.1-sol","provider":"codex","row_id":null},
-        {"at_ms":1794376800000,"effort":"low","kind":"started","label":"notes","message":"Observed notes","model":"claude-haiku-5-5","provider":"claude","row_id":"claude-notes"},
-        {"at_ms":1794376200000,"effort":null,"kind":"started","label":"Fix the flaky upload test","message":"Observed Fix the flaky upload test","model":"gemini-4-pro","provider":"antigravity","row_id":"agy-uploader"},
-        {"at_ms":1794370800000,"effort":"xhigh","kind":"started","label":"Debug Bluetooth pairing","message":"Observed Debug Bluetooth pairing","model":"gpt-6.1-sol","provider":"codex","row_id":"codex-work-bluetooth"}
+        {"at_ms":1794385620000,"effort":null,"failure":null,"home_id":"antigravity-6eac5ba6dc275c5f","kind":"started","model":"gemini-4-flash","name":"Review the cache eviction","provider":"antigravity","row_id":"agy-atlas-reviewer","waiting_for":null},
+        {"at_ms":1794385560000,"effort":"low","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-haiku-5-5","name":"scan fixtures","provider":"claude","row_id":"claude-ttam-ui-scout","waiting_for":null},
+        {"at_ms":1794385500000,"effort":"medium","failure":null,"home_id":"codex-927ea2de9834d4ce","kind":"started","model":"gpt-6.1-sol","name":"Map endpoints","provider":"codex","row_id":"codex-work-api-explorer","waiting_for":null},
+        {"at_ms":1794385380000,"effort":"medium","failure":null,"home_id":"codex-927ea2de9834d4ce","kind":"started","model":"gpt-6.1-sol","name":"Release checklist","provider":"codex","row_id":"codex-work-release","waiting_for":null},
+        {"at_ms":1794385260000,"effort":null,"failure":null,"home_id":"antigravity-6eac5ba6dc275c5f","kind":"ended","model":null,"name":"Draft the tile format notes","provider":"antigravity","row_id":"draft-the-tile-format-notes","waiting_for":null},
+        {"at_ms":1794385200000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-opus-5-5","name":"Audit renderer parity","provider":"claude","row_id":"claude-ttam-ui-explore","waiting_for":null},
+        {"at_ms":1794385080000,"effort":"medium","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"waiting","model":"claude-sonnet-5-5","name":"sdk-docs-6f","provider":"claude","row_id":"claude-sdk-docs","waiting_for":"approval"},
+        {"at_ms":1794384900000,"effort":"medium","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"ended","model":"claude-sonnet-5-5","name":"Lint the workspace","provider":"claude","row_id":"lint-the-workspace","waiting_for":null},
+        {"at_ms":1794384300000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-opus-5-5","name":"Check resize behaviour","provider":"claude","row_id":"claude-ttam-ui-general","waiting_for":null},
+        {"at_ms":1794384120000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"waiting","model":"claude-opus-5-5","name":"dev-72","provider":"claude","row_id":"claude-dev-72-reader","waiting_for":"question"},
+        {"at_ms":1794384000000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-opus-5-5","name":"dev-72","provider":"claude","row_id":"claude-dev-72-reader","waiting_for":null},
+        {"at_ms":1794383940000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"waiting","model":"claude-opus-5-5","name":"ttam-ui","provider":"claude","row_id":"claude-ttam-ui","waiting_for":"approval"},
+        {"at_ms":1794383100000,"effort":"medium","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-sonnet-5-5","name":"sdk-docs-6f","provider":"claude","row_id":"claude-sdk-docs","waiting_for":null},
+        {"at_ms":1794382800000,"effort":"medium","failure":"usage_limit","home_id":"codex-83b24455d2733963","kind":"failed","model":"gpt-6.1","name":"Garden planner","provider":"codex","row_id":"codex-personal-garden","waiting_for":null},
+        {"at_ms":1794382680000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"waiting","model":"claude-opus-5-5","name":"ttam-ui","provider":"claude","row_id":"claude-ttam-ui","waiting_for":"question"},
+        {"at_ms":1794381480000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-opus-5-5","name":"ttam-ui","provider":"claude","row_id":"claude-ttam-ui","waiting_for":null},
+        {"at_ms":1794381000000,"effort":"medium","failure":null,"home_id":"codex-83b24455d2733963","kind":"started","model":"gpt-6.1","name":"Garden planner","provider":"codex","row_id":"codex-personal-garden","waiting_for":null},
+        {"at_ms":1794380400000,"effort":"high","failure":null,"home_id":"codex-927ea2de9834d4ce","kind":"started","model":"gpt-6.1-sol","name":"API documentation","provider":"codex","row_id":"codex-work-api","waiting_for":null},
+        {"at_ms":1794378600000,"effort":"low","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"suspended","model":"claude-haiku-5-5","name":"notes","provider":"claude","row_id":"claude-notes","waiting_for":null},
+        {"at_ms":1794377520000,"effort":"high","failure":null,"home_id":"codex-927ea2de9834d4ce","kind":"ended","model":"gpt-6.1-sol","name":"Nightly import","provider":"codex","row_id":"nightly-import","waiting_for":null},
+        {"at_ms":1794376800000,"effort":"low","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-haiku-5-5","name":"notes","provider":"claude","row_id":"claude-notes","waiting_for":null},
+        {"at_ms":1794376200000,"effort":null,"failure":null,"home_id":"antigravity-6eac5ba6dc275c5f","kind":"started","model":"gemini-4-pro","name":"Fix the flaky upload test","provider":"antigravity","row_id":"agy-uploader","waiting_for":null},
+        {"at_ms":1794370800000,"effort":"xhigh","failure":null,"home_id":"codex-927ea2de9834d4ce","kind":"started","model":"gpt-6.1-sol","name":"Debug Bluetooth pairing","provider":"codex","row_id":"codex-work-bluetooth","waiting_for":null}
       ],
       "generation": 1834,
       "helpers": [
@@ -4684,7 +4684,7 @@
         {"cpu_history":[0.3,0.0,0.0,0.0],"cpu_percent":0.0,"owner":{"pid":8420,"started":"15420"},"rss_bytes":167772160},
         {"cpu_history":[1.2,3.4,5.8,4.1,6.2,4.6],"cpu_percent":4.6,"owner":{"pid":8810,"started":"15810"},"rss_bytes":283115520}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "lone": {
       "account_usage": [],
@@ -4714,7 +4714,7 @@
         6.54
       ],
       "resources": [],
-      "schema_version": 8
+      "schema_version": 9
     },
     "more providers": {
       "account_usage": [],
@@ -4780,7 +4780,7 @@
         {"cpu_history":[0.6,2.2,3.8,2.9,3.1],"cpu_percent":3.1,"owner":{"pid":9310,"started":"16310"},"rss_bytes":325058560},
         {"cpu_history":[1.1,4.0,6.3,5.0,5.4],"cpu_percent":5.4,"owner":{"pid":9410,"started":"16410"},"rss_bytes":272629760}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "one label": {
       "account_usage": [],
@@ -4838,7 +4838,7 @@
         {"cpu_history":[0.3,0.0,0.0,0.0],"cpu_percent":0.0,"owner":{"pid":8420,"started":"15420"},"rss_bytes":167772160},
         {"cpu_history":[1.2,3.4,5.8,4.1,6.2,4.6],"cpu_percent":4.6,"owner":{"pid":8810,"started":"15810"},"rss_bytes":283115520}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "output only": {
       "account_usage": [],
@@ -4868,7 +4868,7 @@
         6.54
       ],
       "resources": [],
-      "schema_version": 8
+      "schema_version": 9
     },
     "output without capacity": {
       "account_usage": [],
@@ -4902,7 +4902,7 @@
         {"cpu_history":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"cpu_percent":0.0,"owner":{"pid":3812,"started":"10812"},"rss_bytes":398458880},
         {"cpu_history":[0.0,0.1],"cpu_percent":0.1,"owner":{"pid":6001,"started":"13001"},"rss_bytes":220200960}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "pauses": {
       "account_usage": [],
@@ -4953,7 +4953,7 @@
         {"cpu_history":[0.3,0.0,0.0,0.0],"cpu_percent":0.0,"owner":{"pid":8420,"started":"15420"},"rss_bytes":167772160},
         {"cpu_history":[1.2,3.4,5.8,4.1,6.2,4.6],"cpu_percent":4.6,"owner":{"pid":8810,"started":"15810"},"rss_bytes":283115520}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "projects": {
       "account_usage": [],
@@ -5008,7 +5008,7 @@
         {"cpu_history":[0.3,0.0,0.0,0.0],"cpu_percent":0.0,"owner":{"pid":8420,"started":"15420"},"rss_bytes":167772160},
         {"cpu_history":[1.2,3.4,5.8,4.1,6.2,4.6],"cpu_percent":4.6,"owner":{"pid":8810,"started":"15810"},"rss_bytes":283115520}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "providers": {
       "account_usage": [
@@ -5046,7 +5046,7 @@
         6.54
       ],
       "resources": [],
-      "schema_version": 8
+      "schema_version": 9
     },
     "resolved": {
       "account_usage": [
@@ -5143,7 +5143,7 @@
         6.54
       ],
       "resources": [],
-      "schema_version": 8
+      "schema_version": 9
     },
     "shared without a window": {
       "account_usage": [],
@@ -5177,7 +5177,7 @@
         {"cpu_history":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"cpu_percent":0.0,"owner":{"pid":3812,"started":"10812"},"rss_bytes":398458880},
         {"cpu_history":[0.0,0.1],"cpu_percent":0.1,"owner":{"pid":6001,"started":"13001"},"rss_bytes":220200960}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "two homes": {
       "account_usage": [],
@@ -5213,7 +5213,7 @@
         {"cpu_history":[3.5],"cpu_percent":3.5,"owner":{"pid":7100,"started":"14100"},"rss_bytes":209715200},
         {"cpu_history":[0.4],"cpu_percent":0.4,"owner":{"pid":7200,"started":"14200"},"rss_bytes":209715200}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "two homes one label": {
       "account_usage": [],
@@ -5249,7 +5249,7 @@
         {"cpu_history":[3.5],"cpu_percent":3.5,"owner":{"pid":7100,"started":"14100"},"rss_bytes":209715200},
         {"cpu_history":[0.4],"cpu_percent":0.4,"owner":{"pid":7200,"started":"14200"},"rss_bytes":209715200}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "unknowns": {
       "account_usage": [],
@@ -5305,7 +5305,7 @@
         {"cpu_history":[],"cpu_percent":null,"owner":{"pid":8420,"started":"15420"},"rss_bytes":167772160},
         {"cpu_history":[],"cpu_percent":null,"owner":{"pid":8810,"started":"15810"},"rss_bytes":283115520}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "usage states": {
       "account_usage": [
@@ -5328,13 +5328,13 @@
         {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000,"waiting_for":null},{"activity":"idle","since_ms":1794384780000,"waiting_for":null}],"worktree_of":null}
       ],
       "events": [
-        {"at_ms":1794385795000,"effort":null,"kind":"state","label":"notes","message":"notes: suspended","model":null,"provider":"claude","row_id":null},
-        {"at_ms":1794385791000,"effort":null,"kind":"state","label":"Release","message":"Release: compacting","model":null,"provider":"codex","row_id":null},
-        {"at_ms":1794385730000,"effort":null,"kind":"state","label":"","message":"a state change without a row","model":null,"provider":"grok","row_id":null},
-        {"at_ms":1794371400000,"effort":null,"kind":"started","label":"  ","message":"Started: an unnamed session","model":null,"provider":null,"row_id":null},
-        {"at_ms":1794292200000,"effort":null,"kind":"ended","label":"Composer","message":"Composer ended","model":null,"provider":"cursor","row_id":null},
-        {"at_ms":1794277800000,"effort":" ","kind":"started","label":"Blank effort","message":"Blank effort","model":"gpt-6.1-sol","provider":"codex","row_id":null},
-        {"at_ms":1794256200000,"effort":"xhigh","kind":"started","label":"Release","message":"Release","model":"gpt-6.1-sol","provider":"codex","row_id":null}
+        {"at_ms":1794385795000,"effort":null,"failure":null,"home_id":"home","kind":"suspended","model":null,"name":"notes","provider":"claude","row_id":"row-5000","waiting_for":null},
+        {"at_ms":1794385791000,"effort":null,"failure":null,"home_id":"home","kind":"waiting","model":null,"name":"Release: failed","provider":"codex","row_id":"row-9000","waiting_for":null},
+        {"at_ms":1794385730000,"effort":null,"failure":null,"home_id":"home","kind":"failed","model":null,"name":"","provider":"grok","row_id":"row-70000","waiting_for":null},
+        {"at_ms":1794371400000,"effort":null,"failure":null,"home_id":"home","kind":"started","model":null,"name":"  ","provider":"claude","row_id":"row-14400000","waiting_for":null},
+        {"at_ms":1794292200000,"effort":null,"failure":null,"home_id":"home","kind":"ended","model":null,"name":"Composer","provider":"cursor","row_id":"row-93600000","waiting_for":null},
+        {"at_ms":1794277800000,"effort":" ","failure":null,"home_id":"home","kind":"started","model":"gpt-6.1-sol","name":"Blank effort","provider":"codex","row_id":"row-108000000","waiting_for":null},
+        {"at_ms":1794256200000,"effort":"xhigh","failure":null,"home_id":"home","kind":"started","model":"gpt-6.1-sol","name":"Release","provider":"codex","row_id":"row-129600000","waiting_for":null}
       ],
       "generation": 4,
       "helpers": [],
@@ -5351,7 +5351,7 @@
         6.54
       ],
       "resources": [],
-      "schema_version": 8
+      "schema_version": 9
     },
     "wide": {
       "account_usage": [],
@@ -5411,7 +5411,7 @@
         {"cpu_history":[1.2,3.4,5.8,4.1,6.2,4.6],"cpu_percent":4.6,"owner":{"pid":8810,"started":"15810"},"rss_bytes":283115520},
         {"cpu_history":[0.2,0.4,0.6,0.4,0.6],"cpu_percent":0.6,"owner":{"pid":7900,"started":"14900"},"rss_bytes":293601280}
       ],
-      "schema_version": 8
+      "schema_version": 9
     },
     "written": {
       "account_usage": [
@@ -5454,29 +5454,29 @@
         {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794382200000,"name":"ended 5","output_counted_since_ms":null,"output_last_hour":null,"project":"/src/over","provider":"claude","row_id":"ended 5","timeline":[{"activity":"working","since_ms":1794381000000,"waiting_for":null}],"worktree_of":null}
       ],
       "events": [
-        {"at_ms":1794385620000,"effort":null,"kind":"started","label":"Review the cache eviction","message":"Observed Review the cache eviction","model":"gemini-4-flash","provider":"antigravity","row_id":"agy-atlas-reviewer"},
-        {"at_ms":1794385560000,"effort":"low","kind":"started","label":"scan fixtures","message":"Observed scan fixtures","model":"claude-haiku-5-5","provider":"claude","row_id":"claude-ttam-ui-scout"},
-        {"at_ms":1794385500000,"effort":"medium","kind":"started","label":"Map endpoints","message":"Observed Map endpoints","model":"gpt-6.1-sol","provider":"codex","row_id":"codex-work-api-explorer"},
-        {"at_ms":1794385380000,"effort":"medium","kind":"started","label":"Release checklist","message":"Observed Release checklist","model":"gpt-6.1-sol","provider":"codex","row_id":"codex-work-release"},
-        {"at_ms":1794385260000,"effort":null,"kind":"ended","label":"Draft the tile format notes","message":"No longer observed: Draft the tile format notes","model":null,"provider":"antigravity","row_id":null},
-        {"at_ms":1794385200000,"effort":"high","kind":"started","label":"Audit renderer parity","message":"Observed Audit renderer parity","model":"claude-opus-5-5","provider":"claude","row_id":"claude-ttam-ui-explore"},
-        {"at_ms":1794385080000,"effort":"medium","kind":"state","label":"sdk-docs-6f","message":"sdk-docs-6f: waiting","model":"claude-sonnet-5-5","provider":"claude","row_id":"claude-sdk-docs"},
-        {"at_ms":1794384900000,"effort":"medium","kind":"ended","label":"Lint the workspace","message":"No longer observed: Lint the workspace","model":"claude-sonnet-5-5","provider":"claude","row_id":null},
-        {"at_ms":1794384300000,"effort":"high","kind":"started","label":"Check resize behaviour","message":"Observed Check resize behaviour","model":"claude-opus-5-5","provider":"claude","row_id":"claude-ttam-ui-general"},
-        {"at_ms":1794384120000,"effort":"high","kind":"state","label":"dev-72","message":"dev-72: waiting","model":"claude-opus-5-5","provider":"claude","row_id":"claude-dev-72-reader"},
-        {"at_ms":1794384000000,"effort":"high","kind":"started","label":"dev-72","message":"Observed dev-72","model":"claude-opus-5-5","provider":"claude","row_id":"claude-dev-72-reader"},
-        {"at_ms":1794383940000,"effort":"high","kind":"state","label":"ttam-ui","message":"ttam-ui: waiting","model":"claude-opus-5-5","provider":"claude","row_id":"claude-ttam-ui"},
-        {"at_ms":1794383100000,"effort":"medium","kind":"started","label":"sdk-docs-6f","message":"Observed sdk-docs-6f","model":"claude-sonnet-5-5","provider":"claude","row_id":"claude-sdk-docs"},
-        {"at_ms":1794382800000,"effort":"medium","kind":"state","label":"Garden planner","message":"Garden planner: failed","model":"gpt-6.1","provider":"codex","row_id":"codex-personal-garden"},
-        {"at_ms":1794382680000,"effort":"high","kind":"state","label":"ttam-ui","message":"ttam-ui: waiting","model":"claude-opus-5-5","provider":"claude","row_id":"claude-ttam-ui"},
-        {"at_ms":1794381480000,"effort":"high","kind":"started","label":"ttam-ui","message":"Observed ttam-ui","model":"claude-opus-5-5","provider":"claude","row_id":"claude-ttam-ui"},
-        {"at_ms":1794381000000,"effort":"medium","kind":"started","label":"Garden planner","message":"Observed Garden planner","model":"gpt-6.1","provider":"codex","row_id":"codex-personal-garden"},
-        {"at_ms":1794380400000,"effort":"high","kind":"started","label":"API documentation","message":"Observed API documentation","model":"gpt-6.1-sol","provider":"codex","row_id":"codex-work-api"},
-        {"at_ms":1794378600000,"effort":"low","kind":"state","label":"notes","message":"notes: suspended","model":"claude-haiku-5-5","provider":"claude","row_id":"claude-notes"},
-        {"at_ms":1794377520000,"effort":"high","kind":"ended","label":"Nightly import","message":"No longer observed: Nightly import","model":"gpt-6.1-sol","provider":"codex","row_id":null},
-        {"at_ms":1794376800000,"effort":"low","kind":"started","label":"notes","message":"Observed notes","model":"claude-haiku-5-5","provider":"claude","row_id":"claude-notes"},
-        {"at_ms":1794376200000,"effort":null,"kind":"started","label":"Fix the flaky upload test","message":"Observed Fix the flaky upload test","model":"gemini-4-pro","provider":"antigravity","row_id":"agy-uploader"},
-        {"at_ms":1794370800000,"effort":"xhigh","kind":"started","label":"Debug Bluetooth pairing","message":"Observed Debug Bluetooth pairing","model":"gpt-6.1-sol","provider":"codex","row_id":"codex-work-bluetooth"}
+        {"at_ms":1794385620000,"effort":null,"failure":null,"home_id":"antigravity-6eac5ba6dc275c5f","kind":"started","model":"gemini-4-flash","name":"Review the cache eviction","provider":"antigravity","row_id":"agy-atlas-reviewer","waiting_for":null},
+        {"at_ms":1794385560000,"effort":"low","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-haiku-5-5","name":"scan fixtures","provider":"claude","row_id":"claude-ttam-ui-scout","waiting_for":null},
+        {"at_ms":1794385500000,"effort":"medium","failure":null,"home_id":"codex-927ea2de9834d4ce","kind":"started","model":"gpt-6.1-sol","name":"Map endpoints","provider":"codex","row_id":"codex-work-api-explorer","waiting_for":null},
+        {"at_ms":1794385380000,"effort":"medium","failure":null,"home_id":"codex-927ea2de9834d4ce","kind":"started","model":"gpt-6.1-sol","name":"Release checklist","provider":"codex","row_id":"codex-work-release","waiting_for":null},
+        {"at_ms":1794385260000,"effort":null,"failure":null,"home_id":"antigravity-6eac5ba6dc275c5f","kind":"ended","model":null,"name":"Draft the tile format notes","provider":"antigravity","row_id":"draft-the-tile-format-notes","waiting_for":null},
+        {"at_ms":1794385200000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-opus-5-5","name":"Audit renderer parity","provider":"claude","row_id":"claude-ttam-ui-explore","waiting_for":null},
+        {"at_ms":1794385080000,"effort":"medium","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"waiting","model":"claude-sonnet-5-5","name":"sdk-docs-6f","provider":"claude","row_id":"claude-sdk-docs","waiting_for":"approval"},
+        {"at_ms":1794384900000,"effort":"medium","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"ended","model":"claude-sonnet-5-5","name":"Lint the workspace","provider":"claude","row_id":"lint-the-workspace","waiting_for":null},
+        {"at_ms":1794384300000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-opus-5-5","name":"Check resize behaviour","provider":"claude","row_id":"claude-ttam-ui-general","waiting_for":null},
+        {"at_ms":1794384120000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"waiting","model":"claude-opus-5-5","name":"dev-72","provider":"claude","row_id":"claude-dev-72-reader","waiting_for":"question"},
+        {"at_ms":1794384000000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-opus-5-5","name":"dev-72","provider":"claude","row_id":"claude-dev-72-reader","waiting_for":null},
+        {"at_ms":1794383940000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"waiting","model":"claude-opus-5-5","name":"ttam-ui","provider":"claude","row_id":"claude-ttam-ui","waiting_for":"approval"},
+        {"at_ms":1794383100000,"effort":"medium","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-sonnet-5-5","name":"sdk-docs-6f","provider":"claude","row_id":"claude-sdk-docs","waiting_for":null},
+        {"at_ms":1794382800000,"effort":"medium","failure":"usage_limit","home_id":"codex-83b24455d2733963","kind":"failed","model":"gpt-6.1","name":"Garden planner","provider":"codex","row_id":"codex-personal-garden","waiting_for":null},
+        {"at_ms":1794382680000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"waiting","model":"claude-opus-5-5","name":"ttam-ui","provider":"claude","row_id":"claude-ttam-ui","waiting_for":"question"},
+        {"at_ms":1794381480000,"effort":"high","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-opus-5-5","name":"ttam-ui","provider":"claude","row_id":"claude-ttam-ui","waiting_for":null},
+        {"at_ms":1794381000000,"effort":"medium","failure":null,"home_id":"codex-83b24455d2733963","kind":"started","model":"gpt-6.1","name":"Garden planner","provider":"codex","row_id":"codex-personal-garden","waiting_for":null},
+        {"at_ms":1794380400000,"effort":"high","failure":null,"home_id":"codex-927ea2de9834d4ce","kind":"started","model":"gpt-6.1-sol","name":"API documentation","provider":"codex","row_id":"codex-work-api","waiting_for":null},
+        {"at_ms":1794378600000,"effort":"low","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"suspended","model":"claude-haiku-5-5","name":"notes","provider":"claude","row_id":"claude-notes","waiting_for":null},
+        {"at_ms":1794377520000,"effort":"high","failure":null,"home_id":"codex-927ea2de9834d4ce","kind":"ended","model":"gpt-6.1-sol","name":"Nightly import","provider":"codex","row_id":"nightly-import","waiting_for":null},
+        {"at_ms":1794376800000,"effort":"low","failure":null,"home_id":"claude-0a9f66380f8f74f2","kind":"started","model":"claude-haiku-5-5","name":"notes","provider":"claude","row_id":"claude-notes","waiting_for":null},
+        {"at_ms":1794376200000,"effort":null,"failure":null,"home_id":"antigravity-6eac5ba6dc275c5f","kind":"started","model":"gemini-4-pro","name":"Fix the flaky upload test","provider":"antigravity","row_id":"agy-uploader","waiting_for":null},
+        {"at_ms":1794370800000,"effort":"xhigh","failure":null,"home_id":"codex-927ea2de9834d4ce","kind":"started","model":"gpt-6.1-sol","name":"Debug Bluetooth pairing","provider":"codex","row_id":"codex-work-bluetooth","waiting_for":null}
       ],
       "generation": 1834,
       "helpers": [
@@ -5510,7 +5510,7 @@
         {"cpu_history":[0.3,0.0,0.0,0.0],"cpu_percent":0.0,"owner":{"pid":8420,"started":"15420"},"rss_bytes":167772160},
         {"cpu_history":[1.2,3.4,5.8,4.1,6.2,4.6],"cpu_percent":4.6,"owner":{"pid":8810,"started":"15810"},"rss_bytes":283115520}
       ],
-      "schema_version": 8
+      "schema_version": 9
     }
   },
   "widths": [

@@ -56,6 +56,7 @@ test("an unknown value of an open set is kept as it is", () => {
   Object.assign(agent, { provider: "gemini", kind: "swarm_worker", liveness: "inferred", activity: "dreaming" });
   agent.conversation.provider = "gemini";
   agent.actions = ["end", "invented"];
+  snapshot.events[0].kind = "resumed";
   snapshot.diagnostics.push({ severity: "notice", source: "demo", message: "an invented note" });
   const read_ = read("Snapshot", snapshot);
   assert.ok(read_.ok, read_.ok ? "" : read_.error);
@@ -64,6 +65,7 @@ test("an unknown value of an open set is kept as it is", () => {
     [kept?.provider, kept?.kind, kept?.liveness, kept?.activity, kept?.conversation.provider],
     ["gemini", "swarm_worker", "inferred", "dreaming", "gemini"],
   );
+  assert.equal(read_.value.events[0]?.kind, "resumed");
   assert.deepEqual(kept?.actions, ["end", "invented"]);
   assert.equal(read_.value.diagnostics.at(-1)?.severity, "notice");
 });
@@ -86,7 +88,9 @@ test("what the schema does not allow is a typed failure naming where", () => {
     ["a fraction", (s) => (s.collection_ms = 1.5), /^\$\.collection_ms: expected integer$/],
     ["an integer past 2^53-1", (s) => (s.captured_at_ms = 2 ** 53), /^\$\.captured_at_ms: above/],
     ["a negative count", (s) => (s.generation = -1), /^\$\.generation: below 0$/],
-    ["a wrong schema version", (s) => (s.schema_version = 9), /^\$\.schema_version: expected 8$/],
+    ["a wrong schema version", (s) => (s.schema_version = 8), /^\$\.schema_version: expected 9$/],
+    ["a missing event home", (s) => delete s.events[0].home_id, /^\$\.events\[0\]: missing field home_id$/],
+    ["a null event row", (s) => (s.events[0].row_id = null), /^\$\.events\[0\]\.row_id: expected string$/],
     ["an empty row id", (s) => (s.agents[0].row_id = ""), /^\$\.agents\[0\]\.row_id: shorter than 1$/],
     ["a start with a leading zero", (s) => (s.agents[0].owner.started = "01"), /owner\.started: does not match/],
     ["a start past u64", (s) => (s.agents[0].owner.started = "18446744073709551616"), /owner\.started: does not match/],

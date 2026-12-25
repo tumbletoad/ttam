@@ -67,19 +67,41 @@ impl Diagnostic {
 pub enum EventKind {
     Started,
     Ended,
-    State,
+    Waiting,
+    Failed,
+    Suspended,
+}
+
+pub(crate) const JSON_EVENTS: usize = 30;
+
+// Terminal history can be longer than the public snapshot.
+fn recent_events<S: serde::Serializer>(events: &[Event], serializer: S) -> Result<S::Ok, S::Error> {
+    events[..events.len().min(JSON_EVENTS)].serialize(serializer)
+}
+
+impl EventKind {
+    pub(crate) fn for_activity(activity: Activity) -> Option<Self> {
+        match activity {
+            Activity::Waiting => Some(Self::Waiting),
+            Activity::Failed => Some(Self::Failed),
+            Activity::Suspended => Some(Self::Suspended),
+            Activity::Working | Activity::Idle | Activity::Shell | Activity::Unknown => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Event {
     #[serde(with = "crate::wire::safe")]
     pub at_ms: u64,
-    pub message: String,
     pub kind: EventKind,
-    pub provider: Option<Provider>,
-    pub label: String,
-    /// The row this event is about. It may no longer be in the snapshot.
-    pub row_id: Option<String>,
+    pub provider: Provider,
+    pub home_id: String,
+    /// The row may no longer be in the snapshot.
+    pub row_id: String,
+    pub name: String,
+    pub waiting_for: Option<WaitingFor>,
+    pub failure: Option<TurnFailure>,
     /// The row's model and effort at the time, or the first the row reports
     /// after it when it had none yet.
     pub model: Option<String>,
@@ -130,6 +152,7 @@ pub struct Snapshot {
     /// Exactly one entry per hosting process, never repeated per session.
     pub resources: Vec<ResourceUsage>,
     pub diagnostics: Vec<Diagnostic>,
+    #[serde(serialize_with = "recent_events")]
     pub events: Vec<Event>,
     pub account_usage: Vec<AccountUsage>,
     /// When `account_usage` was chosen from its readings, which is after

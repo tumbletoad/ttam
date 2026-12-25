@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/tumbletoad/ttam/raw/main/schemas/lines-v8.schema.json",
+  "$id": "https://github.com/tumbletoad/ttam/raw/main/schemas/lines-v9.schema.json",
   "title": "TTAM lines of ttam query and ttam stream",
   "description": "One line that `ttam query` or `ttam stream` writes on standard output: a hello, a snapshot, a waiting line or an error, one compact JSON object per line. A consumer reads a line's type first and skips a line whose type it does not know: this schema describes the types of this version. The snapshot inside a snapshot line is exactly the object `ttam --json` prints. Every listed field is always present; unknown values are null. Requests, the rules of the conversation and the field reference: docs/json-schema.md.",
   "anyOf": [
@@ -37,10 +37,10 @@
         "type": { "const": "hello" },
         "version": { "type": "string", "description": "TTAM's version, for display." },
         "build": {
-          "$ref": "snapshot-v8.schema.json#/$defs/NullableString",
+          "$ref": "snapshot-v9.schema.json#/$defs/NullableString",
           "description": "The commit the build was made from, for display. null when the build did not know it."
         },
-        "schema_version": { "const": 8, "description": "The snapshot schema version of every snapshot line." },
+        "schema_version": { "const": 9, "description": "The snapshot schema version of every snapshot line." },
         "query_version": { "const": 2, "description": "The version of these lines and their rules." }
       }
     },
@@ -58,7 +58,7 @@
           "$ref": "#/$defs/UsageMode",
           "description": "The usage permission the pass applied: live, unless the request said cached or TTAM's own configuration has usage queries off. It does not say whether a query started."
         },
-        "snapshot": { "$ref": "snapshot-v8.schema.json#" }
+        "snapshot": { "$ref": "snapshot-v9.schema.json#" }
       }
     },
     "WaitingLine": {
@@ -76,7 +76,7 @@
           "description": "What the pass waits for, in words, for display: a home as diagnostics name it, such as `codex:spare`, a description such as `the folder /srv/share/.codex` or `the process list`, or, for a step with no name of its own, what was read before it, such as `a step after codex:spare`, or `a step of collection`. Not a key to parse."
         },
         "since_ms": {
-          "$ref": "snapshot-v8.schema.json#/$defs/SafeUInt",
+          "$ref": "snapshot-v9.schema.json#/$defs/SafeUInt",
           "description": "When what the pass waits for last moved, in Unix epoch milliseconds."
         }
       }

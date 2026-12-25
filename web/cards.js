@@ -1,7 +1,7 @@
 // EVENTS, HELPERS and COVERAGE as the terminal writes each of their lines
 // (crates/ttam/src/ui/cards.rs, event_segs, helper_segs and coverage_items), before it fits a
 // line to its card.
-import { age, ageCells, blank, bytes, clean, fixed, plural, said, seg, shortEffort, shortModel, trim } from "./cells.js";
+import { age, ageCells, blank, bytes, clean, fixed, plural, said, seg, shortEffort, shortModel } from "./cells.js";
 import { homeName, providerOf, providerRole } from "./agents.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -30,30 +30,25 @@ export function eventLines(snapshot, providers, atMs) {
   const events = newestEvents(snapshot);
   const cells = ageCells(events.map((event) => atMs - event.at_ms));
   return events.map((event) => {
-    const known = event.kind === "started" || event.kind === "ended" || event.kind === "state";
-    const name = known ? said(event.label) : null;
-    /** @type {[string, string, string | null]} */
-    let [mark, role, verb] = ["?", "shade", null];
+    const name = said(event.name) ?? "unnamed";
+    /** @type {[string, string, string]} */
+    let [mark, role, verb] = ["?", "shade", "changed"];
     if (event.kind === "started") [mark, role, verb] = ["▲", "green", "started"];
     else if (event.kind === "ended") [mark, role, verb] = ["▼", "red", "ended"];
-    else if (event.kind === "state") {
-      const prefix = `${event.label}: `;
-      const rest = event.message.startsWith(prefix) ? trim(event.message.slice(prefix.length)) : "";
-      const word = rest !== "" && event.label !== "" ? rest : "changed state";
-      [mark, role] = word === "waiting" ? ["◆", "yellow"] : word === "failed" ? ["✗", "red"] : word === "suspended" ? ["‖", "purple"] : ["◇", "dim"];
-      verb = clean(word);
-    }
+    else if (event.kind === "waiting") [mark, role, verb] = ["◆", "yellow", "waiting"];
+    else if (event.kind === "failed") [mark, role, verb] = ["✗", "red", "failed"];
+    else if (event.kind === "suspended") [mark, role, verb] = ["‖", "purple", "suspended"];
     /** @type {Seg[]} */
     const segs = [seg(age(Math.max(atMs - event.at_ms, 0)).padStart(cells), "dim"), seg(` ${mark} `, role, "drawn")];
-    if (event.provider !== null) segs.push(seg(providerOf(providers, event.provider).label, providerRole(event.provider)), seg(" · ", "dim"));
+    segs.push(seg(providerOf(providers, event.provider).label, providerRole(event.provider)), seg(" · ", "dim"));
     if (event.model !== null) {
       segs.push(seg(shortModel(event.model), "accent"));
       const effort = shortEffort(event.effort);
       if (effort !== null) segs.push(seg("·", "dim"), seg(effort, "accent"));
       segs.push(seg(" · ", "dim"));
     }
-    segs.push(seg(name ?? clean(event.message), "text"));
-    if (name !== null && verb !== null) segs.push(seg(` ${verb}`, "subtle"));
+    segs.push(seg(name, "text"));
+    segs.push(seg(` ${verb}`, "subtle"));
     return segs;
   });
 }

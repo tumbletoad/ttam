@@ -56,11 +56,11 @@ ended by `\n`.
    line end. Closing only its standard output does not end a core that waits for a request.
 
 ```text
-core: {"type":"hello","version":"0.1.0-alpha.1","build":"0123456789ab","schema_version":8,"query_version":2}
+core: {"type":"hello","version":"0.1.0-alpha.1","build":"0123456789ab","schema_version":9,"query_version":2}
 app:  {"id":1,"type":"get"}
-core: {"id":1,"type":"snapshot","settling":true,"usage":"cached","snapshot":{"schema_version":8,…}}
+core: {"id":1,"type":"snapshot","settling":true,"usage":"cached","snapshot":{"schema_version":9,…}}
 app:  {"id":2,"type":"get","usage":"live"}
-core: {"id":2,"type":"snapshot","settling":false,"usage":"cached","snapshot":{"schema_version":8,…}}
+core: {"id":2,"type":"snapshot","settling":false,"usage":"cached","snapshot":{"schema_version":9,…}}
 app:  {"type":"end"}
 ```
 
@@ -184,6 +184,9 @@ major version add only (fields, enum values, line types), and anything else come
 major version. Ignore fields you do not know, and treat an enum value you do not know as unknown
 ([versioning](json-schema.md#versioning)).
 
+Read an [event's kind](json-schema.md#event) directly and use `waiting_for` or `failure` for
+the reason. A current row can have changed state or left the snapshot by the time you read it.
+
 ## Test your side without agents
 
 Each release holds `ttam-json-<version>.tar.gz`: one folder with `LICENSE`, the schemas under
@@ -196,7 +199,7 @@ the consumer closing the input, or the exit code ([recorded
 conversations](json-schema.md#recorded-conversations) says what each means and what the invented
 machine holds). To replay one, feed the `line` of each record from the core to your reader in
 order, and compare what your app sends with the consumer's records. The schema
-`lines-v8.schema.json` validates the JSON inside each `line` the core wrote, not the records
+`lines-v9.schema.json` validates the JSON inside each `line` the core wrote, not the records
 themselves.
 
 ## What it is not

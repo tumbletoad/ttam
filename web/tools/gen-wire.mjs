@@ -9,8 +9,8 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Each source and the type name of its root, if the root is a type. */
 export const SOURCES = [
-  { path: "schemas/snapshot-v8.schema.json", root: "Snapshot" },
-  { path: "schemas/lines-v8.schema.json", root: "Line" },
+  { path: "schemas/snapshot-v9.schema.json", root: "Snapshot" },
+  { path: "schemas/lines-v9.schema.json", root: "Line" },
   { path: "web/api.schema.json", root: null },
 ];
 
