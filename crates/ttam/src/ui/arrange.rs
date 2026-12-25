@@ -35,20 +35,17 @@ pub(super) struct Arrangement {
 impl Room<'_> {
     /// Reserve a usable minimum for each pane first. Then give the remaining
     /// rows to panes in priority order, charging shared rows only once.
-    pub(super) fn sizes(&self, focus_resources: bool) -> Sizes {
+    pub(super) fn sizes(&self) -> Sizes {
         let mut sizes: Sizes = [None; Pane::ALL.len()];
         let agents = Pane::Agents as usize;
         let resources = Pane::Resources as usize;
         sizes[agents] = self.ranges[agents].map(|(least, _)| least);
-        if focus_resources && let Some((least, full)) = self.ranges[resources] {
-            self.grow(&mut sizes, resources, least, full);
-        }
         let priority = self.layout.priority.map(|pane| pane as usize);
         for pane in priority {
             if sizes[pane].is_none()
                 && let Some((least, full)) = self.ranges[pane]
             {
-                // Reserve up to three process rows together with the graph headings.
+                // Reserve up to two process rows together with the graph headings.
                 let wanted = if pane == resources { full } else { least };
                 self.grow(&mut sizes, pane, least, wanted);
             }
@@ -143,7 +140,7 @@ impl Room<'_> {
     pub(super) fn arrange(&self, sizes: &Sizes, plan_rules: u16) -> Arrangement {
         let height = self.size.height;
         let mut slots = self.slots(sizes);
-        // The timeline reserves group gaps first. The line under the bar and the gaps between
+        // The timeline reserves its rule and group gaps first. The line under the bar and the gaps between
         // groups wait for a whole table: a pane of lower priority that splits a
         // row of cards can leave lines beside a table that is cut.
         let agents = Pane::Agents as usize;
@@ -155,6 +152,7 @@ impl Room<'_> {
             fits
         };
         let between = self.view.groups().saturating_sub(1) as u16;
+        let rule = spend(1, self.timeline && whole && self.view.agent_rows > 0);
         let priority_gaps = spend(between, self.timeline && whole && between > 0);
         let rules = spend(plan_rules, sizes[Pane::Plan as usize].is_some());
         let header_gap = spend(1, whole);
@@ -162,7 +160,7 @@ impl Room<'_> {
         for slot in &mut slots {
             match slot {
                 Slot::Plan(h) if rules => *h += plan_rules,
-                Slot::Agents(h) if gaps => *h += between,
+                Slot::Agents(h) => *h += u16::from(rule) + if gaps { between } else { 0 },
                 _ => {}
             }
         }
@@ -273,7 +271,7 @@ pub(super) fn card_height(view: &View<'_>, kind: CardKind) -> u16 {
     let s = view.s;
     let lines = match kind {
         CardKind::Events(shown) => shown.max(1),
-        CardKind::Resources(shown) => shown + 1,
+        CardKind::Resources(shown) => shown + 2,
         CardKind::Helpers => {
             s.helpers.len().min(HELPERS_MAX) + usize::from(s.helpers.len() > HELPERS_MAX)
         }

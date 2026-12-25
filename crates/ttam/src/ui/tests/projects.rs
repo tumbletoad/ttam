@@ -8,7 +8,7 @@ fn panel(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> Vec<String> {
 }
 
 fn sessions(s: &Snapshot, state: &mut UiState) -> Vec<String> {
-    shown(s, state, 120, 44, "SESSIONS ·")
+    shown(s, state, 120, 44, "SESSIONS")
 }
 
 /// The panel's lines, each with its words one space apart.
@@ -16,7 +16,16 @@ fn shown(s: &Snapshot, state: &mut UiState, w: u16, h: u16, title: &str) -> Vec<
     let frame = text(&render(s, state, w, h));
     let (_, panel) = frame.split_once(title).expect(&frame);
     let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
-    panel.lines().map(words).collect()
+    let mut lines = panel.lines();
+    let first = lines.next().unwrap();
+    let heading = if first.contains('╮') {
+        lines.next().unwrap().trim_matches([' ', '│'])
+    } else {
+        first.trim_start_matches(" · ")
+    };
+    std::iter::once(words(heading))
+        .chain(lines.map(words))
+        .collect()
 }
 
 /// A session of the demo by name, its folder, its states since so many minutes
@@ -81,7 +90,7 @@ fn projects_add_up_sessions_of_every_app_and_worktrees_by_their_repository() {
     key(&mut state, &s, KeyCode::Char('P'));
     let shown = panel(&s, &mut state, 120, 44);
     assert!(
-        shown[0].starts_with("· 2 projects · worked 47m · waited 5m · wrote 16k in 23m"),
+        shown[0].starts_with("2 projects · worked 47m · waited 5m · wrote 16k in 23m"),
         "{shown:?}"
     );
     let rows = [
@@ -285,17 +294,14 @@ fn projects_claim_nothing_of_what_is_not_known() {
     let mut state = UiState::new();
     key(&mut state, &demo(), KeyCode::Char('P'));
     let shown = panel(&placed(&rows), &mut state, 120, 44);
-    assert!(shown[0].starts_with("· worked 20m"), "{shown:?}");
+    assert!(shown[0].starts_with("worked 20m"), "{shown:?}");
     assert!(shown[2].ends_with("2 no folder recorded │"), "{shown:?}");
     rows[0].1 = Some("/src/working");
     rows[1].1 = Some("/src/idle");
     let unknown = ("Garden planner", None, &[(Unknown, 60)][..], Some(9_000));
     let s = placed(&[rows[0], rows[1], unknown]);
     let shown = panel(&s, &mut state, 120, 44);
-    assert!(
-        shown[0].starts_with("· 2 projects · worked 20m"),
-        "{shown:?}"
-    );
+    assert!(shown[0].starts_with("2 projects · worked 20m"), "{shown:?}");
     for (row, starts) in shown[2..].iter().zip([
         "│ 20m ━━━━━━━━━━ 100% 1.0k 0 ",
         "│ 0 ━━━━━━━━━━ 0% 2.0k 0 ",
@@ -331,7 +337,7 @@ fn projects_know_a_windows_folder_by_each_spelling() {
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('P'));
     let shown = panel(&s, &mut state, 120, 44);
-    assert!(shown[0].starts_with("· 1 project ·"), "{shown:?}");
+    assert!(shown[0].starts_with("1 project ·"), "{shown:?}");
     assert!(shown[2].contains("○ idle 1h 2 "), "{shown:?}");
     let app = s
         .agents
@@ -394,10 +400,7 @@ fn projects_count_a_subagent_with_its_session() {
     child.home_id = demo().agents.iter().find(home).unwrap().home_id.clone();
     s.agents[1] = child;
     let shown = panel(&s, &mut state, 120, 44);
-    assert!(
-        shown[0].starts_with("· 2 projects · worked 40m"),
-        "{shown:?}"
-    );
+    assert!(shown[0].starts_with("2 projects · worked 40m"), "{shown:?}");
     assert!(shown[2].contains(" 1 /elsewhere"), "{shown:?}");
 }
 
@@ -436,7 +439,7 @@ fn projects_keep_the_sessions_that_ended_in_the_hour() {
     key(&mut state, &s, KeyCode::Char('P'));
     let shown = panel(&s, &mut state, 120, 44);
     assert!(
-        shown[0].starts_with("· 2 projects · worked 41m · waited 4m · wrote 4.5k in 50m"),
+        shown[0].starts_with("2 projects · worked 41m · waited 4m · wrote 4.5k in 50m"),
         "{shown:?}"
     );
     let rows = [
@@ -742,7 +745,7 @@ fn projects_gain_columns_as_the_window_widens() {
 }
 
 #[test]
-fn the_projects_key_stays_on_the_border_as_the_window_widens() {
+fn the_projects_key_fits_beside_the_other_shortcuts() {
     let s = demo();
     let mut state = UiState::without_timeline();
     for timeline in [false, true] {

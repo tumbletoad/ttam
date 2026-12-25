@@ -1,24 +1,24 @@
   ◆    agents 0    working 0    idle 0    subagents 0    │    load 1.34 2.31 6.54       ● 08:30:00  
  ╭ PLAN ─────────────────────────────────────────┬────────────────────────────────────────────────╮ 
  │ ▍Claude Code  Max 20x                    ● 0m │ ▍codex-work  Business           ○ cached 3h00  │ 
- │   5h                    ━━━━━│━━━━   6% 2h26  │   5h                    ━━━━━━━━━━    – reset  │ 
- │   week                  ━━━━━━│━━━  36% 2d18h │   week      out in 1d1h ━━━━│━━━━━  71% 4d     │ 
- │   week · Fable          ━━━━━━│━━━  58% 2d18h │ ▍Antigravity                             ● 0m  │ 
- │   resets 2 · 4d6h   extra 12%                 │   5h · Gemini     ~2h04 ━━━│━━━━━━  40% 3h10   │ 
+ │   5h                    ━━━━━∣━━━━   6% 2h26  │   5h                    ━━━━━━━━━━    – reset  │ 
+ │   week                  ━━━━━━∣━━━  36% 2d18h │   week      out in 1d1h ━━━━∣━━━━━  71% 4d     │ 
+ │   week · Fable          ━━━━━━∣━━━  58% 2d18h │ ▍Antigravity                             ● 0m  │ 
+ │   resets 2 · 4d6h   extra 12%                 │   5h · Gemini     ~2h04 ━━━∣━━━━━━  40% 3h10   │ 
  │ ▍codex-personal  Plus                    ● 1m │   5h · Claude           ━━━━━━━━━━   0%        │ 
- │   5h                    ╌╌╌╌╌╌╌╌╌╌    —       │   week · Gemini   ~2d7h ━│━━━━━━━━  30% 6d     │ 
+ │   5h                    ╌╌╌╌╌╌╌╌╌╌    —       │   week · Gemini   ~2d7h ━∣━━━━━━━━  30% 6d     │ 
  │ ✗ week                  ━━━━━━━━━━ 100% 5d15h │   week · Claude         ━━━━━━━━━━   0%        │ 
  │   credits 1,200                               │   week · Argon          ━━━━━━━━━━   0%        │ 
- ╰───────────────────────────────────────────────┴──────────────────────────────── U all details ─╯ 
+ ╰───────────────────────────────────────────────┴────────────────────────────────────────────────╯ 
  ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ STATE           AGENT                                                                          │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ No Claude, Codex, Antigravity, Cursor or Grok session found.                                   │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ RESOURCES · 0 hosts, 5 helpers · CPU 0.0% · MEM 620M ──────────────────────────────────────────╮ 
+ ╭ RESOURCES ─────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ 0 hosts, 5 helpers · CPU 0.0% · MEM 620M                                    R open  1–2 of 5 ↓ │ 
  │   CPU↓        CPU SHARE    MEM   PID  PROVIDER  PROCESS                                        │ 
  │   0.0%                —   260M  7802  Codex     helper · Codex app server · VS Code · no loa…  │ 
  │   0.0%                —   188M  4420  Claude    helper · Claude CLI · no prompt seen, sdk-cl…  │ 
- │   0.0%                —    96M  4410  Claude    helper · Claude CLI · no session registration  │ 
- ╰ R focus ────────────────────────────────────────────────────────────────────────── 1–3 of 5 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit   /  filter   p e r h c  panes   E  events   s  settings   ?  help                    ✓  

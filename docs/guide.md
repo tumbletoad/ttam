@@ -190,7 +190,7 @@ Only exact readings show `0%` or `100%`. When rounding would hide a fraction, PL
 lines and `--once` show `<1%` or `>99%`. The detailed view (`U`) and `ttam usage` show `<0.1%` or
 `>99.9%` at their finer precision. A provider can report a reached limit at any share.
 
-`│` in a meter stands where the limit's time had come to when it was read: a meter filled beyond it
+`∣` in a meter stands where the limit's time had come to when it was read: a meter filled beyond it
 is used faster than the time passes. Where a limit would run out well before its reset at the rate
 it is used, the time until then stands in yellow before the meter (`week  out in 1d4h`, or `~1d4h`
 where there is less room). It shows once a tenth of the window has passed, and only for a limit that
@@ -267,7 +267,7 @@ errors apart.
 ### Lists
 
 `E` opens all [events](#events), `W` the last hour’s [pauses](#pauses) and `P` its
-[projects](#projects). `R` moves the cursor into [RESOURCES](#resources) on the dashboard.
+[projects](#projects). `R` opens [RESOURCES](#resources) full screen.
 All four lists use the same navigation keys.
 
 - `↑` and `↓` pick a line. It stays picked while the list changes, until it leaves the list. A
@@ -320,10 +320,10 @@ RESOURCES ranks hosts and helpers by CPU, regardless of the AGENTS filter. A sha
 appears once with its thread count. On narrow screens `h` marks a helper. Press `r` to hide
 or show the pane.
 
-Press `R` to focus the pane, even when it is hidden. Tab switches between CPU and resident
-memory. Use the arrow keys or PgUp and PgDn to browse the processes. Enter shows a host’s
-sessions in the same pane. Esc goes back. Press `R` again to return to AGENTS and restore
-the previous layout.
+Press `R` for the full list, even when the dashboard pane is hidden. Tab switches between
+CPU and resident memory. Use the arrow keys or PgUp and PgDn to browse the processes.
+When space permits, shared hosts show up to three of their sessions. Enter shows all
+sessions for the selected host. Esc goes back. Press `R` again to restore the dashboard.
 
 - AGENTS, in a window with room for it, is what the agents of a host do now: `waiting` where one of
   them waits for you, else what the busiest does, so `idle` means that all of them are. Its time
@@ -334,7 +334,7 @@ the previous layout.
 - CPU is a percentage of one core and can exceed 100%. A small positive rate that would round to
   zero reads `<0.1%`. RECENT CPU and PEAK CPU cover up to 12 known readings of a host since the last
   collection gap, on one scale for all hosts, the newest reading on the right. Once all processes
-  fit, the graphs can grow to four lines each.
+  fit, the graphs can grow to two lines on the dashboard and four in the full view.
 - SHARE counts helpers as well, while the top bar adds up the hosts alone. `—` means that the total
   is zero or a rate is missing.
 
@@ -353,12 +353,10 @@ those it saw longest ago. AGENTS says what the project's agents do now, as in
 
 ### Layout
 
-Up to 40 columns or 12 lines, one pane fills the space between the bars. Press `R` to switch
-focus between AGENTS and RESOURCES. In larger windows, AGENTS keeps space for its rows and the
-other panes fit in `layout.priority` order. The default order is AGENTS, RESOURCES, PLAN,
-EVENTS, DETAILS, HELPERS and COVERAGE. RESOURCES makes room for up to three processes before
-more panes join it. Press `R` to expand the list while keeping AGENTS in view. Press `R` again
-to restore the layout.
+Up to 40 columns or 12 lines, one pane fills the space between the bars. In larger windows,
+AGENTS keeps space for its rows and the other panes fit in `layout.priority` order. The
+default order is AGENTS, RESOURCES, PLAN, EVENTS, DETAILS, HELPERS and COVERAGE. RESOURCES
+makes room for up to two processes before more panes join it.
 
 Adjacent EVENTS, RESOURCES, HELPERS and COVERAGE panes can share a row, with two columns from
 110 terminal columns and three from 240. In two columns EVENTS runs down the left. RESOURCES,
@@ -384,7 +382,7 @@ an open confirmation takes the key.
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `r` `h` `c` | show or hide PLAN, EVENTS, RESOURCES, HELPERS, COVERAGE for this run |
 | `E` | all [events](#events), newest first |
-| `R` | focus [RESOURCES](#resources) or return to AGENTS |
+| `R` | open [RESOURCES](#resources) full screen or return to the dashboard |
 | `P` | the last hour's [projects](#projects) |
 | `C` | the current stalled read, if any, then all coverage notes, gaps first |
 | `U` | usage details |

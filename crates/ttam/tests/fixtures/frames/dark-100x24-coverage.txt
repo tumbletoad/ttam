@@ -1,6 +1,6 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
- ╭ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k ──────────────────────────────────╮ 
- │ 1+ working 1h · 2+ at once 1h · peak 5                      ▅██▆▆█▆▆▅▆█▅▆▆▆▆                   │ 
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ 1+ working 1h · 2+ at once 1h · peak 5                      ▅██▆▆█▆▆▅▆█▅▆▆▆▆       1–6 of 21 ↓ │ 
  │ STATE           AGENT                   CONTEXT      LAST   60m          now   WORKED   WAITED │ 
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │ 
  │ ○ idle          dev-72                   646k  65%    12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
@@ -8,9 +8,9 @@
  │ ⠦ working 26m   ttam-ui                  182k  18%     3s   ▆▆◆▆▁▆▆▆◆▆▆▆▆▆▆▆      46m      10m │ 
  │ … quiet         ├─ general-purpose ·…     41k   4%    18m            ▆▆……………       7m        0 │ 
  │ ⠼ working 10m   └─ Explore · Audit r…     64k   6%     1s                ▆▆▆      10m        0 │ 
- │ ⠏ working  4m      └─ scout · scan f…     18k   9%     1s                 ▆▆       4m        0 │ 
- ╰────────────────────────────────────────────────────────────────────────────────── 1–7 of 21 ↓ ─╯ 
- ╭ COVERAGE · 2 gaps · C closes ──────────────────────────────────────────────────────────────────╮ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ COVERAGE ──────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ 2 gaps · C closes                                                                  1–9 of 13 ↓ │ 
  │ ◐ gap · Claude Code                                                                            │ 
  │   1 workflow member has an unverified transcript identity; it is omitted.                      │ 
  │ ◐ gap · codex-work                                                                             │ 
@@ -20,5 +20,5 @@
  │ ○ info · plan usage                                                                            │ 
  │   Live usage is off here; this reading comes from cached usage.                                │ 
  │ ○ info · Antigravity                                                                           │ 
- ╰────────────────────────────────────────────────────────────────────────────────── 1–9 of 13 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  

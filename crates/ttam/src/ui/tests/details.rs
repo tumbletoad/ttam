@@ -13,13 +13,13 @@ fn details_browses_the_matching_sessions_in_table_order() {
     for i in 0..12 {
         let frame = lines(&render(&s, &mut state, 60, 12));
         assert!(frame[1].contains(&format!("DETAILS · hit-{i:02}")));
-        let hint = &frame[10];
+        let hint = &frame[2];
         assert!(hint.contains(&format!("match {} of 12", i + 1)), "{hint}");
         assert_eq!(hint.contains('←'), i > 0);
         assert_eq!(hint.contains('→'), i < 11);
-        let narrow = lines(&render(&s, &mut state, 24, 7));
-        assert_eq!(narrow[5].contains('←'), i > 0);
-        assert_eq!(narrow[5].contains('→'), i < 11);
+        let narrow = lines(&render(&s, &mut state, 24, 8));
+        assert_eq!(narrow[2].contains('←'), i > 0);
+        assert_eq!(narrow[2].contains('→'), i < 11);
         key(&mut state, &s, KeyCode::Right);
     }
     // No wrap at the end. Esc returns to the last row seen in DETAILS.
@@ -43,7 +43,7 @@ fn details_compares_the_same_field_across_wraps_and_missing_values() {
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Home);
     key(&mut state, &s, KeyCode::Enter);
-    let top = |state: &mut UiState| lines(&render(&s, state, 48, 8))[2].clone();
+    let top = |state: &mut UiState| lines(&render(&s, state, 48, 8))[3].clone();
     for _ in 0..60 {
         if top(&mut state).contains("branch") {
             break;
@@ -66,7 +66,7 @@ fn details_compares_the_same_field_across_wraps_and_missing_values() {
             // Reflow while comparing, then resume scrolling at this field.
             for w in [28, 80] {
                 let frame = lines(&render(&s, &mut state, w, 8));
-                assert!(frame[2].contains("branch"), "{}", frame[2]);
+                assert!(frame[3].contains("branch"), "{}", frame[3]);
             }
         }
     }
@@ -85,7 +85,7 @@ fn details_offers_only_available_moves_and_drops_a_lost_match() {
     key(&mut state, &s, KeyCode::Home);
     key(&mut state, &s, KeyCode::Enter);
     let one = lines(&render(&s, &mut state, 80, 8));
-    assert!(!one[6].contains("match") && !one[6].contains('→'));
+    assert!(!one[2].contains("match") && !one[2].contains('→'));
 
     // More sessions now match, then the current one leaves the list.
     for agent in &mut s.agents {
@@ -93,7 +93,7 @@ fn details_offers_only_available_moves_and_drops_a_lost_match() {
     }
     // The blank just before ACTIVITY belongs to that heading.
     for _ in 0..40 {
-        if lines(&render(&s, &mut state, 80, 8))[3].contains("ACTIVITY") {
+        if lines(&render(&s, &mut state, 80, 8))[4].contains("ACTIVITY") {
             break;
         }
         key(&mut state, &s, KeyCode::Down);
@@ -102,7 +102,7 @@ fn details_offers_only_available_moves_and_drops_a_lost_match() {
     send(&mut state, &s, right(KeyEventKind::Repeat));
     send(&mut state, &s, right(KeyEventKind::Release));
     let next = lines(&render(&s, &mut state, 80, 8));
-    assert!(next[1].contains("session-01") && next[2].contains("ACTIVITY"));
+    assert!(next[1].contains("session-01") && next[3].contains("ACTIVITY"));
     s.agents[1].project = None;
     key(&mut state, &s, KeyCode::Right);
     assert!(state.selected_id.is_none());
@@ -118,7 +118,7 @@ fn details_hint_keeps_its_place_as_the_line_range_grows() {
     for w in [24, 25, 27, 38, 39, 40, 42, 44] {
         let hint = |state: &mut UiState, h| {
             let frame = lines(&render(&s, state, w, h));
-            let line = &frame[usize::from(h) - 2];
+            let line = &frame[2];
             let (_, rest) = line.split_once('←').expect(line);
             rest.split_once('→').expect(line).0.to_owned()
         };
@@ -127,9 +127,9 @@ fn details_hint_keeps_its_place_as_the_line_range_grows() {
             render(&s, &mut state, w, h);
             key(&mut state, &s, KeyCode::End);
             let bottom = lines(&render(&s, &mut state, w, h));
-            let line = &bottom[usize::from(h) - 2];
+            let line = &bottom[2];
             let (_, rest) = line.split_once('→').expect(line);
-            assert!(rest.contains(" ─") && rest.contains(" ↑ "), "{line}");
+            assert!(rest.contains("  ") && rest.contains(" ↑ "), "{line}");
         }
         key(&mut state, &s, KeyCode::Home);
     }
@@ -181,7 +181,7 @@ fn details_scrolls_the_outgoing_session_even_when_keys_arrive_together() {
     assert_eq!(together, browse(true, true));
     let page = lines(&together);
     assert!(page[1].contains("Debug Bluetooth pairing"));
-    assert!(page[2].contains("uptime"), "{}", page[2]);
+    assert!(page[3].contains("surface"), "{}", page[3]);
 }
 
 #[test]
@@ -252,10 +252,10 @@ fn details_keeps_the_blank_before_a_heading_until_the_next_session() {
     key(&mut state, &s, KeyCode::Enter);
     for _ in 0..40 {
         let page = render(&s, &mut state, 48, 8);
-        if lines(&page)[3].contains("ACTIVITY") {
+        if lines(&page)[4].contains("ACTIVITY") {
             assert_eq!(render(&s, &mut state, 48, 8), page);
             key(&mut state, &s, KeyCode::Right);
-            assert!(lines(&render(&s, &mut state, 48, 8))[2].contains("ACTIVITY"));
+            assert!(lines(&render(&s, &mut state, 48, 8))[3].contains("ACTIVITY"));
             return;
         }
         key(&mut state, &s, KeyCode::Down);
@@ -268,7 +268,7 @@ fn details_keeps_the_new_field_after_scrolling_and_resizing() {
     let s = demo();
     let mut state = UiState::new();
     state.filter = "codex".into();
-    let top = |state: &mut UiState, w| lines(&render(&s, state, w, 8))[2].clone();
+    let top = |state: &mut UiState, w| lines(&render(&s, state, w, 8))[3].clone();
     for code in [
         KeyCode::Home,
         KeyCode::Enter,
@@ -310,7 +310,7 @@ fn details_tracks_a_wrapped_line_of_the_second_note() {
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Home);
     key(&mut state, &s, KeyCode::Enter);
-    let top = |state: &mut UiState, w| lines(&render(&s, state, w, 7))[2].clone();
+    let top = |state: &mut UiState, w| lines(&render(&s, state, w, 8))[3].clone();
     for _ in 0..80 {
         if top(&mut state, 32).contains("second") {
             break;
@@ -385,7 +385,7 @@ fn details_script_shows_identity_activity_and_resources() {
     let t = text(&render(&s, &mut state, 160, 51));
     assert!(
         t.contains("DETAILS · Debug Bluetooth pairing")
-            && t.contains("Enter: full view ↓")
+            && t.contains("Enter  open")
             && t.contains("EVENTS"),
         "{t}"
     );
@@ -394,7 +394,7 @@ fn details_script_shows_identity_activity_and_resources() {
     let t = text(&render(&s, &mut state, 160, 51));
     assert!(
         t.contains("DETAILS · Debug Bluetooth pairing")
-            && !t.contains("Enter: full view ↓")
+            && !t.contains("Enter full view")
             && t.contains("PLAN")
             && !t.contains("EVENTS"),
         "{t}"

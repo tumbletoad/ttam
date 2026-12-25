@@ -83,7 +83,7 @@ const TERMS: [(&str, &str); 12] = [
         "usage read just now · ○ cached reading · – reset: the window restarted",
     ),
     (
-        "│ in PLAN",
+        "∣ in PLAN",
         "how much of the limit's time had passed when it was read; a meter filled beyond it is used faster than time passes. Yellow beside the meter (out in 1d1h, ~1d1h): when the limit runs out at its rate so far, a five-hour limit at that of the last hour, if well before its reset",
     ),
     (
@@ -143,7 +143,7 @@ pub(super) fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session. End shows its last hour".into()),
         Pair("← →", "in full DETAILS, compare the previous or next matching session".into()),
-        Pair("R", "focus RESOURCES. Tab switches between CPU and memory. ↑↓ then Enter for a host’s agents, again to select a match. Esc goes back".into()),
+        Pair("R", "open RESOURCES full screen. Tab switches between CPU and memory. ↑↓ then Enter for a host’s agents, again to select a match. Esc goes back".into()),
         Pair("P", "projects in the last hour. ↑↓ then Enter for sessions, again to select a match in AGENTS. Tab or Shift+Tab to sort".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
         Pair("e", "show or hide EVENTS".into()),
@@ -240,7 +240,7 @@ pub(super) fn draw_help(buf: &mut Buffer, body: Rect, state: &mut UiState, ctx: 
     let width = body.width.min(100);
     let content_w = panel_rects(Rect { width, ..body }).1.width as usize;
     let lines = help_lines(ctx, content_w);
-    let height = (lines.len() + 2).min(body.height as usize) as u16;
+    let height = (lines.len() + 3).min(body.height as usize) as u16;
     let rect = Rect::new(
         body.x + (body.width - width) / 2,
         body.y + (body.height - height) / 2,

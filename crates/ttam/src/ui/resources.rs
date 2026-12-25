@@ -4,14 +4,17 @@
 use super::{
     ViewContext,
     dashboard::card_title,
-    panels::{Picker, ScrollTitle, draw_scroll_panel, mark_picked, panel_table_width, scroll_area},
+    panels::{
+        Picker, ScrollTitle, draw_scroll_panel, mark_picked, panel_table_width, resource_frame,
+        scroll_area,
+    },
     plain::lasted,
     project::Folders,
     state::{Scroll, UiState},
     table::{agent_name_text, cpu_role, meter_in},
     text::{
-        Align, Seg, bytes, clean, cpu_text, fit, line_of, plural, put_line, scaled_sparkline, seg,
-        sparkline_row, state_age, surface_text, total_cpu, tw, whole_percent, width_of,
+        Align, Seg, bytes, clean, cpu_text, fit, line_of, plural, put, put_line, scaled_sparkline,
+        seg, sparkline_row, state_age, surface_text, total_cpu, tw, whole_percent, width_of,
     },
     theme::{Role, Theme},
     view::{Host, Shown, View},
@@ -271,7 +274,7 @@ fn rank(rows: &mut [Process<'_>], order: Order) {
     });
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Column {
     Metric(Order),
     Share,
@@ -399,6 +402,17 @@ impl Table {
             columns,
             folders,
         }
+    }
+
+    fn offset(&self, column: Column) -> Option<usize> {
+        let mut x = 0;
+        for &(col, width) in &self.columns {
+            if col == column {
+                return Some(x);
+            }
+            x += width + self.gap;
+        }
+        None
     }
 
     fn line(&self, process: Option<&Process<'_>>, ctx: &ViewContext) -> Line<'static> {
@@ -593,21 +607,11 @@ impl Cursor {
         Some(key)
     }
 
-    pub(super) fn row_count(&self, view: &View<'_>) -> usize {
-        let count = view.s.resources.len() + view.s.helpers.len();
-        if self.inside()
-            && let Some(key) = self.host(view)
-        {
-            return count.max(view.s.agents.iter().filter(|a| a.owner == key).count());
-        }
-        count
-    }
-
     fn open_host<'a>(&self, view: &View<'a>) -> Option<(&'a ResourceUsage, Vec<Member<'a>>)> {
         self.agents.as_ref()?;
         let key = self.picked?;
         let usage = view.host(key).usage?;
-        let rows = members(view, key);
+        let rows = members(view, |owner| owner == key);
         (!rows.is_empty()).then_some((usage, rows))
     }
 
@@ -676,7 +680,7 @@ struct Member<'a> {
     matches: bool,
 }
 
-fn members<'a>(view: &View<'a>, key: ProcessKey) -> Vec<Member<'a>> {
+fn members<'a>(view: &View<'a>, include: impl Fn(ProcessKey) -> bool) -> Vec<Member<'a>> {
     let mut found = vec![false; view.s.agents.len()];
     for (_, row) in view.selectable_agents() {
         found[row.index] = true;
@@ -686,7 +690,7 @@ fn members<'a>(view: &View<'a>, key: ProcessKey) -> Vec<Member<'a>> {
         .agents
         .iter()
         .enumerate()
-        .filter(|(_, agent)| agent.owner == key)
+        .filter(|(_, agent)| include(agent.owner))
         .map(|(index, agent)| Member {
             agent,
             state: Joint::of(view, index),
@@ -703,6 +707,28 @@ fn members<'a>(view: &View<'a>, key: ProcessKey) -> Vec<Member<'a>> {
             .then_with(|| a.agent.id.cmp(&b.agent.id))
     });
     rows
+}
+
+/// Show up to three agents beneath each shared host in the same order as
+/// Enter. Give each host its first line before any host gets a second.
+fn shared_previews<'a>(view: &View<'a>, spare: &mut usize) -> HashMap<ProcessKey, Vec<Member<'a>>> {
+    let mut previews = HashMap::<ProcessKey, Vec<Member<'_>>>::new();
+    for member in members(view, |key| view.host(key).threads > 1) {
+        previews.entry(member.agent.owner).or_default().push(member);
+    }
+    let mut limit = 0;
+    for depth in 1..=3 {
+        let count = previews.values().filter(|list| list.len() >= depth).count();
+        if count == 0 || count > *spare {
+            break;
+        }
+        *spare -= count;
+        limit = depth;
+    }
+    for list in previews.values_mut() {
+        list.truncate(limit);
+    }
+    previews
 }
 
 impl Agents {
@@ -840,45 +866,30 @@ pub(super) fn draw_card(
         return;
     }
     let table = Table::new(&rows, order, width, ctx);
-    let graph = table
-        .columns
-        .iter()
-        .position(|(col, _)| matches!(col, Column::Recent))
-        .map(|i| {
-            table.columns[..i]
-                .iter()
-                .map(|(_, w)| w + table.gap)
-                .sum::<usize>()
-        });
-    // Keep scrolling in process units. Expand only once every row fits,
-    // with a rule between taller graphs whenever there is room.
-    let available = rect.height.saturating_sub(3) as usize;
-    let (height, rule) = if graph.is_none() || rows.iter().all(|p| p.history().is_empty()) {
-        (1, 0)
-    } else if available + 1 >= 3 * rows.len() {
-        (((available + 1) / rows.len() - 1).min(4), 1)
-    } else {
-        ((available / rows.len()).max(1), 0)
-    };
-    let stride = height + rule;
-    // Give taller graphs up to one extra line of separation each.
-    let gaps = if rule > 0 {
-        (available + rule - rows.len() * stride).min(rows.len() - 1)
-    } else {
-        0
-    };
     let mut title = card_title(t, "RESOURCES", None);
-    // A short window puts the page number on this line. Reserve the
-    // longest page even at the top so scrolling keeps the same totals.
-    let page = format!("{}/{}", rows.len(), rows.len());
-    let room = width
-        .min(usize::from(rect.width).saturating_sub(page.len() + 1))
-        .saturating_sub(width_of(&title));
-    let sums = if rect.width < 48 {
-        vec![]
+    // A framed card has a separate line for the totals. Reserve the widest
+    // page range so that scrolling never changes which totals fit.
+    let n = rows.len();
+    let framed = resource_frame(rect);
+    let room = if framed {
+        let range = if rect.height == 5 && n > 1 {
+            tw(&format!("{n} of {n} ↕  "))
+        } else if n + 4 > usize::from(rect.height) {
+            tw(&format!("{n}–{n} of {n} ↕  "))
+        } else {
+            0
+        };
+        // The first separator is removed inside the frame.
+        usize::from(rect.width - 4).saturating_sub(range) + tw(" · ")
     } else {
-        sums(&rows, s, room, t)
+        width
+            .min(usize::from(rect.width).saturating_sub(tw(&format!("{n}/{n} "))))
+            .saturating_sub(width_of(&title))
     };
+    let mut sums = sums(&rows, s, room, t);
+    if framed && sums.is_empty() {
+        sums.push(seg(plural(n, "process", "processes"), t.s(Role::Subtle)));
+    }
     if focus.is_some() && sums.is_empty() {
         title.push(seg(
             if width < 24 { " Tab" } else { " · Tab" },
@@ -905,16 +916,42 @@ pub(super) fn draw_card(
         |n, h| cursor.page.window(n, h, picked),
         t,
     );
+    // Page by processes. Extra lines may never displace a process.
+    let mut spare = (area.height as usize).saturating_sub(rows.len());
+    let mut previews = if focus.is_some() && spare > 0 && width >= 40 {
+        shared_previews(view, &mut spare)
+    } else {
+        HashMap::new()
+    };
+    let graph = table.offset(Column::Recent);
+    let graphs = if graph.is_some() {
+        rows.iter().filter(|p| !p.history().is_empty()).count()
+    } else {
+        0
+    };
+    let rule = graphs > 0 && spare >= graphs + rows.len() - 1;
+    if rule {
+        spare -= rows.len() - 1;
+    }
+    let extra = (spare / graphs.max(1)).min(if focus.is_some() && rule { 3 } else { 1 });
+    let mut start = area.y;
     for (row, p) in rows[win.start..win.end].iter().enumerate() {
-        let line = table.line(Some(p), ctx);
-        let start = area.y + (row * stride + row.min(gaps)) as u16;
-        let y = start + (height - 1) as u16;
-        if row > 0 && rule > 0 {
-            buf.set_string(area.x, start - 1, "─".repeat(width), t.s(Role::Track));
+        if row > 0 && rule {
+            buf.set_string(area.x, start, "─".repeat(width), t.s(Role::Track));
+            start += 1;
         }
-        put_line(buf, area.x, y, width, &line);
-        if stride > 1
-            && !p.history().is_empty()
+        let height = if graph.is_some() && !p.history().is_empty() {
+            1 + extra
+        } else {
+            1
+        };
+        let y = if focus.is_some() {
+            start + (height - 1) as u16
+        } else {
+            start
+        };
+        put_line(buf, area.x, y, width, &table.line(Some(p), ctx));
+        if height > 1
             && let Some(offset) = graph
         {
             let x = area.x + (offset + READINGS - p.history().len()) as u16;
@@ -934,6 +971,25 @@ pub(super) fn draw_card(
         }
         if picked == Some(win.start + row) {
             mark_picked(buf, rect, area, y, table.columns[0].1, t);
+        }
+        start += height as u16;
+        if let Some(list) = previews.remove(&p.key) {
+            let indent = table.offset(Column::Agents).unwrap_or(4);
+            for member in list {
+                let shown = member.state.shown;
+                let mut detail = member.state.with_label(shown.label_for(member.agent), t);
+                let name = agent_name_text(member.agent, usize::from(member.child));
+                let tone = if member.matches {
+                    Role::Text
+                } else {
+                    Role::Dim
+                };
+                detail.push(seg(format!("  {name}"), t.s(tone)));
+                let x = area.x + indent as u16;
+                buf.set_string(x - 2, start, "↳", t.s(Role::Subtle));
+                put(buf, x, start, width - indent, detail, Align::Left);
+                start += 1;
+            }
         }
     }
 }

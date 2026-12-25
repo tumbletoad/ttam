@@ -3,7 +3,7 @@
 
 use super::{
     ViewContext,
-    dashboard::{bottom_note, card_title, panel_body},
+    dashboard::{card_title, panel_body},
     panels::{ScrollTitle, draw_scroll_panel, panel_rects, panel_table_width},
     session::{detail_sections, wrapped_field},
     state::{PanelScroll, Scroll, UiState},
@@ -172,8 +172,8 @@ impl Heading {
         let total = self.total;
         let what = if self.filtered { "match" } else { "session" };
         let spare = if bordered {
-            let range = bottom_note(t, format!("{rows}–{rows} of {rows} ↕"));
-            (usize::from(panel_table_width(width)) + 2).saturating_sub(range.width())
+            let range = format!("{rows}–{rows} of {rows} ↕");
+            usize::from(panel_table_width(width)).saturating_sub(tw(&range))
         } else {
             let range = format!("{rows}–{rows}/{rows}");
             usize::from(width).saturating_sub(width_of(&title) + tw(&range) + 1)

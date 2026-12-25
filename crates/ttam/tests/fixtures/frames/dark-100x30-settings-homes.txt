@@ -1,5 +1,6 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
- ╭ SETTINGS · auto-save ──────────────────────────────────────────────────────────────────────────╮ 
+ ╭ SETTINGS ──────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ auto-save                                                                       67–86 of 108 ↕ │ 
  │ File  /home/demo/.ttam/config.toml                                                             │ 
  │       Edit it by hand or here. Saving keeps comments.                                          │ 
  │                                                                                                │ 
@@ -23,8 +24,7 @@
  │       start.                                                                                   │ 
  │     codex.homes   shared = /srv/demo/codex-shared                                              │ 
  │       Codex homes to add, label = path. Found without it: ~/.codex, CODEX_HOME, ~/.*codex* and │ 
- │       the homes of running Codex. Applies at the next start.                                   │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ Enter edit  r reset to default  ↑↓ select                                                      │ 
- ╰─────────────────────────────────────────────────────────────────────────────── 67–87 of 108 ↕ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    s Esc  close    ?  help                               ◐ 2 coverage gaps · scan 38 ms  

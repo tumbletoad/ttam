@@ -3,7 +3,7 @@
 use super::{
     ViewContext,
     cards::{coverage_detail_lines, coverage_title},
-    dashboard::{bottom_note, card_block, card_inner, card_title, compact_layout, panel_body},
+    dashboard::{card_block, card_inner, card_title, compact_layout, panel_body},
     details, events, pauses,
     plan::details::usage_detail_lines,
     projects,
@@ -26,7 +26,7 @@ const PANEL_MARGIN_AT: u16 = 40;
 
 /// The border, when it fits, and the space to wrap the content in.
 pub(super) fn panel_rects(body: Rect) -> (Option<Rect>, Rect) {
-    if body.width >= PANEL_BORDER_AT && body.height >= 5 {
+    if body.width >= PANEL_BORDER_AT && body.height >= 6 {
         let margin = u16::from(body.width >= PANEL_MARGIN_AT);
         let outer = Rect::new(
             body.x + margin,
@@ -34,7 +34,7 @@ pub(super) fn panel_rects(body: Rect) -> (Option<Rect>, Rect) {
             body.width - 2 * margin,
             body.height,
         );
-        (Some(outer), card_inner(outer))
+        (Some(outer), panel_content(outer))
     } else {
         let content = Rect::new(
             body.x,
@@ -43,6 +43,60 @@ pub(super) fn panel_rects(body: Rect) -> (Option<Rect>, Rect) {
             body.height.saturating_sub(1),
         );
         (None, content)
+    }
+}
+
+// Inside a frame the first line holds the context and page range.
+// Without the frame these share the title line.
+fn panel_content(outer: Rect) -> Rect {
+    let mut area = card_inner(outer);
+    area.y += 1;
+    area.height -= 1;
+    area
+}
+
+pub(super) fn panel_heading(
+    buf: &mut Buffer,
+    outer: Rect,
+    mut title: Vec<Seg>,
+    range: Option<String>,
+    hint: Option<Line<'_>>,
+    border: Role,
+    t: Theme,
+) {
+    let area = card_inner(outer);
+    let context = title.split_off(1);
+    card_block(t, title, border).render(outer, buf);
+    let mut title = context;
+    if let Some(first) = title.first_mut() {
+        first.text = first.text.trim_start_matches(" · ").trim_start().to_owned();
+    }
+    let mut room = area.width as usize;
+    if let Some(note) = range {
+        let w = tw(&note).min(room);
+        put(
+            buf,
+            area.right() - w as u16,
+            area.y,
+            w,
+            vec![seg(note, t.s(Role::Dim))],
+            Align::Right,
+        );
+        room = room.saturating_sub(w + 2);
+    }
+    if let Some(hint) = hint
+        .filter(|line| width_of(&title) + usize::from(!title.is_empty()) * 2 + line.width() <= room)
+    {
+        room -= hint.width();
+        let x = if title.is_empty() {
+            area.x
+        } else {
+            area.x + room as u16
+        };
+        put_line(buf, x, area.y, hint.width(), &hint);
+    }
+    if !title.is_empty() {
+        put(buf, area.x, area.y, room, title, Align::Left);
     }
 }
 
@@ -158,6 +212,10 @@ pub(super) enum ScrollTitle {
     History(pauses::Heading),
 }
 
+pub(super) fn resource_frame(body: Rect) -> bool {
+    body.height >= 5 && body.width >= PANEL_BORDER_AT
+}
+
 pub(super) fn scroll_area(
     buf: &mut Buffer,
     body: Rect,
@@ -168,14 +226,12 @@ pub(super) fn scroll_area(
     t: Theme,
 ) -> (Rect, Window) {
     let focused = matches!(title, ScrollTitle::Resources { focused: true, .. });
-    let (outer, mut content) = if matches!(title, ScrollTitle::Resources { .. })
-        && body.height >= 4
-        && body.width >= PANEL_BORDER_AT
-    {
-        (Some(body), card_inner(body))
-    } else {
-        panel_rects(body)
-    };
+    let (outer, mut content) =
+        if matches!(title, ScrollTitle::Resources { .. }) && resource_frame(body) {
+            (Some(body), panel_content(body))
+        } else {
+            panel_rects(body)
+        };
     if !headers.is_empty() && content.height > 1 {
         content.width = panel_table_width(body.width);
         content.x = body.x + (body.width - content.width).div_ceil(2);
@@ -188,11 +244,11 @@ pub(super) fn scroll_area(
     }
     let height = content.height as usize;
     let win = window(rows, height);
-    let note = outer.and_then(|_| scroll_note(&win, rows).map(|note| bottom_note(t, note)));
+    let note = scroll_note(&win, rows);
     let range = (outer.is_none() && win.end - win.start < rows)
         .then(|| format!("{}–{}/{rows}", win.start + 1, win.end));
     let width = usize::from(panel_table_width(body.width));
-    let below = outer.map(|_| (width + 2).saturating_sub(note.as_ref().map_or(0, Line::width)));
+    let below = outer.map(|_| width.saturating_sub(note.as_deref().map_or(0, |s| tw(s) + 2)));
     let room = range.as_ref().map_or(width, |range| {
         let cells = if !headers.is_empty() {
             format!("{}/{rows}", win.end).len()
@@ -203,31 +259,37 @@ pub(super) fn scroll_area(
     });
     let (mut title, hints, bottom) = match title {
         ScrollTitle::Details(heading) => {
-            let (title, arrows) = heading.fit(t, body.width, rows, outer.is_some());
+            let (mut title, arrows) = heading.fit(t, body.width, rows, outer.is_some());
+            if outer.is_some() {
+                let name = title.remove(1);
+                title[0].text.push_str(&name.text);
+            }
             (title, false, arrows)
         }
         ScrollTitle::Resources {
             title, show_key, ..
         } => {
-            let hint = (show_key && below.is_some_and(|room| room >= 9))
-                .then(|| Line::styled(" R focus ", t.bold(Role::Bright)));
+            let hint = show_key.then(|| {
+                Line::from(vec![
+                    ratatui::text::Span::styled("R", t.bold(Role::Bright)),
+                    ratatui::text::Span::styled(" open", t.s(Role::Dim)),
+                ])
+            });
             (title, true, hint)
         }
         ScrollTitle::WithHints(title) => (title, true, None),
-        ScrollTitle::History(heading) => {
-            let (title, switch) = heading.fit(room, below.unwrap_or(0), t);
-            (title, true, switch)
-        }
+        ScrollTitle::History(heading) => (heading.fit(room, below, t), true, None),
     };
     if let Some(outer) = outer {
-        let mut block = card_block(t, title, if focused { Role::Accent } else { Role::Track });
-        if let Some(switch) = bottom {
-            block = block.title_bottom(switch);
-        }
-        if let Some(note) = note {
-            block = block.title_bottom(note);
-        }
-        block.render(outer, buf);
+        panel_heading(
+            buf,
+            outer,
+            title,
+            note,
+            bottom,
+            if focused { Role::Accent } else { Role::Track },
+            t,
+        );
     } else {
         let mut width = body.width as usize;
         if let Some(mut range) = range {

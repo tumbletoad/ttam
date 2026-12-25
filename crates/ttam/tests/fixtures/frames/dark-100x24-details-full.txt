@@ -1,5 +1,6 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
  ╭ DETAILS · Debug Bluetooth pairing ─────────────────────────────────────────────────────────────╮ 
+ │  ← session 10 of 17 →                                                             1–19 of 30 ↓ │ 
  │ IDENTITY                                                                                       │ 
  │ liveness  verified · exact live process identity                                               │ 
  │ pid       7700 · shared by 3 threads · cannot end                                              │ 
@@ -19,6 +20,5 @@
  │ branch    fix/pairing-timeout                                                                  │ 
  │                                                                                                │ 
  │ RESOURCES AND USAGE                                                                            │ 
- │ cpu/mem   host 7700 · 1.2% · 340M · counted once for 3 threads                                 │ 
- ╰ ← session 10 of 17 → ─────────────────────────────────────────────────────────── 1–20 of 30 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  

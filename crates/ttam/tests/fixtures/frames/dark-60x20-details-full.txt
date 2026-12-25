@@ -1,5 +1,6 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
  ╭ DETAILS · Debug Bluetooth pairing ─────────────────────╮ 
+ │  ← session 10 of 17 →                     1–15 of 37 ↓ │ 
  │ IDENTITY                                               │ 
  │ liveness  verified · exact live process identity       │ 
  │ pid       7700 · shared by 3 threads · cannot end      │ 
@@ -15,6 +16,5 @@
  │ state     idle for 3h57                                │ 
  │ source    rollout turn events                          │ 
  │ last      3h57 ago · shell                             │ 
- │ model     gpt-6.1-sol                                  │ 
- ╰ ← session 10 of 17 → ─────────────────── 1–16 of 37 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  scroll   Esc  back   ?  help     ◐ 2 gaps  

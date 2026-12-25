@@ -3,7 +3,7 @@
 use super::{
     ViewContext,
     columns::{CPU_SPARK, Col, ColumnPlan, CtxMode, StateMode, ctx_width, plan_columns},
-    dashboard::{card_block, card_inner, key_note, noted},
+    dashboard::{card_block, card_inner, card_title},
     is_stale,
     state::{Panel, UiState},
     text::{
@@ -22,7 +22,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Widget},
+    widgets::Widget,
 };
 use ttam_core::model::{Agent, Liveness, Provider, ResourceUsage};
 
@@ -142,7 +142,11 @@ pub(super) fn scroll_note(win: &Window, total: usize) -> Option<String> {
     } else {
         "↕"
     };
-    Some(format!("{}–{} of {total} {arrow}", win.start + 1, win.end))
+    if visible == 1 {
+        Some(format!("{} of {total} {arrow}", win.end))
+    } else {
+        Some(format!("{}–{} of {total} {arrow}", win.start + 1, win.end))
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -178,6 +182,7 @@ pub(super) fn draw_table(
         ctx,
         plan,
         inner,
+        heading_rows: 2,
         bordered,
         at_ms,
     };
@@ -185,19 +190,21 @@ pub(super) fn draw_table(
     let overview = (bordered || (inner.height >= 10 && width >= 35))
         && view.agent_rows > 0
         && table.plan.hour.is_some();
-    let separate = overview && matches!(state.panel, Panel::None | Panel::Resources(_));
-    let mut chart_above_header = false;
+    let separate = overview && state.panel == Panel::None;
+    let mut panel_chart = None;
+    let mut chart_margin = 0;
     if overview && let Some(hour) = &table.plan.hour {
         let t = ctx.theme;
         let span = table.plan.span(Col::Hour);
         let mut stacked = false;
         if separate {
-            let mut summary = hour.summary(width, 0, false, t);
+            let mut summary = hour.summary(width, t);
             if let (Some((before, cells)), Some(work)) = (span, &hour.working) {
                 let shorter = hour.beside_chart(before.saturating_sub(2), t);
                 if !shorter.is_empty() || summary.is_empty() {
                     summary = shorter;
                     stacked = true;
+                    chart_margin = width.saturating_sub(before + cells + 2);
                     put(
                         buf,
                         inner.x + before as u16,
@@ -219,8 +226,7 @@ pub(super) fn draw_table(
             table.inner.y += 2;
             table.inner.height -= 2;
         }
-        // Above an open panel the summary stays in the title and the chart
-        // takes the space of the rule, leaving the same number of agent rows.
+        // Above an open panel the chart replaces the rule.
         if let Some((before, cells)) = span
             && let Some(work) =
                 hour.work_line(before, table.plan.width(Col::Worked) > 0, stacked, t)
@@ -233,29 +239,49 @@ pub(super) fn draw_table(
                 work,
                 Align::Left,
             );
-            chart_above_header = !separate;
+            if !separate {
+                panel_chart = Some((before, cells));
+            }
         }
     }
-    let mut frame = table.frame(rect, state, separate);
-    table.draw_header(buf, chart_above_header);
+    let legend = bordered && separate;
+    if legend {
+        table.inner.height -= 1;
+        // The legend replaces the header rule when every line is needed.
+        let gaps = if gaps {
+            view.groups().saturating_sub(1)
+        } else {
+            0
+        };
+        if usize::from(table.inner.height) < view.rows.len() + gaps + 2 {
+            table.heading_rows = 1;
+        }
+    }
+    table.draw_header(buf, panel_chart.is_some());
     let place = if view.agent_rows == 0 {
         table.draw_empty(buf, state);
         None
     } else {
-        let place = table.draw_rows(buf, state, gaps);
-        frame = table.with_legend(frame, place.as_deref());
-        place
+        table.draw_rows(buf, state, gaps)
     };
-    let place = place.as_deref();
-    noted(
-        frame.block,
-        ctx.theme,
-        &frame.keys,
-        place,
-        frame.room,
-        bordered,
-    )
-    .render(frame.area, buf);
+    let t = ctx.theme;
+    let stale = is_stale(view.s, at_ms, ctx.interval);
+    if bordered {
+        let border = if stale { Role::Red } else { Role::Track };
+        card_block(t, card_title(t, "AGENTS", None), border).render(rect, buf);
+    }
+    // A compact table uses its header rule for context. A full timeline
+    // has a line of its own inside the pane, below the last agent.
+    let y = if legend {
+        inner.bottom() - 1
+    } else {
+        table.inner.y + 1
+    };
+    if let Some((before, cells)) = panel_chart {
+        table.panel_context(buf, state, place.as_deref(), before, cells);
+    } else {
+        table.draw_context(buf, state, y, place.as_deref(), legend, chart_margin);
+    }
 }
 
 /// What every part of the table is drawn from.
@@ -265,19 +291,11 @@ struct Table<'a> {
     plan: ColumnPlan,
     /// The header, the rule under it and the rows.
     inner: Rect,
+    heading_rows: u16,
     /// Without a border, that rule carries the title, the scroll note and the
     /// stale colour, and the cell left of the table the selection mark.
     bordered: bool,
     at_ms: u64,
-}
-
-struct Frame<'a> {
-    block: Block<'a>,
-    area: Rect,
-    /// The keys that show more of the table.
-    keys: Vec<(&'static str, String)>,
-    /// The cells that these have, with the place in the list.
-    room: usize,
 }
 
 impl Table<'_> {
@@ -287,7 +305,7 @@ impl Table<'_> {
 
     /// How many rows fit.
     fn lines(&self) -> usize {
-        self.inner.height.saturating_sub(2).into()
+        self.inner.height.saturating_sub(self.heading_rows).into()
     }
 
     /// The filter and how much it finds, in at most `room` cells.
@@ -327,82 +345,139 @@ impl Table<'_> {
         ]
     }
 
-    fn frame<'b>(&self, rect: Rect, state: &UiState, separate: bool) -> Frame<'b> {
+    // With another list open, the chart shares the only context line.
+    // Keep the range after the chart where possible. The filter takes
+    // precedence over the work totals to its left.
+    fn panel_context(
+        &self,
+        buf: &mut Buffer,
+        state: &UiState,
+        place: Option<&str>,
+        before: usize,
+        cells: usize,
+    ) {
         let t = self.ctx.theme;
-        let s = self.view.s;
-        let mut keys = Vec::new();
-        if self.view.agent_rows > 0 {
-            let hides = if state.timeline { "hide " } else { "" };
-            keys.push(("t", format!("{hides}timeline")));
-        }
-        // PLAN names this one in its own frame.
-        let plan_shown = state
-            .placed
-            .is_some_and(|placed| placed[Pane::Plan as usize]);
-        if !plan_shown && (!s.account_usage.is_empty() || self.ctx.live_usage.any()) {
-            keys.push(("U", "usage".into()));
-        }
-        if !state.placed.is_some_and(|p| p[Pane::Resources as usize])
-            && (!s.resources.is_empty() || !s.helpers.is_empty())
-        {
-            keys.push(("R", "resources".into()));
-        }
-        let pauses = state.on_dashboard() && self.view.agent_rows > 0;
-        let hour = self.plan.hour.as_ref();
-        let has_total = !separate && hour.is_some_and(|hour| hour.total.is_some());
-        let room = self.width() - if self.bordered { 0 } else { 2 };
-        let mut title = self.filter_title(state, room);
-        if self.bordered && title.is_empty() && (separate || hour.is_none()) {
-            title.push(seg("AGENTS", t.bold(Role::Subtle)));
-        }
-        if let Some(hour) = hour.filter(|_| !separate) {
-            // Without a border the scroll note needs its room on the same rule,
-            // and so do the keys before the long form of the summary.
-            let (note, spare) = match self.bordered {
-                true => (5, 0),
-                false => (22, key_note(t, &keys, None).width()),
-            };
-            let room = self.width().saturating_sub(width_of(&title) + note);
-            let summary = hour.summary(room, spare, pauses, t);
-            if !title.is_empty() && !summary.is_empty() {
-                title.push(seg(" · ", t.s(Role::Dim)));
-            }
-            title.extend(summary);
-        }
-        if !state.on_dashboard() {
-            keys.clear();
-        } else if pauses && !self.bordered && !has_total {
-            keys.push(("W", "pauses".into()));
-        }
-        // TIMELINE's legend grows into the cells that would be left for this one.
-        if pauses && !state.timeline {
-            keys.push(("P", "projects".into()));
-        }
-        let beside = room.saturating_sub(width_of(&title));
-        let stale = is_stale(s, self.at_ms, self.ctx.interval);
-        if !self.bordered {
-            let rule = if stale { Role::Red } else { Role::Rule };
-            return Frame {
-                block: card_block(t, title, rule).borders(Borders::TOP),
-                area: Rect::new(self.inner.x, self.inner.y + 1, self.inner.width, 1),
-                keys,
-                // On one rule the title comes first.
-                room: beside,
-            };
-        }
-        let border = if stale { Role::Red } else { Role::Track };
-        let mut block = card_block(t, title, border);
-        if pauses && !has_total {
-            let hint = key_note(t, &[("W", "pauses")], None);
-            if hint.width() <= beside {
-                block = block.title_top(hint);
+        let mut room = before.saturating_sub(1);
+        let mut left = Vec::new();
+        if let Some(place) = place {
+            let width = tw(place);
+            let range = seg(place, t.s(Role::Dim));
+            if before + cells + 1 + width <= self.width() {
+                let x = self.inner.right() - width as u16;
+                put(buf, x, self.inner.y, width, vec![range], Align::Right);
+            } else if width <= room {
+                room = room.saturating_sub(width + 2);
+                left.extend([range, seg("  ", t.s(Role::Dim))]);
             }
         }
-        Frame {
-            block,
-            area: rect,
-            keys,
-            room,
+        left.extend(self.filter_title(state, room));
+        if !left.is_empty() {
+            put(buf, self.inner.x, self.inner.y, before, left, Align::Left);
+        }
+    }
+
+    fn draw_context(
+        &self,
+        buf: &mut Buffer,
+        state: &UiState,
+        y: u16,
+        place: Option<&str>,
+        legend: bool,
+        chart_margin: usize,
+    ) {
+        let t = self.ctx.theme;
+        let width = self.width();
+        let mut right = Vec::new();
+        let filtering = state.searching || !state.filter.is_empty();
+        if let Some(place) = place.filter(|p| tw(p) + if filtering { 24 } else { 0 } <= width) {
+            right.push(seg(place, t.s(Role::Dim)));
+        }
+        let room = width.saturating_sub(width_of(&right) + if right.is_empty() { 2 } else { 4 });
+        let mut left = self.filter_title(state, room);
+        if legend && let Some(hour) = &self.plan.hour {
+            let available =
+                room.saturating_sub(width_of(&left) + if left.is_empty() { 0 } else { 3 });
+            let mut marks = hour.legend_line(available.saturating_sub(tw("t hide timeline")));
+            if marks.is_empty() && left.is_empty() {
+                marks = hour.legend_line(available);
+            }
+            if !marks.is_empty() {
+                if !left.is_empty() {
+                    left.push(seg("   ", t.s(Role::Dim)));
+                }
+                left.extend(marks);
+            }
+        }
+        if state.on_dashboard() && self.view.agent_rows > 0 {
+            let placed = |pane: Pane| state.placed.is_some_and(|p| p[pane as usize]);
+            let s = self.view.s;
+            let keys = [
+                (
+                    "t",
+                    if state.timeline && room >= width_of(&left) + tw("t hide timeline") {
+                        "hide timeline"
+                    } else {
+                        "timeline"
+                    },
+                    true,
+                ),
+                ("W", "pauses", true),
+                ("P", "projects", !state.timeline),
+                (
+                    "U",
+                    "usage",
+                    !placed(Pane::Plan)
+                        && (!s.account_usage.is_empty() || self.ctx.live_usage.any()),
+                ),
+                (
+                    "R",
+                    "resources",
+                    !placed(Pane::Resources) && (!s.resources.is_empty() || !s.helpers.is_empty()),
+                ),
+            ];
+            let mut hints = Vec::new();
+            let mut corners = self.inner.y.saturating_sub(2)..self.inner.y;
+            for (key, action, show) in keys {
+                let need = tw(key) + 1 + tw(action) + if hints.is_empty() { 0 } else { 3 };
+                if show && width_of(&left) + width_of(&hints) + need <= room {
+                    if !hints.is_empty() {
+                        hints.push(seg("   ", t.s(Role::Dim)));
+                    }
+                    hints.push(seg(key, t.bold(Role::Bright)));
+                    hints.push(seg(format!(" {action}"), t.s(Role::Dim)));
+                } else if show
+                    && tw(key) + 1 + tw(action) <= chart_margin
+                    && let Some(y) = corners.next()
+                {
+                    let x = self.inner.right() - tw(action) as u16;
+                    buf.set_string(x - 2, y, key, t.bold(Role::Bright));
+                    buf.set_string(x, y, action, t.s(Role::Dim));
+                }
+            }
+            if !hints.is_empty() && !right.is_empty() {
+                hints.push(seg("  ", t.s(Role::Dim)));
+            }
+            hints.extend(right);
+            right = hints;
+        }
+        if !left.is_empty() || !right.is_empty() {
+            let split = width.saturating_sub(width_of(&right));
+            put(buf, self.inner.x, y, split, left, Align::Left);
+            put(
+                buf,
+                self.inner.x + split as u16,
+                y,
+                width - split,
+                right,
+                Align::Right,
+            );
+        } else if !self.bordered {
+            let rule = if is_stale(self.view.s, self.at_ms, self.ctx.interval) {
+                Role::Red
+            } else {
+                Role::Rule
+            };
+            buf.set_string(self.inner.x, y, "─".repeat(width), t.s(rule));
         }
     }
 
@@ -425,7 +500,7 @@ impl Table<'_> {
             self.width(),
             &Line::from(header),
         );
-        if !self.bordered || inner.height < 2 || chart_above_header {
+        if !self.bordered || self.heading_rows < 2 || inner.height < 2 || chart_above_header {
             return;
         }
         let y = inner.y + 1;
@@ -457,7 +532,7 @@ impl Table<'_> {
         };
         if self.lines() > 0 {
             let message = vec![seg(message, self.ctx.theme.s(Role::Dim))];
-            let (x, y) = (self.inner.x, self.inner.y + 2);
+            let (x, y) = (self.inner.x, self.inner.y + self.heading_rows);
             put(buf, x, y, width, message, Align::Left);
         }
         state.viewport = self.lines();
@@ -480,7 +555,7 @@ impl Table<'_> {
         let (win, selected) = self.scroll(&rows, state);
         let groups = GroupLines::new(view, plan, width, self.at_ms, t);
         let shown = win.sticky.into_iter().chain(win.start..win.end);
-        for (y, pos) in (inner.y + 2..).zip(shown) {
+        for (y, pos) in (inner.y + self.heading_rows..).zip(shown) {
             match &rows[pos] {
                 Row::Group(group) => {
                     state.usage_drawn |= groups.draw(buf, (inner.x, y, width), group);
@@ -564,29 +639,6 @@ impl Table<'_> {
                 }
             }
         }
-    }
-
-    /// `frame` with what the marks of the hour mean on its lower border.
-    fn with_legend<'b>(&self, mut frame: Frame<'b>, place: Option<&str>) -> Frame<'b> {
-        let Some(hour) = self.plan.hour.as_ref().filter(|_| self.bordered) else {
-            return frame;
-        };
-        // Of the legend and the keys, the last entry of the legend goes first,
-        // then R, the rest of the legend, U and `t`.
-        let beside = |shown: usize| {
-            let keys = key_note(self.ctx.theme, &frame.keys[..shown], place).width();
-            frame.room.saturating_sub(keys + 2)
-        };
-        let before_r = frame.keys.iter().take_while(|(key, _)| *key != "R").count();
-        let legend = hour.legend_line(beside(before_r), beside(frame.keys.len()));
-        if !legend.is_empty() {
-            frame.room = frame.room.saturating_sub(width_of(&legend) + 2);
-            let marks = legend.into_iter().map(|s| Span::styled(s.text, s.style));
-            let marks = std::iter::once(Span::raw(" ")).chain(marks);
-            let line = Line::from_iter(marks.chain([Span::raw(" ")]));
-            frame.block = frame.block.title_bottom(line);
-        }
-        frame
     }
 }
 

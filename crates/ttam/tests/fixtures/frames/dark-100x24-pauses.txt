@@ -1,6 +1,6 @@
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
- ╭ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k ──────────────────────────────────╮ 
- │ 1+ working 1h · 2+ at once 1h · peak 5                      ▅██▆▆█▆▆▅▆█▅▆▆▆▆                   │ 
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ 1+ working 1h · 2+ at once 1h · peak 5                      ▅██▆▆█▆▆▅▆█▅▆▆▆▆       1–7 of 21 ↓ │ 
  │ STATE           AGENT                   CONTEXT      LAST   60m          now   WORKED   WAITED │ 
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │ 
  │ ○ idle          dev-72                   646k  65%    12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
@@ -9,9 +9,9 @@
  │ … quiet         ├─ general-purpose ·…     41k   4%    18m            ▆▆……………       7m        0 │ 
  │ ⠼ working 10m   └─ Explore · Audit r…     64k   6%     1s                ▆▆▆      10m        0 │ 
  │ ⠏ working  4m      └─ scout · scan f…     18k   9%     1s                 ▆▆       4m        0 │ 
- │ ◆ approve 12m   sdk-docs-6f              185k  18%    12m       ▆▆▆▆▁▁▆▆▆◆◆◆      22m      12m │ 
- ╰────────────────────────────────────────────────────────────────────────────────── 1–8 of 21 ↓ ─╯ 
- ╭ PAUSES · last hour · Tab events · 4 waits, 1 failed period, 1 stop · longest first ────────────╮ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ PAUSES ────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ 1h · 4 waits, 1 failed period, 1 stop · longest first   Tab events                             │ 
  │ any session waiting 36m · two or more at once 14m · peak 2        −1h ▁▁▄▄▄▁▁▁▁▄██▄▄▄▄████ now │ 
  │  TIME↓  PAUSE            END  AGENT               AT SCAN    APP     HOST PID  PROJECT         │ 
  │     1h  ‖ suspended     open  notes               suspended  Claude      5120  ~/notes         │ 

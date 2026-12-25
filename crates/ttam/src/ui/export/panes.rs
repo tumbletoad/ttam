@@ -131,11 +131,10 @@ pub(super) fn account_usage(out: &mut Vec<Scenario>, demo: &Snapshot, now: u64) 
 
 pub(super) fn projects_and_resources(out: &mut Vec<Scenario>, demo: &Snapshot) {
     for (w, h) in [(20, 5), (40, 12), (60, 20), (100, 24), (160, 40)] {
-        out.push(
-            Scenario::new(format!("dark-{w}x{h}-resources"), demo.clone(), w, h)
-                .with(vec![Step::Key(Char('R'))])
-                .review(),
-        );
+        let mut resources = Scenario::new(format!("dark-{w}x{h}-resources"), demo.clone(), w, h)
+            .with(vec![Step::Key(Char('R'))]);
+        resources.golden = w == 160;
+        out.push(resources);
         let mut agents = Scenario::new(format!("dark-{w}x{h}-host-agents"), demo.clone(), w, h)
             .with(vec![
                 Step::Key(Char('R')),

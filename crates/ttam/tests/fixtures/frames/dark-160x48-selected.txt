@@ -1,18 +1,17 @@
   ◆    agents 12    working 7    waiting 2    shell 1    failed 1    idle 3    suspended 1    subagents 5    │    cpu 38.6%    mem 2.5G             ● 08:30:00  
  ╭ PLAN ─────────────────────────────────────────────┬───────────────────────────────────────────────────┬────────────────────────────────────────────────────╮ 
  │ ▍Claude Code  Max 20x                        ● 0m │ ▍codex-work  Business               ○ cached 3h00 │ ▍Antigravity                                 ● 0m  │ 
- │   5h                        ━━━━━│━━━━   6% 2h26  │   5h                        ━━━━━━━━━━    – reset │   5h · Gemini   out in 2h04 ━━━│━━━━━━  40% 3h10   │ 
- │   week                      ━━━━━━│━━━  36% 2d18h │   week          out in 1d1h ━━━━│━━━━━  71% 4d    │   5h · Claude               ━━━━━━━━━━   0%        │ 
- │   week · Fable              ━━━━━━│━━━  58% 2d18h │ ▍codex-personal  Plus                        ● 1m │   week · Gemini out in 2d7h ━│━━━━━━━━  30% 6d     │ 
+ │   5h                        ━━━━━∣━━━━   6% 2h26  │   5h                        ━━━━━━━━━━    – reset │   5h · Gemini   out in 2h04 ━━━∣━━━━━━  40% 3h10   │ 
+ │   week                      ━━━━━━∣━━━  36% 2d18h │   week          out in 1d1h ━━━━∣━━━━━  71% 4d    │   5h · Claude               ━━━━━━━━━━   0%        │ 
+ │   week · Fable              ━━━━━━∣━━━  58% 2d18h │ ▍codex-personal  Plus                        ● 1m │   week · Gemini out in 2d7h ━∣━━━━━━━━  30% 6d     │ 
  │   resets 2 · 4d6h   extra 12%                     │   5h                        ╌╌╌╌╌╌╌╌╌╌    —       │   week · Claude             ━━━━━━━━━━   0%        │ 
  │                                                   │ ✗ week                      ━━━━━━━━━━ 100% 5d15h │   week · Argon              ━━━━━━━━━━   0%        │ 
- │                                                   │   credits 1,200                                   │                                                    │ 
- ╰───────────────────────────────────────────────────┴───────────────────────────────────────────────────┴──────────────────────────────────── U all details ─╯ 
- ╭ AGENTS ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
+ │                                                   │   credits 1,200                                   │                                      U all details │ 
+ ╰───────────────────────────────────────────────────┴───────────────────────────────────────────────────┴────────────────────────────────────────────────────╯ 
+ ╭ AGENTS ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k                              ▁▁▁███▄▁▄▄▄▁██▄▁▁▄▄▁▁▄▄▄██ ▁▄▄▄▁▄▄▄▄▄▁                           │ 
  │ 1+ working 1h · 2+ at once 1h · peak 5                                                    ██████████████████████████▆███████████                           │ 
  │ STATE           AGENT                        CONTEXT                  LAST ACTIVITY       60m                30m             now   WORKED   WAITED   WROTE │ 
- │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                       1h10      50m     19k │ 
  │ ○ idle          dev-72                       ━━━━━  646k  65%          12h  Bash          ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 
  │ ‖ suspended     notes                        ━━━━━   12k   6%         2h00  Write         ║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║        0        0       0 │ 
@@ -34,15 +33,16 @@
  │ ○ idle          Fix the flaky upload test    ╌╌╌╌╌   58k    ? +2.6k     6m  run_command   ▆▁▁▆▆▆▁▆▆▆▆▁▁▆▆▆▆▁▁▁▆▆▁▆▆▁▁▁▆▆▆▆▆▆▁▁▁▁      37m        0    2.6k │ 
  │ ⠸ working  4m   Port the tile cache to Ru…   ╌╌╌╌╌   96k    ? +4.3k    12s  run_command   ▁▁▁▁▆▆▆▆▆▆▁▁▆▆▆▁▁▆▆▆▆▆▆▆▆▁▁▁▆▆▆▆▆▁▁▆▆▆      38m        0    5.5k │ 
  │ ⠧ working  3m   └─ Reviewer · Review the…    ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                                       ▆▆       3m        0    1.2k │ 
- ╰ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ───────────────────────────── t hide timeline ─╯ 
+ │ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history                     t hide timeline   W pauses │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ DETAILS · Garden planner ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                             ACTIVITY                                             RESOURCES AND USAGE                              │ 
- │ liveness  verified · exact live process identity     state     failed for 50m: usage limit                cpu/mem   0.4% · 170M                            │ 
- ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
- ╭ EVENTS · 19 more ─────────────────────────────────────────────╮ ╭ RESOURCES · all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G ─────────────────────────────╮ 
- │   3m  ▲  Antigravity  Review the cache eviction       started │ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                │ 
- │   4m  ▲  Claude       scan fixtures                   started │ │  23.4% ━━━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code      │ 
- │   5m  ▲  Codex        Map endpoints                   started │ │   6.8% ━━━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation      │ 
- │   7m  ▲  Codex        Release checklist               started │ │   4.6% ━━━━━━  12%  270M       ▁▂▂▂▂▂      6.2%  8810 Antigravity Port the tile cache…   │ 
- ╰──────────────────────────────────────────────── E all events ─╯ ╰ R focus ─────────────────────────────────────────────────────────────────── 1–3 of 15 ↓ ─╯ 
+ │ liveness  verified · exact live process identity     state     failed for 50m: usage limit                cpu/mem   0.4% · 170M            Enter full view │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS ───────────────────────────────────────────────────────╮ ╭ RESOURCES ───────────────────────────────────────────────────────────────────────────────╮ 
+ │   3m  ▲  Antigravity  Review the cache eviction started       │ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G                      R open  1–2 of 15 ↓ │ 
+ │   4m  ▲  Claude       scan fixtures             started       │ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                │ 
+ │   5m  ▲  Codex        Map endpoints             started       │ │  23.4% ━━━━━━  61%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code      │ 
+ │   7m  ▲  Codex        Release checklist         started       │ │   6.8% ━━━━━━  18%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation      │ 
+ ╰───────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  select   w  waiting   /  filter   Esc  clear   Enter  open   x  kill   p e r h c  panes   E  events   s  settings   ?  help          C 2 gaps  

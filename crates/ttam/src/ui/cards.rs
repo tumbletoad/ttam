@@ -2,7 +2,7 @@
 
 use super::{
     COVERAGE_MAX, GAP, HELPERS_MAX, ViewContext,
-    dashboard::{card_block, card_inner, card_title},
+    dashboard::{card_block, card_inner, card_title, corner_hint},
     plan::source_name,
     state::{MIN_WIDTH, UiState},
     text::{
@@ -218,7 +218,7 @@ fn dashboard_events(
     let room = width - fixed - gaps * gap;
     let model = widest(|r| width_of(&r.model));
     let with_model = model > 0 && gap == 1 + spacing && name + model + gap <= room;
-    let label = room - if with_model { model + gap } else { 0 };
+    let label = name.min(room - if with_model { model + gap } else { 0 });
     let pad = " ".repeat(gap);
     rows.into_iter()
         .zip(events)
@@ -266,12 +266,7 @@ pub(super) fn draw_events_card(
     let t = ctx.theme;
     let spacing = state.layout.spacing.into();
     let events = sorted_events(view.s);
-    let more = events.len().saturating_sub(shown);
-    let title = card_title(t, "EVENTS", (more > 0).then(|| format!("{more} more")));
-    let mut block = card_block(t, title, Role::Track);
-    if more > 0 {
-        block = block.title_bottom(state.pane_key(t, "E", "events", rect.width));
-    }
+    let block = card_block(t, card_title(t, "EVENTS", None), Role::Track);
     let inner = card_inner(rect);
     if events.is_empty() {
         put(
@@ -295,6 +290,9 @@ pub(super) fn draw_events_card(
         put_line(buf, inner.x, inner.y + index as u16, width, line);
     }
     block.render(rect, buf);
+    if state.on_dashboard() && events.len() > shown {
+        corner_hint(buf, rect, t, "E", &format!("{} more", events.len() - shown));
+    }
 }
 
 /// One helper: its mark, label, detail, memory and PID, with `gap` cells
@@ -345,11 +343,7 @@ pub(super) fn draw_helpers_card(
 ) {
     let t = ctx.theme;
     let s = view.s;
-    let block = card_block(
-        t,
-        card_title(t, "HELPERS", Some("not counted as agents".into())),
-        Role::Track,
-    );
+    let block = card_block(t, card_title(t, "HELPERS", None), Role::Track);
     let inner = card_inner(rect);
     let width = inner.width as usize;
     let label_w = s
@@ -513,14 +507,12 @@ pub(super) fn coverage_title(s: &Snapshot, t: Theme) -> Vec<Seg> {
 pub(super) fn draw_coverage_card(
     buf: &mut Buffer,
     rect: Rect,
-    view: &View<'_>,
     state: &UiState,
     ctx: &ViewContext,
     lines: &[Line<'_>],
 ) {
     let t = ctx.theme;
-    let block = card_block(t, coverage_title(view.s, t), Role::Track)
-        .title_bottom(state.pane_key(t, "C", "notes", rect.width));
+    let block = card_block(t, card_title(t, "COVERAGE", None), Role::Track);
     let inner = card_inner(rect);
     for (index, line) in lines.iter().take(inner.height as usize).enumerate() {
         put_line(
@@ -532,6 +524,9 @@ pub(super) fn draw_coverage_card(
         );
     }
     block.render(rect, buf);
+    if state.on_dashboard() {
+        corner_hint(buf, rect, t, "C", "all notes");
+    }
 }
 
 pub(super) fn coverage_label(severity: Severity) -> &'static str {

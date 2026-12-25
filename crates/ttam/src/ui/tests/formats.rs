@@ -426,7 +426,7 @@ fn credit_balances_are_whole_numbers_with_separators() {
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('U'));
     let mut all = String::new();
-    for _ in 0..4 {
+    for _ in 0..6 {
         all.push_str(&text(&render(&s, &mut state, 100, 24)));
         key(&mut state, &s, KeyCode::PageDown);
     }
@@ -680,7 +680,7 @@ fn a_worktree_goes_by_its_repository() {
         );
     }
     assert!(format_once(&s).contains(" · ~/Projects/ttam · branch feature/wide-layout"));
-    // RESOURCES and PAUSES say it too, beside AGENTS.
+    // RESOURCES fills the screen. PAUSES shares it with AGENTS.
     for open in ['R', 'W'] {
         let mut state = UiState::without_timeline();
         key(&mut state, &s, KeyCode::Char(open));
@@ -688,7 +688,12 @@ fn a_worktree_goes_by_its_repository() {
         let named = drawn.iter().filter(|line| {
             line.contains("ttam-ui") && line.contains(" ~/Projects/ttam feature/wide-layout ")
         });
-        assert!(named.count() > 1, "{}", drawn.join("\n"));
+        assert_eq!(
+            named.count(),
+            if open == 'R' { 1 } else { 3 },
+            "{}",
+            drawn.join("\n")
+        );
     }
     // Beside another worktree of the repository each has its branch.
     let other = s.agents.iter_mut().find(|a| a.name == "API documentation");

@@ -2,7 +2,7 @@
  worked 3h18 · waited 50m  ▁█▄▄█▄▄█▁▄▄▄ 
  work peak 5               ████████████ 
     AGENT                  60m      now 
- ────── t hide timeline · 1–6 of 21 ↓ ─ 
+           t hide timeline  1–6 of 21 ↓ 
  ▍CLAUDE CODE   5 sessions · 3 subagen… 
  ○  dev-72                 ▁▁▁▁▁▁▁▁▁▁▁▁ 
  ‖  notes                  ║║║║║║║║║║║║ 

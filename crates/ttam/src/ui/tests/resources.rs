@@ -9,7 +9,7 @@ fn resources_text(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> String {
 }
 
 #[test]
-fn the_dashboard_shares_a_row_and_expands_resources_on_focus() {
+fn resources_share_a_row_then_open_a_dedicated_view() {
     use KeyCode::*;
     let s = demo();
     let mut state = UiState::new();
@@ -20,15 +20,14 @@ fn the_dashboard_shares_a_row_and_expands_resources_on_focus() {
         let (x, y) = find(&normal, "╭ EVENTS").expect(&frame);
         assert_eq!(y, start.1);
         assert!(usize::from(width) - start.0 > start.0 - x, "{frame}");
-        for label in [
-            "CPU SHARE",
-            "RECENT CPU",
-            "PEAK CPU",
-            "R focus",
-            "t hide timeline",
-        ] {
+        assert!(frame.contains("R open"), "{frame}");
+        for label in ["CPU SHARE", "RECENT CPU", "PEAK CPU"] {
             assert!(frame.contains(label), "{frame}");
         }
+        assert!(
+            frame.contains("t hide timeline") || frame.contains("t timeline"),
+            "{frame}"
+        );
         let axis = find(&normal, "60m").expect(&frame);
         let peak = (axis.0..find(&normal, " now ").unwrap().0 + 4).any(|x| {
             (1..=2).all(|offset| normal[(x as u16, (axis.1 - offset) as u16)].symbol() == "█")
@@ -38,8 +37,9 @@ fn the_dashboard_shares_a_row_and_expands_resources_on_focus() {
         key(&mut state, &s, Tab);
         let sorted = render(&s, &mut state, width, height);
         let expanded = find(&sorted, "╭ RESOURCES").unwrap();
-        assert_eq!(expanded.0, start.0);
-        assert!(find(&sorted, "╭ AGENTS").unwrap().1 < expanded.1);
+        assert!(expanded.0 <= x && expanded.1 < start.1);
+        assert!(find(&sorted, "╭ AGENTS").is_none());
+        assert!(find(&sorted, "╭ EVENTS").is_none());
         if height >= 40 {
             assert!(!text(&sorted).contains("of 15"), "{}", text(&sorted));
         }
@@ -56,16 +56,16 @@ fn the_dashboard_shares_a_row_and_expands_resources_on_focus() {
 }
 
 #[test]
-fn dashboard_pages_by_process_rows_and_restores_the_hidden_pane_setting() {
+fn resources_page_by_process_and_restore_the_hidden_pane_setting() {
     use KeyCode::*;
     let s = demo();
     let mut state = UiState::new();
     key(&mut state, &s, Char('r'));
     key(&mut state, &s, Char('R'));
-    let first = resources_text(&s, &mut state, 100, 24);
+    let first = resources_text(&s, &mut state, 100, 13);
     assert!(first.contains("1–7 of 15"), "{first}");
     key(&mut state, &s, PageDown);
-    let next = resources_text(&s, &mut state, 100, 24);
+    let next = resources_text(&s, &mut state, 100, 13);
     assert!(next.contains("7–13 of 15"), "{next}");
     key(&mut state, &s, Esc);
     assert!(!text(&render(&s, &mut state, 160, 40)).contains("╭ RESOURCES"));
@@ -78,8 +78,8 @@ fn dashboard_shows_the_busiest_hosts_even_when_agents_are_filtered() {
     let mut state = UiState::new();
     state.filter = "Garden planner".into();
     let card = resources_text(&s, &mut state, 128, 42);
-    let mut lines = card.lines().skip(1);
-    let header = lines.next().unwrap();
+    let mut lines = card.lines();
+    let header = lines.find(|line| line.contains("CPU↓")).unwrap();
     assert!(
         header.contains("CPU↓") && header.contains("MEM") && header.contains("PROCESS"),
         "{card}"
@@ -96,6 +96,33 @@ fn dashboard_shows_the_busiest_hosts_even_when_agents_are_filtered() {
     assert!(resources_text(&s, &mut state, 128, 42).contains("PEAK CPU"));
     key(&mut state, &s, Tab);
     assert!(resources_text(&s, &mut state, 128, 42).contains("MEM↓"));
+}
+
+#[test]
+fn dedicated_resources_use_spare_lines_for_host_members_and_taller_graphs() {
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    let buf = render(&s, &mut state, 160, 80);
+    let frame = text(&buf);
+    let (_, host) = find(&buf, "3 threads").expect(&frame);
+    let rendered = lines(&buf);
+    assert!(
+        rendered[host + 1].contains("shell") && rendered[host + 1].contains("Release checklist"),
+        "{frame}"
+    );
+    assert!(rendered[host + 2].contains("Old migration plan"), "{frame}");
+    assert!(
+        rendered[host + 3].contains("Debug Bluetooth pairing"),
+        "{frame}"
+    );
+    assert_eq!(frame.matches("340M").count(), 1, "{frame}");
+    let (x, y) = find(&buf, "RECENT CPU").unwrap();
+    assert!(
+        (x - 2..x + 10)
+            .any(|x| (1..=4).all(|offset| buf[(x as u16, (y + offset) as u16)].symbol() == "█")),
+        "{frame}"
+    );
 }
 
 #[test]
@@ -216,10 +243,7 @@ fn resources_only_jump_to_a_matching_agent_still_on_the_process() {
     }
     let list = text(&render(&s, &mut state, 120, 44));
     let host = list.split_once("HOST 41230").unwrap().1;
-    assert!(
-        host.starts_with(" · 1 match · CPU 23.4% · MEM 412M"),
-        "{host}"
-    );
+    assert!(host.contains("1 match · CPU 23.4% · MEM 412M"), "{host}");
     for name in [
         "ttam-ui",
         "Check resize behaviour",
@@ -829,7 +853,7 @@ fn resources_page_over_processes_without_counting_the_header() {
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('R'));
     let page = |state: &mut UiState, range: &str| {
-        let view = resources_text(&s, state, 40, 9);
+        let view = resources_text(&s, state, 40, 10);
         assert!(view.contains(range) && view.contains("PROCESS"), "{view}");
         view
     };
