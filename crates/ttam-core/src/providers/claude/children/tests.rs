@@ -330,19 +330,17 @@ fn only_its_own_records_say_anything_about_a_subagent() {
         assert!(s.rows_of(&mut kept).is_empty() && s.rows().is_empty());
         s.write("sent", call(SESSION, "sent", 3500, "Read", 9));
         others();
-        // A tool and the sum are of what was read, and not of what was only
-        // searched for the newest record, model and context.
-        let read = (Some("Read".to_owned()), Some(30));
-        for (mut collector, read) in [
-            (kept, read.clone()),
-            (
-                ClaudeCollector::new(),
-                if len == 9 { read } else { (None, None) },
-            ),
+        // The sum is of what was read, and not of what was only searched for
+        // the newest record, tool, model and context.
+        let read = Some(30);
+        for (mut collector, sum) in [
+            (kept, read),
+            (ClaudeCollector::new(), read.filter(|_| len == 9)),
         ] {
             assert_eq!(s.rows_of(&mut collector), ["sent 3000 3500 Unknown"]);
             let agent = s.agents_of(&mut collector).remove(0);
-            assert_eq!((agent.last_tool, agent.usage.output_tokens), read, "{len}");
+            assert_eq!(agent.usage.output_tokens, sum, "{len}");
+            assert_eq!(agent.last_tool.as_deref(), Some("Read"), "{len}");
             assert_eq!(agent.model.as_deref(), Some("model of Read"));
             assert_eq!(agent.usage.context_tokens, Some(37));
         }

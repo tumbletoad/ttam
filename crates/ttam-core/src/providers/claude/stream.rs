@@ -466,6 +466,9 @@ pub(super) struct Stream {
     /// without it, or more than the whole header allowance. Appends do not
     /// change that, so the file is not probed again until it is replaced.
     identity_unknown: bool,
+    /// A tool was read since the latest skip, and a message of a turn.
+    sampled_tool: bool,
+    sampled_turn: bool,
     /// Newest compaction boundary in the observed range.
     compaction: Option<Reading>,
     /// Newest usage or boundary found before a skipped history range.
@@ -487,8 +490,9 @@ pub(super) struct Stream {
     /// `marks` before the pending skip: restored once its search has
     /// examined everything the skip passed over.
     marks_before_skip: Marks,
-    /// Skipping the record cut by the last history skip.
-    jump_skip: bool,
+    /// Skipping the record cut by the last history skip: its start, or a
+    /// later offset in it until the search has found that.
+    cut: Option<u64>,
 }
 
 /// Where a reading stands: its timestamp, then its file order. The newest
@@ -515,6 +519,25 @@ struct Staged {
     last_at: Option<u64>,
     context: Option<Reading>,
     model: Option<StagedModel>,
+    tool: Option<(String, Option<u64>)>,
+    /// Of the newest message of a turn, where that is an error.
+    failure: Option<Failure>,
+    /// Why the newest record that can be such a message was not read.
+    lost: Option<&'static str>,
+}
+
+/// What a bootstrap search still looks for.
+struct Need {
+    context: bool,
+    model: bool,
+    tool: bool,
+    turn: bool,
+}
+
+impl Need {
+    fn any(&self) -> bool {
+        self.context || self.model || self.tool || self.turn
+    }
 }
 
 struct StagedModel {
@@ -531,6 +554,9 @@ struct Reading {
     order: u64,
     source: &'static str,
 }
+
+const RECORD_OVERSIZED: &str = "oversized stream record skipped; coverage is partial";
+const RECORD_INVALID: &str = "transcript record schema/JSON is invalid";
 
 const CONTEXT_COMPACTION: &str =
     "compact boundary postTokens (Claude Code's post-compaction count)";
@@ -563,6 +589,8 @@ impl Stream {
             message_order: 0,
             identity_unknown_len: None,
             identity_unknown: false,
+            sampled_tool: false,
+            sampled_turn: false,
             compaction: None,
             bootstrap: None,
             bootstrap_from: None,
@@ -571,7 +599,7 @@ impl Stream {
             model_order: 0,
             marks: Marks::default(),
             marks_before_skip: Marks::default(),
-            jump_skip: false,
+            cut: None,
         }
     }
     /// This child transcript's header result; a deferred probe has none.
@@ -651,6 +679,8 @@ impl Stream {
         self.message_order = 0;
         self.identity_unknown_len = None;
         self.identity_unknown = false;
+        self.sampled_tool = false;
+        self.sampled_turn = false;
         self.compaction = None;
         self.bootstrap = None;
         self.bootstrap_from = None;
@@ -659,7 +689,7 @@ impl Stream {
         self.model_order = 0;
         self.marks = Marks::default();
         self.marks_before_skip = Marks::default();
-        self.jump_skip = false;
+        self.cut = None;
     }
     /// History from `covers` (a line start: records before it were complete)
     /// to `start` was skipped. The newest context and model readings so far
@@ -683,13 +713,17 @@ impl Stream {
         self.message_order = self.message_order.saturating_add(1);
         self.search_order = self.message_order;
         self.bootstrap_from = Some(start);
+        self.sampled_tool = false;
+        self.sampled_turn = false;
         self.state.failure = None;
     }
 
     /// A record that is not read can be the session's next message.
-    fn record_lost(&mut self) {
+    fn record_lost(&mut self, why: &str, out: &mut ProviderResult) {
         self.state.invalid = true;
         self.state.failure = None;
+        self.sampled_turn = true;
+        warn(out, why);
     }
 
     /// A replay can fill the entire sample with older calls. Only a
@@ -727,6 +761,14 @@ impl Stream {
         self.state.effort = effort;
         self.state.model_at = at;
         self.model_order = order;
+    }
+
+    /// Takes a tool unless the current one is of a later call.
+    fn offer_tool(&mut self, tool: String, at: Option<u64>) {
+        if self.state.tool_at.is_none_or(|old| at.unwrap_or(0) >= old) {
+            self.state.last_tool = Some(tool);
+            self.state.tool_at = at;
+        }
     }
 
     /// Keeps the newer of the held reading and one found behind the sample.
@@ -947,13 +989,10 @@ impl Stream {
         if self.state.behind {
             warn(
                 out,
-                "Sessions can show less than they did last: this scan did not read all that they wrote.",
+                "Sessions can lack what they did last: this scan did not read all that they wrote.",
             );
         }
-        // Once the cut record has ended, an unfinished final write does not
-        // prevent us from checking the complete calls before it.
         if self.offset == meta.len()
-            && !self.jump_skip
             && let Some(from) = self.bootstrap_from
             && startup
                 .history
@@ -1000,13 +1039,15 @@ impl Stream {
                 if byte == b'\n' {
                     let newline = chunk_start + index as u64;
                     let record_start = newline - self.partial.len() as u64;
-                    if self.skipping && self.jump_skip {
+                    if let Some(cut) = self.cut.take() {
                         // The cut fell inside this record. Let the backwards
-                        // search read it whole instead of losing it.
+                        // search read it whole instead of losing it. One that
+                        // was done before the record had an end is due again.
                         if self.bootstrap_from.is_some() {
                             self.bootstrap_from = Some(newline + 1);
+                        } else {
+                            self.skip_history(cut, newline + 1);
                         }
-                        self.jump_skip = false;
                     } else if !self.skipping && !self.partial.is_empty() {
                         let line = std::mem::take(&mut self.partial);
                         let is_new = self.baseline_end.is_some_and(|end| record_start >= end);
@@ -1029,8 +1070,7 @@ impl Stream {
                     } else {
                         self.partial.clear();
                         self.skipping = true;
-                        self.record_lost();
-                        warn(out, "oversized stream record skipped; coverage is partial");
+                        self.record_lost(RECORD_OVERSIZED, out);
                     }
                 }
             }
@@ -1045,10 +1085,12 @@ impl Stream {
             && (record.session_id != self.state.session || record.agent_id != self.state.agent_id)
     }
 
-    /// Bounded backwards search from `before` for the current context and the
-    /// model. Each is the newest reading by timestamp, then file order:
-    /// preserved history re-appended after a compaction keeps its old
-    /// timestamps, so the physically last call is not necessarily current. The
+    /// Bounded backwards search from `before` for what the sample does not
+    /// tell. The latest tool and the error that ended the latest turn are of
+    /// the last records that can have them. The current context and the model
+    /// are each the newest reading by timestamp, then file order: preserved
+    /// history re-appended after a compaction keeps its old timestamps, so
+    /// the physically last call is not necessarily current. The
     /// search for context ends at the first compaction boundary, because
     /// everything before a boundary is older than it; the search for a model
     /// ends at one newer than the marked model. In a child's transcript it
@@ -1063,10 +1105,14 @@ impl Stream {
         budget: &mut TimedRead,
         out: &mut ProviderResult,
     ) -> bool {
-        let mut need_model = !self.model_current();
         let has_context = self.current_context().is_some();
-        let mut found_context = has_context && self.sampled_boundary();
-        if found_context && !need_model {
+        let mut need = Need {
+            context: !(has_context && self.sampled_boundary()),
+            model: !self.model_current(),
+            tool: !self.sampled_tool,
+            turn: !self.sampled_turn && matches!(self.kind, StreamKind::RootTranscript),
+        };
+        if !need.any() {
             return true;
         }
         let mut floor = before.saturating_sub(BOOTSTRAP_SEARCH_BYTES);
@@ -1074,7 +1120,7 @@ impl Stream {
         // Share the history deadline, but reserve the decoder's byte budget
         // for samples missing a reading. Otherwise four ordinary long logs
         // can leave every later session without context in a one-shot.
-        let boundary_only = !need_model && has_context;
+        let boundary_only = !need.model && has_context;
         let mut check;
         let budget = if boundary_only {
             // Include the newline before the first skipped record.
@@ -1092,17 +1138,18 @@ impl Stream {
         let dates = !boundary_only && matches!(self.kind, StreamKind::Transcript);
         let mut staged = Staged::default();
         // The start of the oldest line examined: every record from here to
-        // `before` has been examined.
+        // `before` has been examined, but for one with no end yet.
         let mut examined = before;
+        let mut unfinished = self.cut.is_some();
         // The file from `floor` to `before`, filled from its end: `read` on
         // is read, and the line before the last one examined ends at `end`.
         let mut window = vec![0_u8; (before - floor) as usize];
         let (mut read, mut end) = (window.len(), window.len());
-        while read > 0 && (!found_context || need_model) {
+        while read > 0 && need.any() {
             if budget.exhausted() {
                 warn(
                     out,
-                    "bootstrap context search deferred by the history budget. Context or model may remain unknown",
+                    "bootstrap context search deferred by the history budget. Context, model, latest tool or a failed turn may remain unknown",
                 );
                 // What it found is dropped: an unfinished search exports
                 // nothing.
@@ -1121,7 +1168,7 @@ impl Stream {
             }
             let mut unsearched = start..read;
             read = start;
-            while !found_context || need_model {
+            while need.any() {
                 let newline = window[unsearched.clone()].iter().rposition(|b| *b == b'\n');
                 let line = match newline {
                     Some(n) => {
@@ -1134,16 +1181,31 @@ impl Stream {
                 };
                 end = line.start.saturating_sub(1);
                 examined = floor + line.start as u64;
-                if line.is_empty() || line.len() > MAX_LINE {
+                if std::mem::take(&mut unfinished) {
+                    self.cut = Some(examined);
                     continue;
                 }
-                let record = if dates && staged.last_at.is_none() {
+                if line.is_empty() {
+                    continue;
+                }
+                let long = line.len() > MAX_LINE;
+                let record = if long {
+                    None
+                } else if need.turn || dates && staged.last_at.is_none() {
                     serde_json::from_slice(&window[line]).ok()
                 } else {
-                    TranscriptRecord::bootstrap(&window[line], boundary_only)
+                    TranscriptRecord::bootstrap(&window[line], boundary_only, need.tool)
                 };
-                if let Some(record) = record.filter(|record| !self.of_another(record)) {
-                    self.bootstrap_record(record, &mut found_context, &mut staged, &mut need_model);
+                if let Some(record) = record {
+                    if !self.of_another(&record) {
+                        self.bootstrap_record(record, &mut staged, &mut need);
+                    }
+                } else if std::mem::take(&mut need.turn) {
+                    staged.lost = Some(if long {
+                        RECORD_OVERSIZED
+                    } else {
+                        RECORD_INVALID
+                    });
                 }
             }
         }
@@ -1153,6 +1215,17 @@ impl Stream {
         }
         if let Some(found) = staged.model {
             self.offer_model(found.model, found.effort, found.at, self.search_order);
+        }
+        if let Some((tool, at)) = staged.tool {
+            self.offer_tool(tool, at);
+        }
+        if !self.sampled_turn {
+            self.state.replied |= staged.failure.is_some();
+            self.state.failure = staged.failure;
+        }
+        if let Some(why) = staged.lost {
+            self.state.invalid = true;
+            warn(out, why);
         }
         // Nothing newer can hide in skipped history once every record of it
         // has been examined: the marks set at the skip are lifted. Otherwise
@@ -1170,16 +1243,10 @@ impl Stream {
         true
     }
 
-    /// `found_context` turns true only at a compaction boundary: the search
-    /// for context goes on past calls, which may be re-appended history.
-    /// `need_model` turns false at a model newer than the marked one.
-    fn bootstrap_record(
-        &self,
-        record: TranscriptRecord,
-        found_context: &mut bool,
-        staged: &mut Staged,
-        need_model: &mut bool,
-    ) {
+    /// Only a compaction boundary ends the need for context: the search goes
+    /// on past calls, which may be re-appended history. A model newer than
+    /// the marked one ends that for the model.
+    fn bootstrap_record(&self, record: TranscriptRecord, staged: &mut Staged, need: &mut Need) {
         let offer = |best: &mut Option<Reading>, reading: Reading| {
             if best.as_ref().is_none_or(|old| reading.at > old.at) {
                 *best = Some(reading);
@@ -1189,11 +1256,15 @@ impl Stream {
         if matches!(self.kind, StreamKind::Transcript) {
             staged.last_at = staged.last_at.max(at);
         }
+        if need.turn && record.of_a_turn() {
+            need.turn = false;
+            staged.failure = record.failure().map(|kind| Failure { kind, at });
+        }
         if record.unrelated(self.kind) {
             return;
         }
         if let Some(post) = record.compaction_tokens() {
-            if !*found_context {
+            if need.context {
                 offer(
                     &mut staged.context,
                     Reading {
@@ -1203,7 +1274,7 @@ impl Stream {
                         source: CONTEXT_BOOTSTRAP_COMPACTION,
                     },
                 );
-                *found_context = true;
+                need.context = false;
             }
             return;
         }
@@ -1213,6 +1284,12 @@ impl Stream {
         let Some(message) = record.message else {
             return;
         };
+        if need.tool
+            && let Some(tool) = message.content.last_tool
+        {
+            need.tool = false;
+            staged.tool = Some((tool, at));
+        }
         if let Some(model) = message.model {
             if staged.model.as_ref().is_none_or(|old| at > old.at) {
                 staged.model = Some(StagedModel {
@@ -1226,10 +1303,12 @@ impl Stream {
                 .model
                 .is_none_or(|mark| reading_key(at, self.search_order) > mark)
             {
-                *need_model = false;
+                need.model = false;
             }
         }
-        if !*found_context && let Some(tokens) = message.usage.as_ref().and_then(Counts::total) {
+        if need.context
+            && let Some(tokens) = message.usage.as_ref().and_then(Counts::total)
+        {
             offer(
                 &mut staged.context,
                 Reading {
@@ -1378,10 +1457,10 @@ impl Stream {
         if start <= self.offset {
             return;
         }
-        let covers = if self.skipping {
-            self.offset
-        } else {
-            self.offset.saturating_sub(self.partial.len() as u64)
+        let covers = match self.cut {
+            Some(cut) => cut,
+            None if self.skipping => self.offset,
+            None => self.offset.saturating_sub(self.partial.len() as u64),
         };
         self.output_written.skip();
         self.skip_history(covers, start);
@@ -1390,7 +1469,7 @@ impl Stream {
         // This may be the middle of a content string. Discard through the
         // next newline without decoding or retaining the skipped bytes.
         self.skipping = true;
-        self.jump_skip = true;
+        self.cut = Some(start);
         self.tail = ConsumedTail::default();
         self.state.history_omitted = true;
         if file.seek(SeekFrom::Start(start)).is_err() {
@@ -1421,8 +1500,7 @@ impl Stream {
                 let record = match serde_json::from_slice::<TranscriptRecord>(line) {
                     Ok(record) => record,
                     Err(_) => {
-                        self.record_lost();
-                        warn(out, "transcript record schema/JSON is invalid");
+                        self.record_lost(RECORD_INVALID, out);
                         return;
                     }
                 };
@@ -1432,6 +1510,7 @@ impl Stream {
                 let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
                 self.state.last_at = self.state.last_at.max(at);
                 if record.of_a_turn() {
+                    self.sampled_turn = true;
                     self.state.failure = record.failure().map(|kind| Failure { kind, at });
                     self.state.replied |= self.state.failure.is_some();
                 }
@@ -1464,11 +1543,9 @@ impl Stream {
                 if let Some(model) = message.model {
                     self.offer_model(model, message.effort.or(record.effort), at, order);
                 }
-                if message.content.last_tool.is_some()
-                    && self.state.tool_at.is_none_or(|old| at.unwrap_or(0) >= old)
-                {
-                    self.state.last_tool = message.content.last_tool;
-                    self.state.tool_at = at;
+                if let Some(tool) = message.content.last_tool {
+                    self.sampled_tool = true;
+                    self.offer_tool(tool, at);
                 }
                 let (Some(id), Some(counts)) = (message.id, message.usage) else {
                     return;
@@ -1637,14 +1714,15 @@ impl TranscriptRecord {
             || (matches!(stream, StreamKind::RootTranscript) && self.sidechain == Some(true))
     }
 
-    fn bootstrap(line: &[u8], boundary_only: bool) -> Option<Self> {
+    fn bootstrap(line: &[u8], boundary_only: bool, need_tool: bool) -> Option<Self> {
         let line = std::str::from_utf8(line).ok()?;
-        if !line.contains("compact_boundary") && (boundary_only || !line.contains("\"assistant\""))
-        {
+        let tool = need_tool && line.contains("\"tool_use\"");
+        let call = tool || !boundary_only && line.contains("\"assistant\"");
+        if !call && !line.contains("compact_boundary") {
             return None;
         }
         let record: Self = serde_json::from_str(line).ok()?;
-        (!boundary_only || record.kind == "system").then_some(record)
+        (call || record.kind == "system").then_some(record)
     }
 
     fn compaction_tokens(&self) -> Option<u64> {

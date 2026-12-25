@@ -78,12 +78,6 @@ pub(super) fn root_agent(home: &Home, root: &Root) -> Agent {
         if let Some(started) = reg.started_at.as_ref().and_then(Scalar::timestamp) {
             agent.started_at_ms = Some(started.max(root.process.started_at_ms));
         }
-        if reg.status_at().is_none() {
-            agent.notes.push(
-                "TTAM cannot tell since when it is in its state: its registration does not say."
-                    .into(),
-            );
-        }
     }
     if root.registration.is_none() {
         agent.name = project_name(agent.project.as_deref());

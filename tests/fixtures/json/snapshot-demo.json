@@ -417,7 +417,6 @@
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
-        "Registration status is older than 5 minutes; it is not generation telemetry.",
         "Synthetic demo row."
       ]
     },

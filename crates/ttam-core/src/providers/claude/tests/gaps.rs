@@ -24,8 +24,8 @@ fn answer(id: &str, at: u64, input: u64) -> String {
 }
 
 /// It is idle since long ago, a process before it left a subagent at work, its
-/// transcript is longer than TTAM reads at first, and it is read while half a
-/// record is written.
+/// transcript can be longer than TTAM reads at first, and it is read while
+/// half a record is written.
 #[test]
 fn an_ordinary_session_has_no_gap() {
     for records in [1, 300] {
@@ -54,19 +54,139 @@ fn an_ordinary_session_has_no_gap() {
     }
 }
 
+/// Its last message is an error, and what comes after that is no message. It
+/// can be longer than all that TTAM reads at first of a long transcript, and
+/// can have no end yet.
 #[test]
-fn a_registration_without_a_time_leaves_the_age_of_a_state_unknown() {
-    let f = registered(None);
-    transcript(&f, &[answer("first", 3200, 1)]);
-    let result = f.collect(&mut ClaudeCollector::new());
+fn a_turn_that_failed_is_known_or_there_is_a_gap() {
+    let output = |size| {
+        let text = "x".repeat(size);
+        format!("{{\"type\":\"user\",\"message\":{{\"content\":\"<bash-stdout>{text}\"}}}}\n")
+    };
+    for size in [300, 92_000, 400_000] {
+        for after in [filler(3400, size), output(size)] {
+            for unwritten in [0, 20] {
+                let f = registered(Some(4000));
+                let (written, rest) = after.split_at(after.len() - unwritten);
+                let error = api_error(json!({"error":"server_error","timestamp":3300}));
+                let path = transcript(&f, &[tool_call("a", 3200, "Bash"), error, written.into()]);
+                let mut collector = ClaudeCollector::new();
+                let mut scan = || {
+                    let result = f.collect(&mut collector);
+                    let row = &result.agents[0];
+                    assert_eq!(row.usage.context_tokens, Some(1410), "{size}");
+                    assert_eq!(row.model.as_deref(), Some("synthetic"), "{size}");
+                    assert_eq!(row.last_tool.as_deref(), Some("Bash"), "{size}");
+                    let said: Vec<String> = gaps(&result).into_iter().map(str::to_owned).collect();
+                    (row.activity, said)
+                };
+                if unwritten > 0 {
+                    let gap = "A session shown idle can have failed: its last message is an error, and the record after that is not complete.";
+                    for _ in 0..2 {
+                        assert_eq!(scan(), (Activity::Idle, vec![gap.into()]), "{size}");
+                    }
+                    append(&path, rest);
+                }
+                for _ in 0..2 {
+                    assert_eq!(scan(), (Activity::Failed, vec![]), "{size} {unwritten}");
+                }
+            }
+        }
+    }
+}
+
+/// One gap is enough where a scan did not come to the end of the file.
+#[test]
+fn a_scan_that_stops_early_says_only_that() {
+    let f = registered(Some(4000));
+    let error = api_error(json!({"error":"server_error","timestamp":3300}));
+    let path = transcript(&f, &[answer("first", 3200, 1), error]);
+    let mut collector = ClaudeCollector::new();
+    assert_eq!(gaps(&f.collect(&mut collector)), [""; 0]);
+    append(&path, &read_in_parts("<bash-stdout>", 0));
+    let result = f.collect(&mut collector);
+    assert_eq!(result.agents[0].activity, Activity::Idle);
     assert_eq!(
         gaps(&result),
-        ["TTAM cannot tell since when a session is in its state: its registration does not say."]
+        ["Sessions can lack what they did last: this scan did not read all that they wrote."]
     );
-    assert_eq!(
-        result.agents[0].notes,
-        ["TTAM cannot tell since when it is in its state: its registration does not say."]
-    );
+}
+
+/// The record with no end yet is the next message, and TTAM reads it once it
+/// has one.
+#[test]
+fn a_long_message_counts_once_it_is_whole() {
+    let f = registered(Some(4000));
+    let mut next: serde_json::Value = serde_json::from_str(&answer("next", 3400, 2)).unwrap();
+    next["message"]["content"] = json!([{"type":"text","text":"x".repeat(92_000)}]);
+    let next = format!("{next}\n");
+    let (written, rest) = next.split_at(next.len() - 20);
+    let error = api_error(json!({"error":"server_error","timestamp":3300}));
+    let path = transcript(&f, &[answer("first", 3200, 1), error, written.into()]);
+    let mut collector = ClaudeCollector::new();
+    let context = |result: &ProviderResult| result.agents[0].usage.context_tokens;
+    assert_eq!(context(&f.collect(&mut collector)), Some(1111));
+    append(&path, rest);
+    let result = f.collect(&mut collector);
+    assert_eq!(context(&result), Some(1112));
+    assert_eq!(result.agents[0].activity, Activity::Idle);
+    assert_eq!(gaps(&result), [""; 0]);
+}
+
+/// A record after the error that TTAM cannot read can be the next message.
+#[test]
+fn a_record_that_is_not_read_leaves_a_gap_behind_the_sample_too() {
+    let long = "x".repeat(1024 * 1024);
+    for (unread, gap) in [
+        (
+            "{\"type\":\"user\",\"message\":7}\n".to_owned(),
+            "transcript record schema/JSON is invalid",
+        ),
+        (
+            filler(3350, long.len()),
+            "oversized stream record skipped; coverage is partial",
+        ),
+    ] {
+        let f = registered(Some(4000));
+        let error = api_error(json!({"error":"server_error","timestamp":3300}));
+        let records = [
+            answer("first", 3200, 1),
+            error,
+            unread,
+            filler(3400, 92_000),
+        ];
+        transcript(&f, &records);
+        let result = f.collect(&mut ClaudeCollector::new());
+        assert_eq!(gaps(&result), [gap]);
+        let row = &result.agents[0];
+        assert_eq!(row.activity, Activity::Idle);
+        let partial = row.notes.iter().find(|note| note.contains("TTAM"));
+        assert!(partial.is_some(), "{:?}", row.notes);
+    }
+}
+
+/// The transcript dates an error itself.
+#[test]
+fn a_state_without_a_time_leaves_a_gap() {
+    let error = api_error(json!({"error":"server_error","timestamp":3300}));
+    for (last, since, gap, note) in [
+        (
+            String::new(),
+            None,
+            "The registration of a session has no usable time for its state. TTAM knows since when only if it saw the change.",
+            "Its registration has no usable time for its state.",
+        ),
+        (error, Some(3300), "", ""),
+    ] {
+        let f = registered(None);
+        transcript(&f, &[answer("first", 3200, 1), last]);
+        let result = f.collect(&mut ClaudeCollector::new());
+        let row = &result.agents[0];
+        assert_eq!(row.activity_since_ms, since);
+        let said = |text: &'static str| Vec::from_iter((!text.is_empty()).then_some(text));
+        assert_eq!(gaps(&result), said(gap));
+        assert_eq!(row.notes, said(note));
+    }
 }
 
 /// Its process started within the moments that `started_by_ms` allows for.

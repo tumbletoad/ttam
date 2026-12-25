@@ -226,19 +226,27 @@ fn a_search_that_falls_short_never_exports_a_reading_older_than_a_marked_one() {
     }
 }
 
-/// What a skip leaves unread can hold the next message.
+/// What a skip leaves unread can hold the next message, until the search
+/// behind it has looked.
 #[test]
-fn an_error_is_not_the_newest_message_after_a_skip() {
-    let f = Fixture::new();
-    let path = transcript(&f, &[api_error(json!({"error":"server_error"}))]);
-    let mut stream = Stream::new(StreamKind::RootTranscript);
-    let mut out = ProviderResult::default();
-    stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-    let failure = stream.state.failure.map(|failure| failure.kind);
-    assert_eq!(failure, Some(TurnFailure::ServerError));
-    append(&path, &filler(3100, 40 * 1024).repeat(3));
-    skip(&mut stream, &path);
-    assert!(stream.state.failure.is_none());
+fn an_error_is_the_newest_message_after_a_skip_only_if_nothing_came_after_it() {
+    let failed = Some(TurnFailure::ServerError);
+    let prompt = "{\"type\":\"user\",\"timestamp\":3050,\"message\":{\"content\":\"next\"}}\n";
+    for (next, found) in [("", failed), (prompt, None)] {
+        let f = Fixture::new();
+        let path = transcript(&f, &[api_error(json!({"error":"server_error"}))]);
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut failure = |mut startup| {
+            let mut out = ProviderResult::default();
+            stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
+            stream.data().failure.map(|failure| failure.kind)
+        };
+        assert_eq!(failure(roomy_startup()), failed);
+        append(&path, next);
+        append(&path, &filler(3100, 40 * 1024).repeat(3));
+        assert_eq!(failure(history_budget(0)), None);
+        assert_eq!(failure(roomy_startup()), found);
+    }
 }
 
 #[test]
@@ -540,6 +548,36 @@ fn a_partial_final_write_does_not_hide_the_last_complete_reading() {
     );
 }
 
+/// A burst can end in half a call. The one before it counts until the rest is
+/// there, once the search has looked at all in between.
+#[test]
+fn a_burst_that_ends_in_half_a_call_keeps_the_context_until_the_rest() {
+    let f = Fixture::new();
+    let path = transcript(&f, &[sized_call("old1", 100, 2000)]);
+    let mut stream = Stream::new(StreamKind::RootTranscript);
+    let mut context = |history| {
+        let mut out = ProviderResult::default();
+        let mut startup = history_budget(history);
+        stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
+        stream.data().usage.context_tokens
+    };
+    assert_eq!(context(1 << 20), Some(101));
+    let mut long: serde_json::Value = serde_json::from_str(&sized_call("new1", 200, 4000)).unwrap();
+    long["message"]["content"] = json!([{"type":"text","text":"x".repeat(92_000)}]);
+    let long = format!("{long}\n");
+    let (written, rest) = long.split_at(long.len() - 20);
+    append(&path, &(filler(3000, 40 * 1024) + written));
+    assert_eq!(context(0), None);
+    assert_eq!(context(1 << 20), Some(101));
+    append(&path, rest);
+    append(
+        &path,
+        "{\"type\":\"user\",\"message\":{\"content\":\"next\"}}\n",
+    );
+    assert_eq!(context(0), None);
+    assert_eq!(context(1 << 20), Some(201));
+}
+
 #[test]
 fn a_sidechain_record_in_skipped_history_is_no_time_of_its_session() {
     for skipped in [boundary(9_940_000, 991), sized_call("side", 990, 9_940_000)] {
@@ -661,4 +699,61 @@ fn bootstrap_search_is_bounded_deferred_by_the_startup_budget_and_retried() {
     let mut again = roomy_startup();
     stream.update_scoped(&path, &mut stream_budget(), &mut again, &mut out);
     assert_eq!(again.bytes_read(), 0);
+}
+
+/// A large result, many small records, a reply or a compaction can stand
+/// between the latest tool and the end of the file, which is all that the
+/// first read takes. A tool that came before is not the latest.
+#[test]
+fn the_latest_tool_is_found_behind_the_sample() {
+    let reply = call("reply", 4000, "synthetic", 9);
+    let compaction = boundary(3500, 9_000);
+    for after in [
+        filler(3300, 70_000),
+        filler(3300, 3000).repeat(30),
+        filler(3300, 70_000) + &reply,
+        filler(3300, 70_000) + &compaction + &reply,
+        filler(3300, 70_000) + &compaction + &filler(3600, 70_000) + &reply,
+    ] {
+        let f = Fixture::new();
+        let path = transcript(
+            &f,
+            &[tool_call("a", 3100, "Read"), tool_call("b", 3200, "Bash")],
+        );
+        append(&path, &after);
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut tool = || {
+            let mut out = ProviderResult::default();
+            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+            stream.data().last_tool
+        };
+        assert_eq!(tool().as_deref(), Some("Bash"), "{}", after.len());
+        append(&path, &tool_call("c", 4100, "Edit"));
+        assert_eq!(tool().as_deref(), Some("Edit"), "{}", after.len());
+    }
+}
+
+/// So is one that a later scan leaves out. Where it leaves out none, the
+/// one shown before is still the latest.
+#[test]
+fn a_burst_hides_no_newer_tool() {
+    for (between, latest) in [
+        (tool_call("b", 3200, "Bash"), "Bash"),
+        (String::new(), "Read"),
+    ] {
+        let f = Fixture::new();
+        let path = transcript(&f, &[tool_call("a", 3100, "Read")]);
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut tool = |history| {
+            let mut out = ProviderResult::default();
+            let mut startup = history_budget(history);
+            stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
+            stream.data().last_tool
+        };
+        assert_eq!(tool(0).as_deref(), Some("Read"));
+        append(&path, &(between + &filler(3300, 4000).repeat(50)));
+        // The search behind the sample has its turn at the next scan.
+        tool(0);
+        assert_eq!(tool(1 << 20).as_deref(), Some(latest));
+    }
 }

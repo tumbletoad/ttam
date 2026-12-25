@@ -255,6 +255,19 @@ impl ClaudeCollector {
                     (shared_agent(home, &root, writer), Vec::new())
                 }
             };
+            // A helper's state is not shown, so nothing of it is missing.
+            if agent.prompt == Prompt::Seen
+                && agent.activity_since_ms.is_none()
+                && let Some(registration) = &root.registration
+                && registration.status_at().is_none()
+            {
+                let note = "Its registration has no usable time for its state.";
+                agent.notes.push(note.into());
+                warn(
+                    &mut out,
+                    "The registration of a session has no usable time for its state. TTAM knows since when only if it saw the change.",
+                );
+            }
             let measured = statusline
                 .iter()
                 .filter(|r| r.session_id == root.session && r.context_capacity.is_some())
@@ -353,33 +366,28 @@ impl ClaudeCollector {
         };
         if let Some(data) = data {
             apply_transcript(&mut agent, &data, out);
-            // What is still to be read can hold the next message.
-            if agent.activity == Activity::Idle
-                && data.complete
-                && let Some(failure) = data.failure
-            {
-                agent.activity = Activity::Failed;
-                agent
-                    .activity_source
-                    .push_str("; the newest message is an API error");
-                agent.failure = Some(failure.kind);
-                // A dialog that you open and close gives `idle` a later date.
-                agent.activity_since_ms = failure.at;
+            match data.failure.filter(|_| agent.activity == Activity::Idle) {
+                Some(failure) if data.complete => {
+                    agent.activity = Activity::Failed;
+                    agent
+                        .activity_source
+                        .push_str("; the newest message is an API error");
+                    agent.failure = Some(failure.kind);
+                    // A dialog that you open and close gives `idle` a later
+                    // date.
+                    agent.activity_since_ms = failure.at;
+                }
+                // What is still to be read can hold the next message.
+                Some(_) if !data.behind => warn(
+                    out,
+                    "A session shown idle can have failed: its last message is an error, and the record after that is not complete.",
+                ),
+                _ => {}
             }
         } else {
             agent
                 .notes
                 .push("transcript not found within bounded project discovery".into());
-        }
-        // A helper's state is not shown, so nothing of it is missing.
-        if agent.prompt == Prompt::Seen
-            && let Some(registration) = &root.registration
-            && registration.status_at().is_none()
-        {
-            warn(
-                out,
-                "TTAM cannot tell since when a session is in its state: its registration does not say.",
-            );
         }
         (agent, children)
     }
