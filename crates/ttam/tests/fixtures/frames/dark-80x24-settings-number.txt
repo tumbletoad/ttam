@@ -1,24 +1,24 @@
   ◆    agents 12    working 7    waiting 2    failed 1              ● 08:30:00  
  ╭ SETTINGS ──────────────────────────────────────────────────────────────────╮ 
- │ auto-save                                                   28–41 of 127 ↕ │ 
+ │ auto-save                                                    1–14 of 107 ↓ │ 
  │ File  /home/demo/.ttam/config.toml                                         │ 
  │       Edit it by hand or here. Saving keeps comments.                      │ 
  │                                                                            │ 
- │ LAYOUT                                                                     │ 
- │     layout.order                                                           │ 
- │       plan, agents, details, events, resources, helpers, coverage          │ 
- │       Panes from top to bottom.                                            │ 
- │ ›   layout.priority                reordering                              │ 
- │       › 1  agents                                                          │ 
- │         2  resources                                                       │ 
- │         3  plan                                                            │ 
- │         4  events                                                          │ 
- │         5  details                                                         │ 
- │         6  helpers                                                         │ 
- │         7  coverage                                                        │ 
- │       Panes kept longest first when the terminal is too short.             │ 
- │     layout.two_columns_width       110                                     │ 
+ │ GENERAL                                                                    │ 
+ │   ● theme             dark                                                 │ 
+ │       default: auto                                                        │ 
+ │       Colors. auto follows the terminal background. ansi uses the          │ 
+ │       terminal's own palette. Now dark (export).                           │ 
+ │ ›   interval_seconds  60▏                                                  │ 
+ │       Seconds between collections, 0.25 to 60. Not set: 1 s, or 3 s on     │ 
+ │       Windows. --interval overrides it. Applies at the next start. Now 1   │ 
+ │       s.                                                                   │ 
+ │     bell              false                                                │ 
+ │       Ring the terminal's bell when a session starts to wait for you       │ 
+ │       (Claude Code, Grok) or fails (Claude Code, Codex). The terminal      │ 
+ │       decides: a sound, a flash or a mark on its tab.                      │ 
+ │                                                                            │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
- │ ↑↓ pick  K J  Shift+↑↓ move  Enter accept  Esc cancel                      │ 
+ │ 0-9 . type, 0.25 to 60  Backspace erase  Enter accept  Esc cancel          │ 
  ╰────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    Esc  cancel                       ◐ 2 coverage gaps · scan 38 ms  

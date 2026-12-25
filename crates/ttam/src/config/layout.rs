@@ -33,9 +33,6 @@ impl Pane {
             Pane::Coverage => "coverage",
         }
     }
-    pub fn from_name(name: &str) -> Option<Pane> {
-        Pane::ALL.into_iter().find(|pane| pane.name() == name)
-    }
 }
 
 /// Which panes are shown. The agents pane is always shown. DETAILS has no
@@ -95,17 +92,6 @@ impl Panes {
 pub struct LayoutSettings {
     /// Panes shown at start.
     pub panes: Panes,
-    /// Panes from top to bottom.
-    pub order: [Pane; 7],
-    /// Panes kept longest first when the terminal is too short.
-    pub priority: [Pane; 7],
-    /// Terminal width from which the cards below share a row in two columns.
-    pub two_columns_width: u16,
-    /// Terminal width from which they may use three columns.
-    pub three_columns_width: u16,
-    /// Stack HELPERS and COVERAGE in one column next to EVENTS when there is
-    /// room.
-    pub stack_helpers_coverage: bool,
     /// Extra spaces in every horizontal gap between columns and between the
     /// items of the top bar, within [`SPACING`].
     pub spacing: u8,
@@ -115,19 +101,6 @@ impl Default for LayoutSettings {
     fn default() -> Self {
         Self {
             panes: Panes::default(),
-            order: Pane::ALL,
-            priority: [
-                Pane::Agents,
-                Pane::Resources,
-                Pane::Plan,
-                Pane::Events,
-                Pane::Details,
-                Pane::Helpers,
-                Pane::Coverage,
-            ],
-            two_columns_width: 110,
-            three_columns_width: 240,
-            stack_helpers_coverage: true,
             spacing: 1,
         }
     }
@@ -135,5 +108,3 @@ impl Default for LayoutSettings {
 
 /// The accepted values of `layout.spacing`.
 pub const SPACING: std::ops::RangeInclusive<i64> = 0..=2;
-/// The smallest and largest accepted column thresholds.
-pub const COLUMN_WIDTHS: std::ops::RangeInclusive<i64> = 40..=1000;

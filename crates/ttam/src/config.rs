@@ -6,7 +6,7 @@ mod tests;
 
 use anyhow::{Context, Result, bail};
 pub use edit::{SettingValue, edit_config_text};
-pub use layout::{COLUMN_WIDTHS, LayoutSettings, Pane, Panes, SPACING};
+pub use layout::{LayoutSettings, Pane, Panes, SPACING};
 use parse::{Parsed, parse_file};
 use std::{
     fs,

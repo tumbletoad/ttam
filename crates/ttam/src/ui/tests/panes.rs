@@ -23,43 +23,7 @@ fn default_layout_runs_plan_agents_details_events_top_down() {
         text(&buf)
     );
     assert_eq!(y("EVENTS"), y("╭ RESOURCES"), "{}", text(&buf));
-    // The configured order wins.
-    let layout = LayoutSettings {
-        order: [
-            Pane::Events,
-            Pane::Agents,
-            Pane::Details,
-            Pane::Helpers,
-            Pane::Coverage,
-            Pane::Plan,
-            Pane::Resources,
-        ],
-        ..LayoutSettings::default()
-    };
-    let buf = render_layout(&s, layout, &[], 200, 50);
-    let y = |needle| find(&buf, needle).unwrap().1;
-    assert!(
-        y("EVENTS") < y("STATE") && y("STATE") < y("PLAN"),
-        "{}",
-        text(&buf)
-    );
-    assert_complete_cards(&buf, "custom order");
-}
-
-/// The cards above the table, with PLAN between them.
-fn cards_first() -> LayoutSettings {
-    LayoutSettings {
-        order: [
-            Pane::Events,
-            Pane::Plan,
-            Pane::Helpers,
-            Pane::Coverage,
-            Pane::Agents,
-            Pane::Details,
-            Pane::Resources,
-        ],
-        ..LayoutSettings::default()
-    }
+    assert_complete_cards(&buf, "dashboard");
 }
 
 #[test]
@@ -74,13 +38,12 @@ fn even_one_extra_line_shows_an_older_event() {
     for (left, events, table) in [(0, 3, 12), (1, 4, 12), (2, 5, 12), (3, 6, 12)] {
         let room = Room {
             view: &view,
-            layout: &cards_first(),
             size: Size::new(200, 18 + left),
             ranges,
             timeline: false,
         };
         let slots = room.arrange(&room.sizes(), 0).slots;
-        let [Slot::Cards(rows), Slot::Agents(height)] = &slots[..] else {
+        let [Slot::Agents(height), Slot::Cards(rows)] = &slots[..] else {
             panic!("{} panes", slots.len());
         };
         assert_eq!(rows[0].columns, [[CardKind::Events(events)]]);
@@ -97,7 +60,6 @@ fn only_a_table_that_shows_every_row_gets_lines_for_decoration() {
     ranges[agents] = Some((10, 25));
     let room = Room {
         view: &view,
-        layout: &cards_first(),
         size: Size::new(200, 40),
         ranges,
         timeline: false,
@@ -108,41 +70,6 @@ fn only_a_table_that_shows_every_row_gets_lines_for_decoration() {
         let arranged = room.arrange(&sizes, 0);
         assert_eq!((arranged.header_gap, arranged.gaps), (whole, whole));
     }
-}
-
-/// PLAN comes last and splits the cards into lower rows, which leaves a line
-/// that the table lacked when it got its size.
-#[test]
-fn a_line_that_split_cards_leave_shows_one_more_session_of_a_table_that_is_cut() {
-    let mut s = demo();
-    s.events.truncate(1);
-    s.helpers = vec![s.helpers[0].clone(); 7];
-    s.diagnostics = vec![Diagnostic::info("synthetic", "A note."); 6];
-    s.account_usage = vec![s.account_usage.swap_remove(1)];
-    let layout = LayoutSettings {
-        priority: [
-            Pane::Events,
-            Pane::Helpers,
-            Pane::Coverage,
-            Pane::Agents,
-            Pane::Plan,
-            Pane::Details,
-            Pane::Resources,
-        ],
-        stack_helpers_coverage: false,
-        ..cards_first()
-    };
-    let frame = text(&render_layout(
-        &s,
-        layout,
-        &[HC[0], HC[1], KeyCode::Char('r'), KeyCode::Char('t')],
-        160,
-        37,
-    ));
-    for pane in ["EVENTS", "PLAN", "HELPERS", "COVERAGE"] {
-        assert!(frame.contains(pane), "{pane}\n{frame}");
-    }
-    assert!(frame.contains("1–14 of 21"), "{frame}");
 }
 
 #[test]
@@ -447,21 +374,9 @@ fn escape_clears_the_filter_then_the_selection_and_keeps_other_modes() {
 }
 
 #[test]
-fn details_that_outrank_the_table_shrink_it_first() {
+fn details_follow_the_selection_when_there_is_room() {
     let s = demo();
-    let layout = LayoutSettings {
-        priority: [
-            Pane::Details,
-            Pane::Agents,
-            Pane::Plan,
-            Pane::Events,
-            Pane::Helpers,
-            Pane::Coverage,
-            Pane::Resources,
-        ],
-        ..LayoutSettings::default()
-    };
-    let mut state = UiState::with_layout(layout);
+    let mut state = UiState::new();
     select(&mut state, &s, "Debug Bluetooth pairing");
     // Too short for the table's minimum and a details card: the table
     // is always shown, so the card goes.
@@ -470,62 +385,12 @@ fn details_that_outrank_the_table_shrink_it_first() {
         !t.contains("DETAILS · Debug Bluetooth pairing") && t.contains("STATE"),
         "{t}"
     );
-    // The table gives up rows before the card does, and PLAN, which
-    // ranks below the table, goes first.
-    let buf = render(&s, &mut state, 100, 24);
-    let t = text(&buf);
-    assert!(
-        t.contains("DETAILS · Debug Bluetooth pairing")
-            && t.contains("STATE")
-            && !t.contains("usage  ●")
-            && visible_names(&buf) < 17,
-        "{t}"
-    );
     // With room for both, the card sits under the whole table.
     let buf = render(&s, &mut state, 200, 68);
     let t = text(&buf);
     assert!(
         t.contains("DETAILS · Debug Bluetooth pairing") && visible_names(&buf) == 17,
         "{t}"
-    );
-}
-
-/// In a wide window EVENTS and HELPERS share a row, unless a pane stands
-/// between them.
-#[test]
-fn a_pane_between_two_cards_shrinks_a_line_at_a_time() {
-    use Pane::*;
-    let s = demo();
-    let details = |buf: &Buffer| {
-        let rows = lines(buf);
-        let card = rows.iter().skip_while(|row| !row.contains("DETAILS ·"));
-        card.take_while(|row| !row.contains('╰')).count()
-    };
-    let check = |order, priority, size: fn(&Buffer) -> usize| {
-        let layout = LayoutSettings {
-            order,
-            priority,
-            ..LayoutSettings::default()
-        };
-        let mut state = UiState::with_layout(layout);
-        key(&mut state, &s, KeyCode::Char('h'));
-        select(&mut state, &s, "Debug Bluetooth pairing");
-        let sizes: Vec<_> = (30..=80)
-            .map(|height| size(&render(&s, &mut state, 160, height)))
-            .collect();
-        // The smallest table shows four sessions, and DETAILS four lines.
-        let steps = sizes.windows(2).all(|pair| pair[1] <= 4.max(pair[0] + 1));
-        assert!(steps && sizes[0] < sizes[50], "{order:?}: {sizes:?}");
-    };
-    check(
-        [Events, Agents, Helpers, Details, Plan, Coverage, Resources],
-        [Events, Helpers, Agents, Details, Plan, Coverage, Resources],
-        visible_names,
-    );
-    check(
-        [Agents, Events, Details, Helpers, Plan, Coverage, Resources],
-        [Agents, Events, Helpers, Details, Plan, Coverage, Resources],
-        details,
     );
 }
 
@@ -698,14 +563,6 @@ fn helpers_and_coverage_stack_next_to_events_when_there_is_room() {
         "{}",
         text(&buf)
     );
-    let unstacked = LayoutSettings {
-        stack_helpers_coverage: false,
-        ..LayoutSettings::default()
-    };
-    let buf = render_layout(&s, unstacked, &[KeyCode::Char('r'), HC[0], HC[1]], 240, 70);
-    let x = |needle| find(&buf, needle).unwrap().0;
-    let (events_w, helpers_w) = (x("HELPERS") - x("EVENTS"), x("COVERAGE") - x("HELPERS"));
-    assert!(events_w > helpers_w + 20, "{}", text(&buf));
     // Without EVENTS, HELPERS sits over COVERAGE across the whole row.
     let keys = [
         KeyCode::Char('r'),
@@ -755,77 +612,21 @@ fn helpers_and_coverage_stack_next_to_events_when_there_is_room() {
 }
 
 #[test]
-fn card_columns_start_at_the_configured_widths() {
+fn dashboard_columns_follow_the_terminal_width() {
     let s = demo();
-    let unstacked = LayoutSettings {
-        stack_helpers_coverage: false,
-        ..LayoutSettings::default()
-    };
-    // (width, EVENTS and HELPERS share a line, HELPERS and COVERAGE do)
-    for (w, layout, events_helpers, helpers_coverage) in [
-        (109, unstacked.clone(), false, false),
-        (110, unstacked.clone(), true, false),
-        (239, unstacked.clone(), true, false),
-        (240, unstacked.clone(), true, true),
-        // Stacking needs two columns.
-        (109, LayoutSettings::default(), false, false),
-        (110, LayoutSettings::default(), true, false),
-        (
-            100,
-            LayoutSettings {
-                two_columns_width: 100,
-                three_columns_width: 120,
-                stack_helpers_coverage: false,
-                ..LayoutSettings::default()
-            },
-            true,
-            false,
-        ),
-        (
-            120,
-            LayoutSettings {
-                two_columns_width: 100,
-                three_columns_width: 120,
-                stack_helpers_coverage: false,
-                ..LayoutSettings::default()
-            },
-            true,
-            true,
-        ),
-        (
-            99,
-            LayoutSettings {
-                two_columns_width: 100,
-                three_columns_width: 120,
-                ..LayoutSettings::default()
-            },
-            false,
-            false,
-        ),
-    ] {
-        let stacked = layout.stack_helpers_coverage;
-        let buf = render_layout(&s, layout, &[KeyCode::Char('r'), HC[0], HC[1]], w, 70);
-        let t = text(&buf);
-        let line = |needle| {
-            find(&buf, needle)
-                .unwrap_or_else(|| panic!("{w}: no {needle}\n{t}"))
-                .1
-        };
-        let x = |needle| find(&buf, needle).unwrap().0;
-        assert_eq!(
-            line("EVENTS") == line("HELPERS"),
-            events_helpers,
-            "{w}\n{t}"
-        );
-        assert_eq!(
-            line("HELPERS") == line("COVERAGE"),
-            helpers_coverage,
-            "{w}\n{t}"
-        );
-        if stacked && events_helpers {
-            assert_eq!(x("HELPERS"), x("COVERAGE"), "{w}\n{t}");
-        }
-        assert_complete_cards(&buf, &format!("{w}x70"));
+    for w in [109, 110, 239, 240] {
+        let buf = render_layout(&s, LayoutSettings::default(), &HC, w, 90);
+        let at =
+            |name| find(&buf, name).unwrap_or_else(|| panic!("{w}: no {name}\n{}", text(&buf)));
+        let events = at("╭ EVENTS");
+        let resources = at("╭ RESOURCES");
+        let helpers = at("╭ HELPERS");
+        let coverage = at("╭ COVERAGE");
+        assert_eq!(events.1 == resources.1, w >= 110, "{}", text(&buf));
+        assert_eq!(resources.1 == helpers.1, w >= 240, "{}", text(&buf));
+        assert_eq!(helpers.0, coverage.0);
+        assert!(helpers.1 < coverage.1);
+        assert_complete_cards(&buf, &format!("{w}x90"));
     }
 }
 

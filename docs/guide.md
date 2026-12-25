@@ -354,15 +354,14 @@ those it saw longest ago. AGENTS says what the project's agents do now, as in
 ### Layout
 
 Up to 40 columns or 12 lines, one pane fills the space between the bars. In larger windows,
-AGENTS keeps space for its rows and the other panes fit in `layout.priority` order. The
-default order is AGENTS, RESOURCES, PLAN, EVENTS, DETAILS, HELPERS and COVERAGE. RESOURCES
-makes room for up to two processes before more panes join it.
+TTAM keeps space for AGENTS, then fits RESOURCES, PLAN, EVENTS, DETAILS, HELPERS and
+COVERAGE in that order. RESOURCES makes room for up to two processes before more panes
+join it.
 
-Adjacent EVENTS, RESOURCES, HELPERS and COVERAGE panes can share a row, with two columns from
+EVENTS, RESOURCES, HELPERS and COVERAGE can share a row, with two columns from
 110 terminal columns and three from 240. In two columns EVENTS runs down the left. RESOURCES,
 HELPERS and COVERAGE share the wider right column. Long coverage notes wrap when space allows.
-In three columns RESOURCES gets its own column. It takes its own row if sharing would leave too
-little room for names. Set `stack_helpers_coverage = false` to place each card separately.
+In three columns RESOURCES gets its own column.
 
 Below 20 columns or five lines, TTAM shows a summary. After a resize, wait for the controls
 to reappear before typing. TTAM ignores edits read while the screen was being restored.
@@ -768,11 +767,6 @@ helpers = false
 coverage = false
 
 [layout]
-order = ["plan", "agents", "details", "events", "resources", "helpers", "coverage"]      # top to bottom
-priority = ["agents", "resources", "plan", "events", "details", "helpers", "coverage"]   # kept longest first
-two_columns_width = 110      # terminal columns from which cards share a row in two columns
-three_columns_width = 240    # and in three
-stack_helpers_coverage = true
 spacing = 1                  # extra spaces in every gap between columns: 0, 1 or 2
 
 [usage]
@@ -805,9 +799,9 @@ spacing = 1                  # extra spaces in every gap between columns: 0, 1 o
 # homes = { work = "/srv/accounts/grok-work" }
 ```
 
-`order` and `priority` each list all seven panes once. Both widths are between 40 and 1000,
-with `two_columns_width` at most `three_columns_width`.
-`spacing` widens the gaps of the session
+TTAM arranges the panes automatically. Before 1.0, updates that change the layout can reset
+pane placement. TTAM ignores saved pane order, priority, column thresholds and stacking rules.
+It keeps your pane switches and `spacing`, which widens the gaps of the session
 table, HELPERS, DETAILS, the top bar and EVENTS. `--interval SECONDS` overrides
 `interval_seconds` for one run, and the pane keys change what shows for the current run only.
 
@@ -821,7 +815,7 @@ Where space allows, the page also shows the file path and whether the file exist
 |---|---|
 | `↑` `↓` `j` `k` | select a setting |
 | Enter or Space | toggle a boolean or move an enumeration to its next value |
-| Enter | edit a number (Left, Right, `-` and `+` step it), a `binary` path (empty unsets it) or a pane order (`K` and `J`, or Shift+Up and Shift+Down, move a pane) |
+| Enter | edit the collection interval (Left, Right, `-` and `+` step it) or a `binary` path (empty unsets it) |
 | `r` or Delete | reset to the default by removing the key, with the comment lines right above it |
 | `s` or Esc | close the page |
 

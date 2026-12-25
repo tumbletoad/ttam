@@ -9,7 +9,6 @@ pub enum SettingValue {
     /// Written as an integer when it is a whole number.
     Float(f64),
     Text(String),
-    List(Vec<String>),
 }
 
 impl SettingValue {
@@ -22,16 +21,13 @@ impl SettingValue {
             }
             Self::Float(value) => (*value).into(),
             Self::Text(value) => value.as_str().into(),
-            Self::List(items) => {
-                toml_edit::Value::Array(items.iter().map(String::as_str).collect())
-            }
         }
     }
 }
 
 /// Set or remove (`None`) one key in a configuration file's text and return
 /// the new text and checked values. `key` is the dotted path, for example
-/// `layout.two_columns_width`. Comments, key order and formatting elsewhere
+/// `layout.spacing`. Comments, key order and formatting elsewhere
 /// are kept. A missing table is created. A removed key takes the comment
 /// lines directly above it along. Comments further up, apart from it by a
 /// blank line, stay in the file. The result is checked with the loader's
@@ -41,7 +37,7 @@ pub fn edit_config_text(
     key: &str,
     value: Option<&SettingValue>,
 ) -> Result<(String, FileSettings)> {
-    use toml_edit::{DocumentMut, Item, TableLike, Value};
+    use toml_edit::{DocumentMut, Item, TableLike};
     if text.len() > CONFIG_MAX_BYTES {
         bail!(TOO_LARGE);
     }
@@ -92,16 +88,8 @@ pub fn edit_config_text(
                     }
                 }
             }
-            Some(value) => match (table.get_mut(name), value) {
-                (Some(Item::Value(Value::Array(array))), SettingValue::List(items))
-                    if array.len() == items.len() =>
-                {
-                    // Reorder in place, so a multi-line list keeps its layout.
-                    for (index, item) in items.iter().enumerate() {
-                        array.replace(index, item.as_str());
-                    }
-                }
-                (Some(Item::Value(old)), _) => {
+            Some(value) => match table.get_mut(name) {
+                Some(Item::Value(old)) => {
                     let decor = old.decor().clone();
                     *old = value.to_toml();
                     *old.decor_mut() = decor;

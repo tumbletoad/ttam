@@ -15,7 +15,7 @@ use super::{
     theme::Role,
 };
 use crate::config::{Config, ConfigFile, FileSettings, SettingValue};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 pub(super) use draw::draw_settings;
 use list::{DEFS, Def, Kind};
 use save::{Notice, Saving, one_line};
@@ -50,10 +50,6 @@ enum Edit {
     #[default]
     None,
     Number(String),
-    List {
-        items: Vec<String>,
-        cursor: usize,
-    },
     Path(String),
 }
 
@@ -141,41 +137,34 @@ impl UiState {
 
     pub(super) fn settings_key(&mut self, key: KeyEvent) -> InputResult {
         let def = &DEFS[self.settings.selected];
-        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let fresh = std::mem::take(&mut self.settings.fresh);
         match std::mem::take(&mut self.settings.edit) {
             Edit::None => self.settings_browse(key, def),
             Edit::Number(mut buffer) => {
-                let whole = matches!(def.kind, Kind::Number { whole: true, .. });
                 match key.code {
                     KeyCode::Esc => return InputResult::Changed,
                     KeyCode::Char('q') => return InputResult::Quit,
                     KeyCode::Enter => {
-                        let parsed = if whole {
-                            buffer.parse::<i64>().ok().map(SettingValue::Integer)
-                        } else {
-                            buffer
-                                .parse::<f64>()
-                                .ok()
-                                .filter(|value| value.is_finite())
-                                .map(SettingValue::Float)
-                        };
+                        let parsed = buffer
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|value| value.is_finite())
+                            .map(SettingValue::Float);
                         match parsed {
                             Some(value) => {
                                 self.commit(Some(value), Edit::Number(buffer));
                                 return InputResult::Changed;
                             }
                             None => {
-                                let what = if whole { "a whole number" } else { "a number" };
                                 self.settings.status =
-                                    Some(Notice::Error(format!("{} needs {what}", def.key)));
+                                    Some(Notice::Error(format!("{} needs a number", def.key)));
                             }
                         }
                     }
                     KeyCode::Backspace => {
                         buffer.pop();
                     }
-                    KeyCode::Char(c) if c.is_ascii_digit() || (c == '.' && !whole) => {
+                    KeyCode::Char(c) if c.is_ascii_digit() || c == '.' => {
                         if fresh {
                             buffer.clear();
                         }
@@ -190,45 +179,6 @@ impl UiState {
                     }
                 }
                 self.settings.edit = Edit::Number(buffer);
-                InputResult::Changed
-            }
-            Edit::List {
-                mut items,
-                mut cursor,
-            } => {
-                let last = items.len().saturating_sub(1);
-                match (key.code, shift) {
-                    (KeyCode::Esc, _) => return InputResult::Changed,
-                    (KeyCode::Char('q'), _) => return InputResult::Quit,
-                    (KeyCode::Enter, _) => {
-                        self.commit(
-                            Some(SettingValue::List(items.clone())),
-                            Edit::List { items, cursor },
-                        );
-                        return InputResult::Changed;
-                    }
-                    (KeyCode::Up, true) | (KeyCode::Char('K'), _) => {
-                        if cursor > 0 {
-                            items.swap(cursor, cursor - 1);
-                            cursor -= 1;
-                        }
-                    }
-                    (KeyCode::Down, true) | (KeyCode::Char('J'), _) => {
-                        if cursor < last {
-                            items.swap(cursor, cursor + 1);
-                            cursor += 1;
-                        }
-                    }
-                    (KeyCode::Up | KeyCode::Char('k'), _) => cursor = cursor.saturating_sub(1),
-                    (KeyCode::Down | KeyCode::Char('j'), _) => cursor = (cursor + 1).min(last),
-                    (KeyCode::Home, _) => cursor = 0,
-                    (KeyCode::End, _) => cursor = last,
-                    _ => {
-                        self.settings.edit = Edit::List { items, cursor };
-                        return InputResult::Ignored;
-                    }
-                }
-                self.settings.edit = Edit::List { items, cursor };
                 InputResult::Changed
             }
             Edit::Path(mut text) => {
@@ -337,10 +287,6 @@ impl UiState {
                 self.settings.fresh = true;
                 self.settings.status = None;
             }
-            (Kind::List, SettingValue::List(items)) => {
-                self.settings.edit = Edit::List { items, cursor: 0 };
-                self.settings.status = None;
-            }
             (Kind::Path, SettingValue::Text(text)) => {
                 self.settings.edit = Edit::Path(text);
                 self.settings.status = None;
@@ -352,13 +298,7 @@ impl UiState {
 
     /// Step a number by `direction` steps, within its range.
     fn step_number(&mut self, def: &'static Def, direction: f64) {
-        let Kind::Number {
-            min,
-            max,
-            step,
-            whole,
-        } = def.kind
-        else {
+        let Kind::Number { min, max, step } = def.kind else {
             return;
         };
         let current = def.number(&self.settings.values);
@@ -367,11 +307,7 @@ impl UiState {
         if next == current {
             return;
         }
-        let value = if whole {
-            SettingValue::Integer(next as i64)
-        } else {
-            SettingValue::Float(next)
-        };
+        let value = SettingValue::Float(next);
         self.commit(Some(value), Edit::None);
     }
 }

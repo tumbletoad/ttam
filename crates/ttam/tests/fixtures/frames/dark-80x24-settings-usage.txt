@@ -1,24 +1,24 @@
-  ◆  agents 12  working 7  waiting 2  failed 1  suspended 1         ● 08:30:00  
+  ◆    agents 12    working 7    waiting 2    failed 1              ● 08:30:00  
  ╭ SETTINGS ──────────────────────────────────────────────────────────────────╮ 
- │ demo, not saved                                             33–45 of 120 ↕ │ 
+ │ demo, not saved                                             26–37 of 106 ↕ │ 
  │ File  none                                                                 │ 
  │       Demo: changes apply to this session and are never saved.             │ 
  │                                                                            │ 
- │     layout.two_columns_width       110                                     │ 
- │       Terminal columns from which EVENTS, RESOURCES, HELPERS and COVERAGE  │ 
- │       share a row in two columns, 40 to 1000.                              │ 
- │     layout.three_columns_width     240                                     │ 
- │       Terminal columns from which they may use three columns, 40 to 1000   │ 
- │       and not below the two-column width.                                  │ 
- │     layout.stack_helpers_coverage  true                                    │ 
- │       Stack HELPERS and COVERAGE in one column when there is room.         │ 
- │ › ● layout.spacing                 +0                                      │ 
- │       default: +1                                                          │ 
- │       Extra spaces between the columns of AGENTS, HELPERS and DETAILS and  │ 
- │       between the items of the top bar.                                    │ 
+ │ LAYOUT                                                                     │ 
+ │     layout.spacing  +1                                                     │ 
+ │       Extra spaces between columns in AGENTS, EVENTS, HELPERS, DETAILS and │ 
+ │       the top bar.                                                         │ 
  │                                                                            │ 
+ │ USAGE                                                                      │ 
+ │ › ● usage.live      off                                                    │ 
+ │       default: not set · restart to apply                                  │ 
+ │       Live Claude, Codex, Antigravity, Cursor and Grok account queries.    │ 
+ │       Not set: on in the live view and off in one-shot modes. Applies at   │ 
+ │       the next start. Now off.                                             │ 
+ │     usage.keychain  not set                                                │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
- │ layout.spacing changed for this session. The demo saves nothing.           │ 
- │ Enter next: +1  r reset to default  ↑↓ select                              │ 
+ │ usage.live changed. It applies at the next start, and the demo saves       │ 
+ │ nothing.                                                                   │ 
+ │ Enter next: not set  r reset to default  ↑↓ select                         │ 
  ╰────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  

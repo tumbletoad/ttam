@@ -2,7 +2,7 @@
 //! of it and how a change reaches the running view.
 
 use super::super::{ViewContext, cards::interval_text, state::UiState};
-use crate::config::{self, FileSettings, Pane, SettingValue};
+use crate::config::{FileSettings, Pane, SettingValue};
 use std::{
     path::{Path, PathBuf},
     sync::LazyLock,
@@ -19,10 +19,7 @@ pub(super) enum Kind {
         min: f64,
         max: f64,
         step: f64,
-        whole: bool,
     },
-    /// A permutation of the panes.
-    List,
     /// A path. Empty means not set.
     Path,
     /// Shown only. Edited by hand in the file.
@@ -38,7 +35,7 @@ const THEME: Kind = Kind::Choice(&["auto", "dark", "light", "ansi"], |choice| {
 const SWITCH: Kind = Kind::Choice(&[NOT_SET, "on", "off"], |choice| {
     (choice != NOT_SET).then_some(SettingValue::Bool(choice == "on"))
 });
-/// One choice per value of [`config::SPACING`].
+/// One choice per value of [`crate::config::SPACING`].
 const SPACING: Kind = Kind::Choice(&["+0", "+1", "+2"], |choice| {
     let spaces = choice.trim_start_matches('+').parse().ok();
     spaces.map(SettingValue::Integer)
@@ -47,13 +44,6 @@ const INTERVAL: Kind = Kind::Number {
     min: *ttam_core::settings::INTERVAL_SECONDS.start(),
     max: *ttam_core::settings::INTERVAL_SECONDS.end(),
     step: 0.25,
-    whole: false,
-};
-const WIDTH: Kind = Kind::Number {
-    min: *config::COLUMN_WIDTHS.start() as f64,
-    max: *config::COLUMN_WIDTHS.end() as f64,
-    step: 10.0,
-    whole: true,
 };
 
 type Read = Box<dyn Fn(&FileSettings) -> SettingValue + Send + Sync>;
@@ -127,7 +117,6 @@ impl Def {
     /// platform's default.
     pub(super) fn number(&self, settings: &FileSettings) -> f64 {
         match self.value(settings) {
-            SettingValue::Integer(value) => value as f64,
             SettingValue::Float(value) => value,
             _ => ttam_core::settings::default_interval_seconds(),
         }
@@ -142,13 +131,9 @@ fn path(path: Option<&Path>) -> SettingValue {
     text(path.map_or_else(String::new, |path| path.display().to_string()))
 }
 
-fn names(panes: &[Pane]) -> SettingValue {
-    SettingValue::List(panes.iter().map(|pane| pane.name().to_owned()).collect())
-}
-
 fn homes(homes: &[(String, PathBuf)]) -> SettingValue {
     let shown = |(label, path): &(String, PathBuf)| format!("{label} = {}", path.display());
-    SettingValue::List(homes.iter().map(shown).collect())
+    text(homes.iter().map(shown).collect::<Vec<_>>().join(", "))
 }
 
 fn switch(value: Option<bool>) -> SettingValue {
@@ -172,7 +157,7 @@ fn apply_layout(ui: &mut UiState, settings: &FileSettings) {
 pub(super) static DEFS: LazyLock<Vec<Def>> = LazyLock::new(|| {
     let mut defs = general();
     defs.extend(panes());
-    defs.extend(layout());
+    defs.push(spacing());
     defs.extend(usage());
     defs.extend(Provider::ALL.into_iter().flat_map(provider));
     defs
@@ -245,56 +230,15 @@ fn panes() -> impl Iterator<Item = Def> {
     })
 }
 
-fn layout() -> impl Iterator<Item = Def> {
-    let section = "LAYOUT";
-    let defs = [
-        Def::new(
-            section,
-            "layout.order",
-            Kind::List,
-            |s| names(&s.layout.order),
-            "Panes from top to bottom.",
-        ),
-        Def::new(
-            section,
-            "layout.priority",
-            Kind::List,
-            |s| names(&s.layout.priority),
-            "Panes kept longest first when the terminal is too short.",
-        ),
-        Def::new(
-            section,
-            "layout.two_columns_width",
-            WIDTH,
-            |s| SettingValue::Integer(s.layout.two_columns_width.into()),
-            "Terminal columns from which EVENTS, RESOURCES, HELPERS and COVERAGE share a row in two columns, \
-             40 to 1000.",
-        ),
-        Def::new(
-            section,
-            "layout.three_columns_width",
-            WIDTH,
-            |s| SettingValue::Integer(s.layout.three_columns_width.into()),
-            "Terminal columns from which they may use three columns, 40 to 1000 and not below the \
-             two-column width.",
-        ),
-        Def::new(
-            section,
-            "layout.stack_helpers_coverage",
-            Kind::Bool,
-            |s| SettingValue::Bool(s.layout.stack_helpers_coverage),
-            "Stack HELPERS and COVERAGE in one column when there is room.",
-        ),
-        Def::new(
-            section,
-            "layout.spacing",
-            SPACING,
-            |s| text(format!("+{}", s.layout.spacing)),
-            "Extra spaces between the columns of AGENTS, HELPERS and DETAILS and between the items \
-             of the top bar.",
-        ),
-    ];
-    defs.into_iter().map(|def| def.live(apply_layout))
+fn spacing() -> Def {
+    Def::new(
+        "LAYOUT",
+        "layout.spacing",
+        SPACING,
+        |s| text(format!("+{}", s.layout.spacing)),
+        "Extra spaces between columns in AGENTS, EVENTS, HELPERS, DETAILS and the top bar.",
+    )
+    .live(apply_layout)
 }
 
 fn usage() -> Vec<Def> {

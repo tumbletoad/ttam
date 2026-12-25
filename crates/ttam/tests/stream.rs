@@ -75,6 +75,28 @@ impl Drop for Ttam {
     }
 }
 
+#[test]
+fn query_starts_with_an_earlier_pane_order_and_leaves_the_file_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = "[layout]\norder = ['events','agents','plan','details','helpers','coverage']\npriority = ['agents','plan','events','details','coverage','helpers']\n";
+    let output = ttam(tmp.path(), config)
+        .arg("query")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let hello: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(hello["type"], "hello");
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("config.toml")).unwrap(),
+        config
+    );
+}
+
 /// A health check of `ttam query`: the conversation is the core's, proved
 /// on `ttam-core`.
 #[test]

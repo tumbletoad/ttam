@@ -129,8 +129,6 @@ fn show(value: &SettingValue) -> String {
         SettingValue::Float(value) => value.to_string(),
         SettingValue::Text(value) if value.is_empty() => NOT_SET.into(),
         SettingValue::Text(value) => clean(value),
-        SettingValue::List(items) if items.is_empty() => NOT_SET.into(),
-        SettingValue::List(items) => clean(&items.join(", ")),
     }
 }
 
@@ -138,12 +136,10 @@ fn show(value: &SettingValue) -> String {
 fn value_role(kind: Kind, value: &SettingValue) -> Role {
     match (kind, value) {
         (_, SettingValue::Text(text)) if text.is_empty() || text == NOT_SET => Role::Shade,
-        (_, SettingValue::List(items)) if items.is_empty() => Role::Shade,
         (_, SettingValue::Bool(true)) => Role::Green,
         (_, SettingValue::Bool(false)) => Role::Subtle,
         (Kind::Choice(..), _) => Role::Purple,
         (Kind::Number { .. }, _) => Role::Accent,
-        (Kind::List, _) => Role::Text,
         _ => Role::Soft,
     }
 }
@@ -222,27 +218,11 @@ impl SettingsPage {
             return vec![("", "fix the file by hand".into()), select];
         }
         let mut pairs = match (&self.edit, def.kind) {
-            (
-                Edit::Number(_),
-                Kind::Number {
-                    min, max, whole, ..
-                },
-            ) => {
+            (Edit::Number(_), Kind::Number { min, max, .. }) => {
                 let what = if self.fresh { "replace" } else { "type" };
                 return vec![
-                    (
-                        if whole { "0-9" } else { "0-9 ." },
-                        format!("{what}, {min} to {max}"),
-                    ),
+                    ("0-9 .", format!("{what}, {min} to {max}")),
                     ("Backspace", "erase".into()),
-                    ("Enter", "accept".into()),
-                    ("Esc", "cancel".into()),
-                ];
-            }
-            (Edit::List { .. }, _) => {
-                return vec![
-                    ("↑↓", "pick".into()),
-                    ("K J  Shift+↑↓", "move".into()),
                     ("Enter", "accept".into()),
                     ("Esc", "cancel".into()),
                 ];
@@ -263,7 +243,6 @@ impl SettingsPage {
             (_, Kind::Number { step, .. }) => {
                 vec![("Enter", "type".into()), ("← →", format!("step {step}"))]
             }
-            (_, Kind::List) => vec![("Enter", "reorder".into())],
             (_, Kind::Path) => vec![("Enter", "edit".into())],
             (_, Kind::ReadOnly) => vec![("", "edit it by hand in the file".into())],
         };
@@ -281,7 +260,6 @@ impl SettingsPage {
         let mut lines = Vec::new();
         let mut focus = 0..0;
         let mut field = 0..0;
-        let mut marked = Vec::new();
         let mut starts = Vec::new();
         let rest = width.saturating_sub(INDENT);
         for (index, def) in DEFS.iter().enumerate() {
@@ -324,7 +302,6 @@ impl SettingsPage {
             let role = value_role(def.kind, &value);
             let (value_text, value_style) = match edit {
                 Edit::Number(buffer) | Edit::Path(buffer) => (input(buffer), t.bold(Role::Bright)),
-                Edit::List { .. } => ("reordering".into(), t.s(Role::Yellow)),
                 Edit::None if broken => ("unknown".into(), t.s(Role::Shade)),
                 Edit::None if differs => (show(&value), t.bold(role)),
                 Edit::None => (show(&value), t.s(role)),
@@ -343,7 +320,6 @@ impl SettingsPage {
             ];
             let inline = width_of(&head) + tw(&value_text) <= width;
             if selected {
-                marked.push(lines.len());
                 field = lines.len()..lines.len() + if inline { 1 } else { 2 };
             }
             if inline {
@@ -361,22 +337,6 @@ impl SettingsPage {
                 }
                 if matches!(edit, Edit::Path(_)) {
                     field.end = lines.len();
-                }
-            }
-            if let Edit::List { items, cursor } = edit {
-                for (n, item) in items.iter().enumerate() {
-                    if n == *cursor {
-                        marked.push(lines.len());
-                        field = lines.len()..lines.len() + 1;
-                    }
-                    lines.push(indented(
-                        vec![
-                            seg(if n == *cursor { "› " } else { "  " }, t.bold(Role::Accent)),
-                            seg(format!("{}  ", n + 1), t.s(Role::Dim)),
-                            seg(item.clone(), t.bold(Role::Bright)),
-                        ],
-                        width,
-                    ));
                 }
             }
             let mut flags = Vec::new();
@@ -411,7 +371,6 @@ impl SettingsPage {
             lines,
             focus,
             field,
-            marked,
             starts,
         }
     }
@@ -529,10 +488,8 @@ struct SettingLines {
     lines: Vec<Line<'static>>,
     /// The selected setting's lines, kept in view.
     focus: std::ops::Range<usize>,
-    /// The key and first value line, the whole path being edited, or the reorder cursor.
+    /// The key and first value line, or the whole path being edited.
     field: std::ops::Range<usize>,
-    /// Lines to highlight.
-    marked: Vec<usize>,
     /// The first line of each setting.
     starts: Vec<usize>,
 }
@@ -547,7 +504,7 @@ impl SettingLines {
         let last = self.lines.len().saturating_sub(height);
         let scroll = setting_from(scroll.min(last)).unwrap_or(last);
         if self.focus.len() > height || self.focus.start < scroll {
-            // The value or reorder cursor takes precedence over a section heading.
+            // The value takes precedence over a section heading.
             self.focus.start.max(self.field.end.saturating_sub(height))
         } else if self.focus.end > scroll + height {
             setting_from(self.focus.end - height).unwrap_or(self.focus.start)
@@ -622,7 +579,7 @@ pub(in crate::ui) fn draw_settings(
     let end = content.y + content.height;
     for (y, (index, line)) in (content.y..end).zip(rows) {
         put_line(buf, content.x, y, width, line);
-        if index.is_some_and(|index| list.marked.contains(&index)) {
+        if index.is_some_and(|index| index == list.field.start) {
             buf.set_style(Rect::new(content.x, y, content.width, 1), t.selected());
         }
     }
