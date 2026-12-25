@@ -226,19 +226,27 @@ fn a_search_that_falls_short_never_exports_a_reading_older_than_a_marked_one() {
     }
 }
 
-/// What a skip leaves unread can hold the next message.
+/// What a skip leaves unread can hold the next message, until the search
+/// behind it has looked.
 #[test]
-fn an_error_is_not_the_newest_message_after_a_skip() {
-    let f = Fixture::new();
-    let path = transcript(&f, &[api_error(json!({"error":"server_error"}))]);
-    let mut stream = Stream::new(StreamKind::RootTranscript);
-    let mut out = ProviderResult::default();
-    stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-    let failure = stream.state.failure.map(|failure| failure.kind);
-    assert_eq!(failure, Some(TurnFailure::ServerError));
-    append(&path, &filler(3100, 40 * 1024).repeat(3));
-    skip(&mut stream, &path);
-    assert!(stream.state.failure.is_none());
+fn an_error_is_the_newest_message_after_a_skip_only_if_nothing_came_after_it() {
+    let failed = Some(TurnFailure::ServerError);
+    let prompt = "{\"type\":\"user\",\"timestamp\":3050,\"message\":{\"content\":\"next\"}}\n";
+    for (next, found) in [("", failed), (prompt, None)] {
+        let f = Fixture::new();
+        let path = transcript(&f, &[api_error(json!({"error":"server_error"}))]);
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut failure = |mut startup| {
+            let mut out = ProviderResult::default();
+            stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
+            stream.data().failure.map(|failure| failure.kind)
+        };
+        assert_eq!(failure(roomy_startup()), failed);
+        append(&path, next);
+        append(&path, &filler(3100, 40 * 1024).repeat(3));
+        assert_eq!(failure(history_budget(0)), None);
+        assert_eq!(failure(roomy_startup()), found);
+    }
 }
 
 #[test]
@@ -540,6 +548,36 @@ fn a_partial_final_write_does_not_hide_the_last_complete_reading() {
     );
 }
 
+/// A burst can end in half a call. The one before it counts until the rest is
+/// there, once the search has looked at all in between.
+#[test]
+fn a_burst_that_ends_in_half_a_call_keeps_the_context_until_the_rest() {
+    let f = Fixture::new();
+    let path = transcript(&f, &[sized_call("old1", 100, 2000)]);
+    let mut stream = Stream::new(StreamKind::RootTranscript);
+    let mut context = |history| {
+        let mut out = ProviderResult::default();
+        let mut startup = history_budget(history);
+        stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
+        stream.data().usage.context_tokens
+    };
+    assert_eq!(context(1 << 20), Some(101));
+    let mut long: serde_json::Value = serde_json::from_str(&sized_call("new1", 200, 4000)).unwrap();
+    long["message"]["content"] = json!([{"type":"text","text":"x".repeat(92_000)}]);
+    let long = format!("{long}\n");
+    let (written, rest) = long.split_at(long.len() - 20);
+    append(&path, &(filler(3000, 40 * 1024) + written));
+    assert_eq!(context(0), None);
+    assert_eq!(context(1 << 20), Some(101));
+    append(&path, rest);
+    append(
+        &path,
+        "{\"type\":\"user\",\"message\":{\"content\":\"next\"}}\n",
+    );
+    assert_eq!(context(0), None);
+    assert_eq!(context(1 << 20), Some(201));
+}
+
 #[test]
 fn a_sidechain_record_in_skipped_history_is_no_time_of_its_session() {
     for skipped in [boundary(9_940_000, 991), sized_call("side", 990, 9_940_000)] {
@@ -661,4 +699,183 @@ fn bootstrap_search_is_bounded_deferred_by_the_startup_budget_and_retried() {
     let mut again = roomy_startup();
     stream.update_scoped(&path, &mut stream_budget(), &mut again, &mut out);
     assert_eq!(again.bytes_read(), 0);
+}
+
+/// The first read takes the end of the file, and the search behind it finds
+/// the tool on its way to the last compaction. A call from before that, or one
+/// that the compaction wrote again, is not known to be the latest. However the
+/// file grew, no other tool shows as the latest.
+#[test]
+fn the_latest_tool_is_found_behind_the_sample_or_is_missing() {
+    let reply = call("reply", 4000, "synthetic", 9);
+    let compaction = boundary(3500, 9_000);
+    let copy = tool_call("a", 3100, "Read");
+    let copied = compaction.clone() + &copy;
+    let long = filler(3600, 70_000);
+    let before = copy.clone() + &tool_call("b", 3200, "Bash");
+    for (after, latest, found) in [
+        (long.clone(), "Bash", true),
+        (filler(3600, 3000).repeat(30), "Bash", true),
+        (long.clone() + &reply, "Bash", true),
+        (
+            compaction.clone() + &tool_call("c", 3550, "Grep") + &long,
+            "Grep",
+            true,
+        ),
+        (long.clone() + &compaction + &reply, "Bash", false),
+        (compaction.clone() + &long + &reply, "Bash", false),
+        (compaction.clone() + &long + &copy, "Bash", false),
+        (
+            boundary(3300, 9_000) + &copy + &compaction + &long,
+            "Bash",
+            false,
+        ),
+        (copied.clone() + &long, "Bash", false),
+        (copied.clone() + &long + &reply, "Bash", false),
+        (
+            compaction.clone() + &filler(3600, 40_000) + &copy + &filler(3600, 40_000),
+            "Bash",
+            false,
+        ),
+        (long.clone() + &copied + &reply, "Bash", false),
+    ] {
+        let file = before.clone() + &after;
+        let ends = file.match_indices('\n').map(|(end, _)| end + 1);
+        // The last of these is the whole file at once.
+        let splits = ends.flat_map(|end| [end.saturating_sub(65), end]);
+        // The search can lack the time for its turn at the first scan.
+        for (split, in_time) in splits.flat_map(|split| [(split, false), (split, true)]) {
+            let f = Fixture::new();
+            let path = transcript(&f, &[file[..split].to_owned()]);
+            let mut stream = Stream::new(StreamKind::RootTranscript);
+            let mut noted = false;
+            let mut tool = |in_time: bool| {
+                let mut out = ProviderResult::default();
+                let mut startup = roomy_startup();
+                if !in_time {
+                    startup.history.time = Duration::ZERO;
+                }
+                stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
+                noted |= out
+                    .diagnostics
+                    .iter()
+                    .any(|note| note.message == TOOL_MISSING);
+                let tool = stream.data().last_tool;
+                let place = format!("{tool:?} at {split} of {}", file.len());
+                (tool, noted, place)
+            };
+            let (first, _, place) = tool(in_time);
+            if split == file.len() {
+                assert!(
+                    first.is_none() || first.as_deref() == Some(latest),
+                    "{place}"
+                );
+            }
+            append(&path, &file[split..]);
+            for _ in 0..2 {
+                let (shown, noted, place) = tool(true);
+                assert!(shown.is_some() || noted, "{place}");
+                assert!(
+                    shown.is_none() || shown.as_deref() == Some(latest),
+                    "{place}"
+                );
+                assert!(split < file.len() || shown.is_some() == found, "{place}");
+            }
+            append(&path, &tool_call("d", 4100, "Edit"));
+            assert_eq!(tool(true).0.as_deref(), Some("Edit"), "{place}");
+        }
+    }
+}
+
+/// Where only the tool is missing, no history is read for it.
+#[test]
+fn a_missing_tool_costs_no_reading() {
+    let f = Fixture::new();
+    let path = transcript(
+        &f,
+        &[
+            tool_call("a", 3200, "Bash"),
+            filler(3250, 180_000),
+            boundary(3300, 9_000),
+            call("reply", 3500, "synthetic", 9),
+        ],
+    );
+    let mut stream = Stream::new(StreamKind::RootTranscript);
+    let mut startup = roomy_startup();
+    let mut out = ProviderResult::default();
+    stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
+    assert_eq!(startup.bytes_read(), 0);
+    assert_eq!(stream.data().last_tool, None);
+    assert_eq!(stream.data().usage.context_tokens, Some(1119));
+    let notes: Vec<_> = out
+        .diagnostics
+        .iter()
+        .map(|note| &note.message[..])
+        .collect();
+    assert_eq!(notes, [TOOL_MISSING]);
+}
+
+/// What later scans leave out can have a later call. Where it has none, or one
+/// that a compaction wrote again, the tool known before is still the latest.
+#[test]
+fn a_burst_hides_no_newer_tool() {
+    let copy = tool_call("a", 3100, "Read");
+    let known = copy.clone() + &tool_call("b", 3200, "Bash") + &boundary(3300, 9_000);
+    let long = filler(3500, 4000).repeat(50);
+    for (between, latest) in [
+        (tool_call("c", 3400, "Grep"), "Grep"),
+        (copy.clone(), "Bash"),
+        (String::new(), "Bash"),
+    ] {
+        let f = Fixture::new();
+        let path = transcript(&f, std::slice::from_ref(&known));
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut tool = |history| {
+            let mut out = ProviderResult::default();
+            let mut startup = history_budget(history);
+            stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
+            stream.data().last_tool
+        };
+        assert_eq!(tool(0).as_deref(), Some("Bash"));
+        for burst in [between + &long, long.clone()] {
+            append(&path, &burst);
+            tool(0);
+        }
+        // The search behind the sample has its turn at this scan only.
+        assert_eq!(tool(1 << 20).as_deref(), Some(latest));
+    }
+}
+
+/// TTAM does not keep a record this long as it comes in. The start of it tells
+/// whether it is a call, also where that ends inside a character.
+#[test]
+fn a_long_new_record_hides_the_tool_if_it_calls_one() {
+    let long = "é".repeat(MAX_LINE / 2);
+    for (kind, latest, before) in [
+        ("tool_use", None, ""),
+        ("tool_use", None, "x"),
+        ("tool_result", Some("Read"), ""),
+        ("tool_result", Some("Read"), "x"),
+    ] {
+        let f = Fixture::new();
+        let path = transcript(&f, &[tool_call("a", 3100, "Read")]);
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut tool = || {
+            let mut out = ProviderResult::default();
+            let mut budget = Budget {
+                remaining: 4 * MAX_LINE,
+                ..small_share()
+            };
+            stream.update_scoped(&path, &mut budget, &mut history_budget(0), &mut out);
+            stream.data().last_tool
+        };
+        assert_eq!(tool().as_deref(), Some("Read"));
+        append(
+            &path,
+            &format!(
+                "{{\"message\":{{\"content\":[{{\"type\":\"{kind}\",\"input\":\"{before}{long}\"}}]}}}}\n"
+            ),
+        );
+        assert_eq!(tool().as_deref(), latest);
+    }
 }

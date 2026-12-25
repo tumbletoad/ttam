@@ -1,6 +1,6 @@
 mod history;
 
-use super::super::{fixtures::*, read::CYCLE_BYTES};
+use super::super::{fixtures::*, read::CYCLE_BYTES, rows::apply_transcript};
 use super::*;
 use crate::model::{Activity, ProviderResult, RowKind, Usage, now_ms};
 use crate::output::Written;
@@ -454,6 +454,62 @@ fn first_poll_partial_record_is_baseline_when_completed_later() {
     stream.update(&path, &mut Budget::default(), &mut out);
     assert_eq!(stream.data().usage.output_since_start, Some(10));
     assert_eq!(stream.data().usage.output_tokens, Some(20));
+}
+
+/// The first read counts no output, so what it leaves out is no gap.
+#[test]
+fn output_that_a_scan_did_not_read_can_be_missing() {
+    let f = Fixture::new();
+    let much = filler(3300, 4000).repeat(50);
+    let path = transcript(&f, std::slice::from_ref(&much));
+    let mut stream = Stream::new(StreamKind::RootTranscript);
+    let mut missing = || {
+        let mut out = ProviderResult::default();
+        stream.update_scoped(&path, &mut small_share(), &mut history_budget(0), &mut out);
+        out.diagnostics.iter().any(|note| {
+            note.message
+                == "The output of a session can be too low: it wrote more since the last scan than TTAM reads in one."
+        })
+    };
+    assert!(!missing());
+    append(&path, &much);
+    assert!(missing());
+    assert!(!missing());
+}
+
+#[test]
+fn a_transcript_that_was_not_read_to_its_end_can_say_more() {
+    let f = Fixture::new();
+    let path = transcript(
+        &f,
+        &[
+            call("first", 3200, "synthetic-model", 1),
+            filler(3300, 4000),
+        ],
+    );
+    let mut row = f.collect(&mut ClaudeCollector::new()).agents.remove(0);
+    row.notes.clear();
+    let mut stream = Stream::new(StreamKind::RootTranscript);
+    let mut read = |remaining| {
+        let mut budget = Budget {
+            remaining,
+            ..Budget::default()
+        };
+        let mut startup = history_budget(0);
+        let mut out = ProviderResult::default();
+        stream.update_scoped(&path, &mut budget, &mut startup, &mut out);
+        let mut row = row.clone();
+        apply_transcript(&mut row, &stream.data(), &mut out);
+        (out.diagnostics.pop().map(|note| note.message), row.notes)
+    };
+    let less = "Sessions can lack what they did last: this scan did not read all that they wrote.";
+    let low = "TTAM did not read all of its transcript, so its token counts can be too low.";
+    let (home, notes) = read(1000);
+    assert_eq!(home.as_deref(), Some(less));
+    assert!(notes.iter().any(|note| note == low), "{notes:?}");
+    let (home, notes) = read(10_000);
+    assert_eq!(home, None);
+    assert!(!notes.iter().any(|note| note == low), "{notes:?}");
 }
 
 #[test]
