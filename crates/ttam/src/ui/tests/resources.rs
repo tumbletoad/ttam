@@ -79,6 +79,31 @@ fn cpu_spikes_do_not_reorder_equal_memory_on_either_resource_screen() {
 }
 
 #[test]
+fn resource_text_sits_on_the_graph_baseline_above_the_separator() {
+    let mut s = demo();
+    s.resources.truncate(1);
+    s.agents.retain(|a| a.owner == s.resources[0].owner);
+    s.helpers.truncate(1);
+    let mut state = UiState::new();
+    for full in [false, true] {
+        if full {
+            key(&mut state, &s, KeyCode::Char('R'));
+        }
+        let panel = resources_text(&s, &mut state, 200, 50);
+        let rows: Vec<_> = panel.lines().collect();
+        let host = rows
+            .iter()
+            .position(|line| line.contains("41230"))
+            .expect(&panel);
+        assert!(rows[host - 1].contains('█'), "{panel}");
+        assert!(
+            rows[host].contains('█') && rows[host + 1].contains("────"),
+            "{panel}"
+        );
+    }
+}
+
+#[test]
 fn helpers_alone_show_recent_cpu_and_peak() {
     let mut s = demo();
     s.agents.clear();

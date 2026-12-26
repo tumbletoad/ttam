@@ -17,7 +17,7 @@ const KEYS = [
   ["t", "show or hide TIMELINE: what each session did in the last hour"],
   ["W", "show or hide PAUSES for the last hour. ▼ marks an ended session"],
   ["P", "show or hide PROJECTS. Click a project for its sessions or use ↑ and ↓ then Enter. Repeat on a matching live session to go to AGENTS. WORKED, WROTE and WAITED sort either list. Esc goes back"],
-  ["R", "show or hide RESOURCES. CPU and MEM sort the list. Click a host for its agents or use ↑ and ↓ then Enter. Repeat on a match to go to AGENTS. Esc goes back"],
+  ["R", "show or hide RESOURCES. CPU and MEM sort the list. Click or use ↑ and ↓ then Enter to select a matching agent. If several share the process, choose one from the list. Esc goes back"],
   ["Esc", "clear the filter, then hide DETAILS; or hide TIMELINE, PAUSES, PROJECTS, RESOURCES or this help while you read it"],
   ["?", "show or hide this help"],
   ["Tab", "go between the accounts of PLAN, the filter, the sessions and the buttons. Enter on an account, or a click, shows its windows, resets and sources"],

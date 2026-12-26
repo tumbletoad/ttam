@@ -958,11 +958,7 @@ pub(super) fn draw_card(
         } else {
             1
         };
-        let y = if focus.is_some() {
-            start + (height - 1) as u16
-        } else {
-            start
-        };
+        let y = start + (height - 1) as u16;
         put_line(buf, area.x, y, width, &table.line(Some(p), ctx));
         if height > 1
             && let Some(offset) = graph
@@ -976,7 +972,7 @@ pub(super) fn draw_card(
                 put_line(
                     buf,
                     x,
-                    start + (height - 1 - level) as u16,
+                    y - level as u16,
                     READINGS,
                     &Line::from(fit(cells, p.history().len(), Align::Right)),
                 );
