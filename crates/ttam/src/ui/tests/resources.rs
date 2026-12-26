@@ -22,7 +22,7 @@ fn resources_share_a_row_then_open_a_dedicated_view() {
         assert_eq!(y, start.1);
         assert!(usize::from(width) - start.0 > start.0 - x, "{frame}");
         assert!(frame.contains("R open"), "{frame}");
-        for label in ["CPU SHARE", "RECENT CPU", "PEAK CPU"] {
+        for label in ["MEM SHARE", "RECENT CPU", "PEAK CPU"] {
             assert!(frame.contains(label), "{frame}");
         }
         assert!(
@@ -44,7 +44,7 @@ fn resources_share_a_row_then_open_a_dedicated_view() {
         if height >= 40 {
             assert!(!text(&sorted).contains("of 15"), "{}", text(&sorted));
         }
-        assert!(text(&sorted).contains("MEM SHARE"));
+        assert!(text(&sorted).contains("CPU SHARE"));
         key(&mut state, &s, Esc);
         assert_eq!(render(&s, &mut state, width, height), normal);
     }
@@ -54,6 +54,93 @@ fn resources_share_a_row_then_open_a_dedicated_view() {
         !plain.contains("WAITED") && plain.contains("RECENT CPU"),
         "{plain}"
     );
+}
+
+#[test]
+fn cpu_spikes_do_not_reorder_equal_memory_on_either_resource_screen() {
+    let mut s = demo();
+    s.helpers[0].rss_bytes = s.resources[0].rss_bytes;
+    let mut state = UiState::new();
+    for full in [false, true] {
+        if full {
+            key(&mut state, &s, KeyCode::Char('R'));
+        }
+        let mut positions = |cpu| {
+            s.helpers[0].cpu_percent = Some(cpu);
+            s.helpers[0].cpu_history.push(cpu);
+            let panel = resources_text(&s, &mut state, 220, 56);
+            assert!(panel.contains("MEM↓"), "{panel}");
+            ["7802", "41230"].map(|pid| panel.lines().position(|l| l.contains(pid)).expect(&panel))
+        };
+        let before = positions(0.0);
+        assert!(before[0] < before[1]);
+        assert_eq!(before, positions(80.0));
+    }
+}
+
+#[test]
+fn resource_text_sits_on_the_graph_baseline_above_the_separator() {
+    let mut s = demo();
+    s.resources.truncate(1);
+    s.agents.retain(|a| a.owner == s.resources[0].owner);
+    s.helpers.truncate(1);
+    let mut state = UiState::new();
+    for full in [false, true] {
+        if full {
+            key(&mut state, &s, KeyCode::Char('R'));
+        }
+        let panel = resources_text(&s, &mut state, 200, 50);
+        let rows: Vec<_> = panel.lines().collect();
+        let host = rows
+            .iter()
+            .position(|line| line.contains("41230"))
+            .expect(&panel);
+        assert!(rows[host - 1].contains('█'), "{panel}");
+        assert!(
+            rows[host].contains('█') && rows[host + 1].contains("────"),
+            "{panel}"
+        );
+    }
+}
+
+#[test]
+fn helpers_alone_show_recent_cpu_and_peak() {
+    let mut s = demo();
+    s.agents.clear();
+    s.resources.clear();
+    s.helpers.truncate(1);
+    s.helpers[0].cpu_history = vec![90.0, 0.0];
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    let panel = resources_text(&s, &mut state, 120, 25);
+    assert!(
+        panel.contains("RECENT CPU") && panel.contains("90.0%") && panel.contains('█'),
+        "{panel}"
+    );
+    assert!(!panel.contains("AGENTS"), "{panel}");
+}
+
+#[test]
+fn enter_selects_a_lone_agent_directly_unless_filtered_out() {
+    use KeyCode::*;
+    let mut s = demo();
+    let agent = s.agents.iter().find(|a| a.owner.pid == 3812).unwrap();
+    s.resources.retain(|r| r.owner == agent.owner);
+    s.helpers.clear();
+    for filter in ["", "no such name"] {
+        let mut state = UiState::new();
+        state.filter = filter.into();
+        for code in [Char('R'), Home, Enter] {
+            key(&mut state, &s, code);
+        }
+        assert!(!state.resources.inside());
+        if filter.is_empty() {
+            assert_eq!(state.panel, Panel::None);
+            assert_eq!(state.selected_id.as_ref(), Some(&agent.id));
+        } else {
+            assert!(state.panel.resource_order().is_some());
+        }
+    }
 }
 
 #[test]
@@ -73,16 +160,16 @@ fn resources_page_by_process_and_restore_the_hidden_pane_setting() {
 }
 
 #[test]
-fn dashboard_shows_the_busiest_hosts_even_when_agents_are_filtered() {
+fn dashboard_shows_the_largest_hosts_even_when_agents_are_filtered() {
     use KeyCode::*;
     let s = demo();
     let mut state = UiState::new();
     state.filter = "Garden planner".into();
     let card = resources_text(&s, &mut state, 128, 42);
     let mut lines = card.lines();
-    let header = lines.find(|line| line.contains("CPU↓")).unwrap();
+    let header = lines.find(|line| line.contains("MEM↓")).unwrap();
     assert!(
-        header.contains("CPU↓") && header.contains("MEM") && header.contains("PROCESS"),
+        header.contains("CPU") && header.contains("MEM↓") && header.contains("PROCESS"),
         "{card}"
     );
     let first = lines.next().unwrap();
@@ -96,7 +183,7 @@ fn dashboard_shows_the_busiest_hosts_even_when_agents_are_filtered() {
     key(&mut state, &s, Char('R'));
     assert!(resources_text(&s, &mut state, 128, 42).contains("PEAK CPU"));
     key(&mut state, &s, Tab);
-    assert!(resources_text(&s, &mut state, 128, 42).contains("MEM↓"));
+    assert!(resources_text(&s, &mut state, 128, 42).contains("CPU↓"));
 }
 
 #[test]
@@ -104,7 +191,7 @@ fn dedicated_resources_use_spare_lines_for_host_members_and_taller_graphs() {
     let s = demo();
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('R'));
-    let buf = render(&s, &mut state, 160, 80);
+    let buf = render(&s, &mut state, 160, 84);
     let frame = text(&buf);
     let (_, host) = find(&buf, "3 threads").expect(&frame);
     let rendered = lines(&buf);
@@ -132,7 +219,7 @@ fn resources_show_the_agents_behind_a_shared_host_and_follow_their_identity() {
     let mut s = demo();
     let mut state = UiState::new();
     select(&mut state, &s, "Garden planner");
-    for code in [Char('R'), Home, Down, Down, Down, Down] {
+    for code in [Char('R'), Tab, Home, Down, Down, Down, Down] {
         key(&mut state, &s, code);
     }
     let before = resources_text(&s, &mut state, 120, 44);
@@ -308,7 +395,7 @@ fn resources_leave_helpers_alone_and_drop_a_host_when_its_pid_is_reused() {
     let mut s = demo();
     let mut state = UiState::new();
     s.helpers[0].cpu_percent = Some(200.0);
-    for code in [Char('R'), Home, Enter] {
+    for code in [Char('R'), Tab, Home, Enter] {
         key(&mut state, &s, code);
     }
     let helper = resources_text(&s, &mut state, 100, 24);
@@ -374,6 +461,7 @@ fn resources_rank_each_process_once_and_keep_the_dashboard_selection() {
     state.filter = "garden".into();
     let original = text(&render(&s, &mut state, 120, 44));
     key(&mut state, &s, KeyCode::Char('R'));
+    key(&mut state, &s, KeyCode::Tab);
     let panel = resources_text(&s, &mut state, 120, 44);
     assert!(
         panel.contains("10 hosts") && panel.contains("5 helpers"),
@@ -503,7 +591,7 @@ fn resources_keep_totals_in_snapshot_order_for_both_sorts() {
     assert!(format_once(&s).contains("cpu 7.8% · mem 55M"));
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('R'));
-    for heading in ["CPU↓", "MEM↓", "CPU↓"] {
+    for heading in ["MEM↓", "CPU↓", "MEM↓"] {
         let panel = resources_text(&s, &mut state, 120, 44);
         assert!(
             panel.contains(heading) && panel.contains("CPU 7.8% · MEM 55M"),
@@ -520,7 +608,7 @@ fn resources_show_the_share_next_to_the_ranked_metric() {
     state.shown.events = false;
     state.shown.plan = false;
     key(&mut state, &s, KeyCode::Char('R'));
-    for (sort, value, share) in [("CPU↓", "23.4%", "61%"), ("MEM↓", "412M", "13%")] {
+    for (sort, value, share) in [("MEM↓", "412M", "13%"), ("CPU↓", "23.4%", "61%")] {
         let panel = resources_text(&s, &mut state, 40, 12);
         let tokens = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
         let header = panel.lines().find(|line| line.contains(sort)).unwrap();
@@ -563,6 +651,7 @@ fn resources_keep_columns_as_the_table_widens() {
     for s in [&demo(), &wide] {
         let mut state = UiState::new();
         key(&mut state, s, KeyCode::Char('R'));
+        key(&mut state, s, KeyCode::Tab);
         let names = [
             "MEM",
             "PID",
@@ -669,7 +758,6 @@ fn resources_keep_columns_when_a_taller_window_adds_a_border() {
     s.resources[0].cpu_percent = Some(125.0);
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('R'));
-    key(&mut state, &s, KeyCode::Tab);
     for width in [24, 29, 34, 39, 40, 41, 46, 60, 75, 80, 90] {
         let mut header = |height| {
             resources_text(&s, &mut state, width, height)
@@ -688,6 +776,7 @@ fn resources_distinguish_a_trace_from_zero_in_totals_shares_and_peaks() {
     let s = export::with_small_resources(demo());
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('R'));
+    key(&mut state, &s, KeyCode::Tab);
     let cpu = resources_text(&s, &mut state, 120, 44);
     assert!(cpu.contains("CPU <0.1% · MEM <1K"), "{cpu}");
     let host = cpu.lines().find(|line| line.contains("41230")).unwrap();
@@ -721,6 +810,7 @@ fn resources_keep_missing_cpu_distinct_from_zero_after_refresh() {
     state.shown.events = false;
     state.shown.plan = false;
     key(&mut state, &s, KeyCode::Char('R'));
+    key(&mut state, &s, KeyCode::Tab);
     let before = resources_text(&s, &mut state, 120, 54);
     assert!(before.find("41230").unwrap() < before.find("3812").unwrap());
     assert!(
@@ -780,6 +870,7 @@ fn resources_share_counts_helpers_and_peak_uses_only_recent_known_rates() {
     state.shown.events = false;
     state.shown.plan = false;
     key(&mut state, &s, KeyCode::Char('R'));
+    key(&mut state, &s, KeyCode::Tab);
     let idle = resources_text(&s, &mut state, 120, 44);
     assert!(
         idle.contains("CPU 0.0%")
@@ -820,6 +911,7 @@ fn resources_keep_headings_and_the_picked_process_visible_when_sorting() {
     let s = demo();
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('R'));
+    key(&mut state, &s, KeyCode::Tab);
     let panel = resources_text(&s, &mut state, 60, 9);
     assert!(
         panel.contains("CPU") && panel.contains("MEM") && panel.contains("41230"),
@@ -853,6 +945,7 @@ fn resources_page_over_processes_without_counting_the_header() {
     let s = demo();
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('R'));
+    key(&mut state, &s, KeyCode::Tab);
     let page = |state: &mut UiState, range: &str| {
         let view = resources_text(&s, state, 40, 10);
         assert!(view.contains(range) && view.contains("PROCESS"), "{view}");

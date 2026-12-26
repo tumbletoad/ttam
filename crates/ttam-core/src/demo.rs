@@ -238,6 +238,11 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             detail: detail.map(str::to_owned),
             provider: Some(provider),
             cpu_percent: Some(0.0),
+            cpu_history: if pid == 7802 {
+                vec![0.4, 8.5, 1.0, 0.0]
+            } else {
+                vec![0.0; 4]
+            },
             rss_bytes: rss * MB,
         });
     }

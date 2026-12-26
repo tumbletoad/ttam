@@ -774,6 +774,7 @@ pub mod test_support {
             detail: None,
             provider: Some(Provider::Codex),
             cpu_percent: Some(0.0),
+            cpu_history: vec![0.0],
             rss_bytes: 0,
         });
         s.helpers.push(Helper {
@@ -782,6 +783,7 @@ pub mod test_support {
             detail: Some("no prompt seen, sdk-cli session".into()),
             provider: Some(Provider::Claude),
             cpu_percent: Some(0.0),
+            cpu_history: vec![0.0],
             rss_bytes: 0,
         });
         s

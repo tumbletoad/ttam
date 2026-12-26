@@ -1513,7 +1513,13 @@
       "detail": "VS Code · no loaded threads",
       "provider": "codex",
       "cpu_percent": 0.0,
-      "rss_bytes": 272629760
+      "rss_bytes": 272629760,
+      "cpu_history": [
+        0.4,
+        8.5,
+        1.0,
+        0.0
+      ]
     },
     {
       "owner": {
@@ -1524,7 +1530,13 @@
       "detail": null,
       "provider": "codex",
       "cpu_percent": 0.0,
-      "rss_bytes": 25165824
+      "rss_bytes": 25165824,
+      "cpu_history": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
     },
     {
       "owner": {
@@ -1535,7 +1547,13 @@
       "detail": null,
       "provider": "codex",
       "cpu_percent": 0.0,
-      "rss_bytes": 54525952
+      "rss_bytes": 54525952,
+      "cpu_history": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
     },
     {
       "owner": {
@@ -1546,7 +1564,13 @@
       "detail": "no session registration",
       "provider": "claude",
       "cpu_percent": 0.0,
-      "rss_bytes": 100663296
+      "rss_bytes": 100663296,
+      "cpu_history": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
     },
     {
       "owner": {
@@ -1557,7 +1581,13 @@
       "detail": "no prompt seen, sdk-cli session",
       "provider": "claude",
       "cpu_percent": 0.0,
-      "rss_bytes": 197132288
+      "rss_bytes": 197132288,
+      "cpu_history": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
     }
   ],
   "resources": [

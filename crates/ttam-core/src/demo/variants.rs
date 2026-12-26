@@ -176,6 +176,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
             detail: None,
             provider: Some(Provider::Cursor),
             cpu_percent: Some(0.0),
+            cpu_history: vec![0.0],
             rss_bytes: rss * MB,
         });
     }

@@ -485,7 +485,7 @@ fn the_process_graph_grows_only_after_every_process_fits() {
     let buf = render_layout(&s, LayoutSettings::default(), &HC, 208, 90);
     let frame = text(&buf);
     let (x, y) = find(&buf, "RECENT CPU").unwrap();
-    assert!(lines(&buf)[y + 1].contains("23.4%"), "{frame}");
+    assert!(lines(&buf)[y + 2].contains("23.4%"), "{frame}");
     assert!(lines(&buf)[y + 3].contains("──────"), "{frame}");
     // The highest reading fills both lines of the first graph.
     assert!(

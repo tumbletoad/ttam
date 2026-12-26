@@ -13,8 +13,8 @@
  ╰────────────────────────────────────────────────────────╯ 
  ╭ RESOURCES ─────────────────────────────────────────────╮ 
  │ 10 hosts, 5 helpers                R open  1–2 of 15 ↓ │ 
- │   CPU↓ SHARE   MEM   RECENT CPU   PID PROCESS          │ 
- │  23.4%   61%  412M ▂▂▃▆▅▄▆█▆▅▄▅ 41230 ttam-ui          │ 
- │   6.8%   18%  220M      ▁▂▃▂▂▂▂  7801 API documentat…  │ 
+ │    CPU  MEM↓ SHARE   RECENT CPU   PID PROCESS          │ 
+ │  23.4%  412M   13% ▂▂▃▆▅▄▆█▆▅▄▅ 41230 ttam-ui          │ 
+ │   0.0%  380M   12% ▁▁▁▁▁▁▁▁▁▁▁▁  3812 dev-72 · CLI     │ 
  ╰────────────────────────────────────────────────────────╯ 
    q  quit   ?  help  DETAILS does not fit · Enter opens it 

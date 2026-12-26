@@ -111,7 +111,7 @@ let ids = [];
 /** @type {readonly string[]} */
 let calling = [];
 /** @type {import("./view.js").Orders} */
-let order = { projects: "worked", resources: "cpu" };
+let order = { projects: "worked", resources: "mem" };
 /** The chosen folder and host, null in each overview. @type {{ projects: string | null, resources: string | null }} */
 const picked = { projects: null, resources: null };
 /** The PLAN blocks open to their account's details, by their keys. @type {Set<string>} */

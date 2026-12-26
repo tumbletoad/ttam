@@ -275,9 +275,9 @@ All four lists use the same navigation keys.
 - `↑` and `↓` pick a line. It stays picked while the list changes, until it leaves the list. A
   pause, or a session of a project, is also let go when that session ends or comes back. For an
   event or a pause AGENTS highlights the session, where the table fits above the list.
-- Enter selects the line's session and returns to AGENTS. For a host or a project it first
-  opens the sessions behind the line, and there Enter selects one. A session that has ended, or that
-  the filter leaves out, cannot be selected.
+- Enter selects the line's session and returns to AGENTS. For a host with several agents
+  or a project, Enter first lists its sessions. Press Enter again to select one. You can only
+  select a live session that matches the filter.
 - Tab sorts PROJECTS and the list of processes in RESOURCES by the next column. `↓` marks that
   column, and SHARE is each line's part of its total. Between EVENTS and PAUSES, Tab goes from one
   to the other.
@@ -318,14 +318,15 @@ with them at your chosen spacing.
 
 ### Resources
 
-RESOURCES ranks hosts and helpers by CPU, regardless of the AGENTS filter. A shared host
-appears once with its thread count. On narrow screens `h` marks a helper. Press `r` to hide
-or show the pane.
+RESOURCES ranks hosts and helpers by resident memory, regardless of the AGENTS filter.
+A brief CPU spike leaves the order unchanged. A shared host appears once with its thread count.
+On narrow screens `h` marks a helper. Press `r` to hide or show the pane.
 
 Press `R` for the full list, even when the dashboard pane is hidden. Tab switches between
 CPU and resident memory. Use the arrow keys or PgUp and PgDn to browse the processes.
-When space permits, shared hosts show up to three of their sessions. Enter shows all
-sessions for the selected host. Esc goes back. Press `R` again to restore the dashboard.
+When space permits, shared hosts show up to three of their sessions. Enter selects a
+lone agent directly. If several agents share the process, Enter lists them so you can choose one.
+Esc goes back. Press `R` again to restore the dashboard.
 
 - AGENTS, in a window with room for it, is what the agents of a host do now: `waiting` where one of
   them waits for you, else what the busiest does, so `idle` means that all of them are. Its time
@@ -334,8 +335,8 @@ sessions for the selected host. Esc goes back. Press `R` again to restore the da
   at work since. `agents idle over 1h: 3 hosts, 1.1G` in the heading adds up the memory of the hosts
   whose agents have all been idle for an hour or more.
 - CPU is a percentage of one core and can exceed 100%. A small positive rate that would round to
-  zero reads `<0.1%`. RECENT CPU and PEAK CPU cover up to 12 known readings of a host since the last
-  collection gap, on one scale for all hosts, the newest reading on the right. Once all processes
+  zero reads `<0.1%`. RECENT CPU and PEAK CPU cover up to 12 known readings per process since the last
+  collection gap, on one scale for hosts and helpers, the newest reading on the right. Once all processes
   fit, the graphs can grow to two lines on the dashboard and four in the full view.
 - SHARE counts helpers as well, while the top bar adds up the hosts alone. `—` means that the total
   is zero or a rate is missing.
@@ -982,9 +983,9 @@ PAUSES. An ended session has no link, nor in EVENTS one that the filter leaves o
 of TIMELINE or PAUSES to see that minute's count.
 
 PAUSES, PROJECTS and RESOURCES say while closed what their lists add up to, such as how long
-sessions waited. `W`, `P` and `R` open them. A click on a project or a host, or `↑` and `↓` then
-Enter, lists its sessions, and the same on a live session that matches the filter goes to its row,
-from which the list's key returns to it. A click on WORKED, WROTE or WAITED, or on CPU or MEM in the
+sessions waited. `W`, `P` and `R` open them. Click a project or a host with several agents to list
+its sessions. Click a single matching agent to go straight to its row. You can also use `↑` and `↓`
+then Enter. The list's key takes you back. A click on WORKED, WROTE or WAITED, or on CPU or MEM in the
 list of processes, sorts. Esc goes back.
 
 A pass runs only while a visible page asks for one, at `--interval`: a hidden or closed tab asks

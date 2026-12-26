@@ -55,6 +55,7 @@ pub(crate) fn hosts(
                 detail: promptless_detail(&snapshot.promptless, process.key),
                 provider: Some(provider),
                 cpu_percent,
+                cpu_history: history.iter().copied().collect(),
                 rss_bytes: process.rss_bytes,
             });
         } else if let Some((label, detail, provider)) = waiting_helper(waiting, process.key) {
@@ -64,6 +65,7 @@ pub(crate) fn hosts(
                 detail: Some(detail),
                 provider,
                 cpu_percent,
+                cpu_history: history.iter().copied().collect(),
                 rss_bytes: process.rss_bytes,
             });
         }
@@ -159,6 +161,32 @@ pub(crate) fn rejected(process: &ProcessInfo) -> Option<Verdict> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn helper_history_belongs_to_one_process_and_restarts_after_a_gap() {
+        let mut history = HashMap::new();
+        let mut sample = |started, gap| {
+            let process = ProcessInfo {
+                cpu_percent: Some(2.0),
+                ..ProcessInfo::new(ProcessKey { pid: 10, started }, "claude", Vec::new())
+            };
+            let mut s = Snapshot::empty();
+            hosts(
+                &mut s,
+                &[],
+                &[process],
+                &HashSet::new(),
+                &[],
+                &mut history,
+                gap,
+            );
+            s.helpers.remove(0).cpu_history
+        };
+        assert_eq!(sample(1, false), [2.0]);
+        assert_eq!(sample(1, false), [2.0, 2.0]);
+        assert_eq!(sample(2, false), [2.0]);
+        assert!(sample(2, true).is_empty());
+    }
+
     /// The threads a T3 Code process hosts are one helper of it, with its
     /// CPU and memory once, and it owns no row.
     #[test]
@@ -217,6 +245,7 @@ mod tests {
                 300 << 20
             )]
         );
+        assert_eq!(snapshot.helpers[0].cpu_history, [4.0]);
         assert!(snapshot.resources.is_empty());
 
         // Without a waiting thread the T3 Code process is no helper.

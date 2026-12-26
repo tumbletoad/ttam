@@ -14,7 +14,7 @@
  ╰────────────────────────────────────────────────────────╯ 
  ╭ RESOURCES ─────────────────────────────────────────────╮ 
  │ 10 hosts, 5 helpers · CPU 38.6% · MEM 3.1G   1 of 15 ↓ │ 
- │   CPU↓ SHARE   MEM   RECENT CPU   PID PROCESS          │ 
- │  23.4%   61%  412M ▂▂▃▆▅▄▆█▆▅▄▅ 41230 ttam-ui          │ 
+ │    CPU  MEM↓ SHARE   RECENT CPU   PID PROCESS          │ 
+ │  23.4%  412M   13% ▂▂▃▆▅▄▆█▆▅▄▅ 41230 ttam-ui          │ 
  ╰────────────────────────────────────────────────────────╯ 
   q quit  ↑↓ select  / filter  E events  ? help   C 2 gaps  

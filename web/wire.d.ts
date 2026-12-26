@@ -208,14 +208,17 @@ export type Helper = {
   readonly provider: Provider | null;
   readonly cpu_percent: CpuPercent;
   readonly rss_bytes: SafeUInt;
+  readonly cpu_history: CpuHistory;
 };
+
+/** The known CPU percentages since the latest gap, oldest first. Empty while none is known. */
+export type CpuHistory = readonly number[];
 
 export type ResourceUsage = {
   readonly owner: ProcessKey;
   readonly cpu_percent: CpuPercent;
   readonly rss_bytes: SafeUInt;
-  /** The known CPU percentages since the latest gap, oldest first. Empty while none is known. */
-  readonly cpu_history: readonly number[];
+  readonly cpu_history: CpuHistory;
 };
 
 export type Diagnostic = {
@@ -540,6 +543,7 @@ export interface Wire {
   Agent: Agent;
   EndedSession: EndedSession;
   Helper: Helper;
+  CpuHistory: CpuHistory;
   ResourceUsage: ResourceUsage;
   Diagnostic: Diagnostic;
   Event: Event;

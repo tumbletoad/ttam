@@ -17,8 +17,8 @@
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ RESOURCES ─────────────────────────────────────────────────────────────────────────────────────╮ 
  │ all 30 hosts + 5 helpers · CPU 6.0% · MEM 4.1G                             R open  1–2 of 35 ↓ │ 
- │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER PROCESS                         │ 
- │   0.2% ━━━━━━   3%  120M           ▁▁      0.2% 20000 Claude   session-00 · CLI                │ 
- │   0.2% ━━━━━━   3%  120M           ▁▁      0.2% 20001 Claude   session-01 · CLI                │ 
+ │    CPU  MEM↓   MEM SHARE   RECENT CPU  PEAK CPU   PID PROVIDER PROCESS                         │ 
+ │   0.0%  260M ━━━━━━   6%         ▁▃▁▁      8.5%  7802 Codex    helper · Codex app server       │ 
+ │   0.0%  188M ━━━━━━   4%         ▁▁▁▁      0.0%  4420 Claude   helper · Claude CLI · no prom…  │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  select   ?  help   DETAILS does not fit at this height · Enter opens the full view 

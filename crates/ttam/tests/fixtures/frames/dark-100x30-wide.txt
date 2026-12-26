@@ -23,8 +23,8 @@
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ RESOURCES ─────────────────────────────────────────────────────────────────────────────────────╮ 
  │ all 11 hosts + 5 helpers · CPU 39.2% · MEM 3.4G                            R open  1–2 of 16 ↓ │ 
- │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                      │ 
- │  23.4% ━━━━━━  60%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code            │ 
- │   6.8% ━━━━━━  17%  220M      ▁▂▃▂▂▂▂      9.0%  7801 Codex       API documentation · T3 Code  │ 
+ │    CPU  MEM↓   MEM SHARE   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                      │ 
+ │  23.4%  412M ━━━━━━  12% ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 Claude      ttam-ui · T3 Code            │ 
+ │   0.0%  380M ━━━━━━  11% ▁▁▁▁▁▁▁▁▁▁▁▁      0.0%  3812 Claude      dev-72 · CLI · ~/Dev         │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
   q quit  ↑↓ select  w waiting  / filter  p e r h c panes  E events  s settings  ? help   C 2 gaps  

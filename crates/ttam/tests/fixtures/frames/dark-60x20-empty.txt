@@ -10,11 +10,11 @@
  ╰────────────────────────────────────────────────────────╯ 
  ╭ RESOURCES ─────────────────────────────────────────────╮ 
  │ 0 hosts, 5 helpers · CPU 0.0% · MEM 620M        R open │ 
- │   CPU↓   CPU SHARE   MEM  PID PROCESS                  │ 
- │   0.0%           —  260M 7802 helper · Codex app ser…  │ 
- │   0.0%           —  188M 4420 helper · Claude CLI      │ 
- │   0.0%           —   96M 4410 helper · Claude CLI      │ 
- │   0.0%           —   52M 7740 helper · Codex node la…  │ 
- │   0.0%           —   24M 7690 helper · Codex daemon…   │ 
+ │    CPU  MEM↓ SHARE   RECENT CPU  PID PROCESS           │ 
+ │   0.0%  260M   42%         ▁▃▁▁ 7802 helper · Codex…   │ 
+ │   0.0%  188M   30%         ▁▁▁▁ 4420 helper · Claude…  │ 
+ │   0.0%   96M   15%         ▁▁▁▁ 4410 helper · Claude…  │ 
+ │   0.0%   52M    8%         ▁▁▁▁ 7740 helper · Codex…   │ 
+ │   0.0%   24M    4%         ▁▁▁▁ 7690 helper · Codex…   │ 
  ╰────────────────────────────────────────────────────────╯ 
   q quit  / filter  E events  s settings  ? help         ✓  

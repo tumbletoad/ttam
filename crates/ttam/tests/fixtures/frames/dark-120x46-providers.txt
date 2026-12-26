@@ -36,11 +36,11 @@
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ EVENTS ──────────────────────────────────╮ ╭ RESOURCES ────────────────────────────────────────────────────────────╮ 
  │   3m ▲ Review the cache eviction started │ │ all 12 hosts + 7 helpers · CPU 47.1% · MEM 4.0G   R open  1–5 of 19 ↓ │ 
- │   4m ▲ Claude · scan fixtures started    │ │   CPU↓ CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS           │ 
- │   5m ▲ Codex · Map endpoints started     │ │  23.4% ━━━━  50%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui           │ 
- │   7m ▲ Codex · Release checklist started │ │   6.8% ━━━━  14%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentati…  │ 
- │   9m ▼ Draft the tile format notes ended │ │   5.4% ━━━━  11%  260M        ▁▂▂▂▂      6.3%  9410 Draft the relea…  │ 
- │  10m ▲ Audit renderer parity started     │ │   4.6% ━━━━  10%  270M       ▁▂▂▂▂▂      6.2%  8810 Port the tile c…  │ 
- │  12m ◆ Claude · sdk-docs-6f waiting      │ │   3.1% ━━━━   7%  310M        ▁▁▂▂▂      3.8%  9310 Tidy the billin…  │ 
+ │   4m ▲ Claude · scan fixtures started    │ │    CPU  MEM↓ MEM SHARE   RECENT CPU  PEAK CPU   PID PROCESS           │ 
+ │   5m ▲ Codex · Map endpoints started     │ │  23.4%  412M ━━━━  10% ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui           │ 
+ │   7m ▲ Codex · Release checklist started │ │   0.0%  380M ━━━━   9% ▁▁▁▁▁▁▁▁▁▁▁▁      0.0%  3812 dev-72 · CLI      │ 
+ │   9m ▼ Draft the tile format notes ended │ │   1.2%  340M ━━━━   8%        ▁▁▂▁▁      3.9%  7700 3 threads         │ 
+ │  10m ▲ Audit renderer parity started     │ │   3.1%  310M ━━━━   8%        ▁▁▂▂▂      3.8%  9310 Tidy the billin…  │ 
+ │  12m ◆ Claude · sdk-docs-6f waiting      │ │   2.1%  290M ━━━━   7%      ▁▂▁▁▂▁▁      4.0%  5520 sdk-docs-6f       │ 
  ╰──────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  select   w  waiting   /  filter   p e r h c  panes   E  events   s  settings   ?  help       C 2 gaps  

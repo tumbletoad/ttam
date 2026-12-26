@@ -205,10 +205,7 @@ fn panes() -> impl Iterator<Item = Def> {
     let panes = [
         (Pane::Plan, "PLAN, the account usage."),
         (Pane::Events, "EVENTS, session starts and exits."),
-        (
-            Pane::Resources,
-            "RESOURCES, the processes using the most CPU.",
-        ),
+        (Pane::Resources, "RESOURCES, processes by resident memory."),
         (Pane::Helpers, "HELPERS, the helper processes."),
         (Pane::Coverage, "COVERAGE notes."),
     ];

@@ -953,7 +953,7 @@ impl UiState {
             KeyCode::Char('U') => self.open_panel(Panel::Usage),
             KeyCode::Char('C') => self.open_panel(Panel::Coverage),
             KeyCode::Char('t') => self.timeline = Some(!self.shows_timeline()),
-            KeyCode::Char('R') => self.open_panel(Panel::Resources(resources::Order::Cpu)),
+            KeyCode::Char('R') => self.open_panel(Panel::Resources(resources::Order::default())),
             KeyCode::Char('P') => self.open_panel(Panel::Projects(projects::Order::Worked)),
             KeyCode::Char('s') => self.open_settings(at_ms),
             KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),

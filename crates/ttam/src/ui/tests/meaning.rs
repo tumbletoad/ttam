@@ -276,6 +276,7 @@ fn plain_output_is_escape_free_with_human_ages() {
         detail: Some(hostile.into()),
         provider: None,
         cpu_percent: Some(0.0),
+        cpu_history: vec![0.0],
         rss_bytes: 0,
     });
     s.account_usage[0].profile = hostile.into();

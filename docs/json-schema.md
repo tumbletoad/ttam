@@ -446,6 +446,7 @@ own. And TTAM keeps at most 100 rows here: past that it drops those read longest
 | `provider` | Provider or null | Provider. |
 | `cpu_percent` | number or null | CPU use, as for ResourceUsage. |
 | `rss_bytes` | integer | Resident memory. |
+| `cpu_history` | array of number | Known CPU percentages, as for ResourceUsage. |
 
 ### ResourceUsage
 
