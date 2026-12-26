@@ -41,10 +41,10 @@
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ EVENTS ────────────────────────────────────────────────────────────────────────╮ ╭ RESOURCES ──────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity  gemini-4-flash   Review the cache eviction   started     │ │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G · agents idle over 1h: 1 host, 380M         R open  1–4 of 15 ↓ │ 
- │   4m  ▲  Claude       haiku-5.5·low    scan fixtures               started     │ │   CPU↓    CPU SHARE    MEM    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                │ 
- │   5m  ▲  Codex        gpt-6.1-sol·med  Map endpoints               started     │ │  23.4%  ━━━━━━  61%   412M  ▂▂▃▆▅▄▆█▆▅▄▅      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code      │ 
- │   7m  ▲  Codex        gpt-6.1-sol·med  Release checklist           started     │ │   6.8%  ━━━━━━  18%   220M       ▁▂▃▂▂▂▂       9.0%   7801  ⠹ working   9m  Codex        API documentation      │ 
- │   9m  ▼  Antigravity                   Draft the tile format notes   ended     │ │   4.6%  ━━━━━━  12%   270M        ▁▂▂▂▂▂       6.2%   8810  ⠹ working   4m  Antigravity  Port the tile cache…   │ 
- │  10m  ▲  Claude       opus-5.5·high    Audit renderer parity       started     │ │   2.1%  ━━━━━━   5%   290M       ▁▂▁▁▂▁▁       4.0%   5520  ◆ waiting  12m  Claude       sdk-docs-6f · SDK      │ 
+ │   4m  ▲  Claude       haiku-5.5·low    scan fixtures               started     │ │    CPU   MEM↓    MEM SHARE    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                │ 
+ │   5m  ▲  Codex        gpt-6.1-sol·med  Map endpoints               started     │ │  23.4%   412M  ━━━━━━  13%  ▂▂▃▆▅▄▆█▆▅▄▅      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code      │ 
+ │   7m  ▲  Codex        gpt-6.1-sol·med  Release checklist           started     │ │   0.0%   380M  ━━━━━━  12%  ▁▁▁▁▁▁▁▁▁▁▁▁       0.0%   3812  ○ idle     12h  Claude       dev-72 · CLI           │ 
+ │   9m  ▼  Antigravity                   Draft the tile format notes   ended     │ │   1.2%   340M  ━━━━━━  11%         ▁▁▂▁▁       3.9%   7700  ❯ shell     3m  Codex        3 threads              │ 
+ │  10m  ▲  Claude       opus-5.5·high    Audit renderer parity       started     │ │   2.1%   290M  ━━━━━━   9%       ▁▂▁▁▂▁▁       4.0%   5520  ◆ waiting  12m  Claude       sdk-docs-6f · SDK      │ 
  ╰────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    ↑↓  select    w  waiting    /  filter    p e r h c  panes    E  events    s  settings    ?  help                                                          C 2 coverage gaps · scan 38 ms  

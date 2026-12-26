@@ -1,40 +1,40 @@
   ◆    agents 12    working 7    waiting 2    shell 1    failed 1    idle 3    suspended 1    subagents 5    │    cpu 38.6%    mem 2.5G             ● 08:30:00  
 ╭ RESOURCES ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G · agents idle over 1h: 1 host, 380M                                                                          │
-│   CPU↓        CPU SHARE    MEM    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                                                         │
+│    CPU   MEM↓        MEM SHARE    RECENT CPU   PEAK CPU    PID  AGENTS          PROVIDER     PROCESS                                                         │
 │                                    ▄▁ ▃█▅▂ ▂                                                                                                                 │
-│  23.4%  ━━━━━━━━━━  61%   412M  ▂▄▆█████████      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout         │
+│  23.4%   412M  ━━━━━━━━━━  13%  ▂▄▆█████████      40.0%  41230  ⠹ working  26m  Claude       ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout         │
 │                                                                                                                                                              │
-│   6.8%  ━━━━━━━━━━  18%   220M       ▂▃▄▃▄▄▄       9.0%   7801  ⠹ working   9m  Codex        API documentation · T3 Code · ~/Dev/api docs/openapi            │
+│   0.0%   380M  ━━━━━━━━━━  12%  ▁▁▁▁▁▁▁▁▁▁▁▁       0.0%   3812  ○ idle     12h  Claude       dev-72 · CLI · ~/Dev                                            │
 │                                                                                                                                                              │
-│   4.6%  ━━━━━━━━━━  12%   270M        ▁▂▃▃▃▃       6.2%   8810  ⠹ working   4m  Antigravity  Port the tile cache to Rust · T3 Code · atlas rust-tile-cache   │
-│                                                                                                                                                              │
-│   2.1%  ━━━━━━━━━━   5%   290M       ▁▃▂▂▂▁▂       4.0%   5520  ◆ waiting  12m  Claude       sdk-docs-6f · SDK · ~/Dev/Bookstore/docs/sdk/reference main     │
-│                                                                                                                                                              │
-│   1.2%  ━━━━━━━━━━   3%   340M         ▁▂▂▁▁       3.9%   7700  ❯ shell     3m  Codex        3 threads · shared host                                         │
+│   1.2%   340M  ━━━━━━━━━━  11%         ▁▂▂▁▁       3.9%   7700  ❯ shell     3m  Codex        3 threads · shared host                                         │
 │                                                               ↳ ❯ shell     3m  Release checklist                                                            │
 │                                                               ↳ ? unknown       Old migration plan                                                           │
 │                                                               ↳ ○ idle      3h  Debug Bluetooth pairing                                                      │
 │                                                                                                                                                              │
-│   0.4%  ━━━━━━━━━━   1%   170M           ▁▁▁       1.0%   9001  ✗ failed   50m  Codex        Garden planner · CLI · ~/Projects/garden main                   │
+│   2.1%   290M  ━━━━━━━━━━   9%       ▁▃▂▂▂▁▂       4.0%   5520  ◆ waiting  12m  Claude       sdk-docs-6f · SDK · ~/Dev/Bookstore/docs/sdk/reference main     │
 │                                                                                                                                                              │
-│   0.1%  ━━━━━━━━━━  <1%   210M            ▁▁       0.1%   6001  ◆ waiting  28m  Claude       dev-72 · CLI · ~/Dev                                            │
+│   4.6%   270M  ━━━━━━━━━━   8%        ▁▂▃▃▃▃       6.2%   8810  ⠹ working   4m  Antigravity  Port the tile cache to Rust · T3 Code · atlas rust-tile-cache   │
 │                                                                                                                                                              │
-│   0.0%  ━━━━━━━━━━   0%   380M  ▁▁▁▁▁▁▁▁▁▁▁▁       0.0%   3812  ○ idle     12h  Claude       dev-72 · CLI · ~/Dev                                            │
-│   0.0%  ━━━━━━━━━━   0%   260M             —          —   7802                  Codex        helper · Codex app server · VS Code · no loaded threads         │
-│   0.0%  ━━━━━━━━━━   0%   188M             —          —   4420                  Claude       helper · Claude CLI · no prompt seen, sdk-cli session           │
+│   0.0%   260M  ━━━━━━━━━━   8%          ▁▄▁▁       8.5%   7802                  Codex        helper · Codex app server · VS Code · no loaded threads         │
 │                                                                                                                                                              │
-│   0.0%  ━━━━━━━━━━   0%   160M          ▁▁▁▁       0.3%   8420  ○ idle      6m  Antigravity  Fix the flaky upload test · CLI · uploader fix/flaky-upload     │
+│   6.8%   220M  ━━━━━━━━━━   7%       ▂▃▄▃▄▄▄       9.0%   7801  ⠹ working   9m  Codex        API documentation · T3 Code · ~/Dev/api docs/openapi            │
 │                                                                                                                                                              │
-│   0.0%  ━━━━━━━━━━   0%   150M           ▁▁▁       0.4%   5120  ‖ suspended     Claude       notes · CLI · ~/notes                                           │
-│   0.0%  ━━━━━━━━━━   0%    96M             —          —   4410                  Claude       helper · Claude CLI · no session registration                   │
-│   0.0%  ━━━━━━━━━━   0%    52M             —          —   7740                  Codex        helper · Codex node launcher                                    │
-│   0.0%  ━━━━━━━━━━   0%    24M             —          —   7690                  Codex        helper · Codex daemon supervisor                                │
+│   0.1%   210M  ━━━━━━━━━━   7%            ▁▁       0.1%   6001  ◆ waiting  28m  Claude       dev-72 · CLI · ~/Dev                                            │
 │                                                                                                                                                              │
+│   0.0%   188M  ━━━━━━━━━━   6%          ▁▁▁▁       0.0%   4420                  Claude       helper · Claude CLI · no prompt seen, sdk-cli session           │
 │                                                                                                                                                              │
+│   0.4%   170M  ━━━━━━━━━━   5%           ▁▁▁       1.0%   9001  ✗ failed   50m  Codex        Garden planner · CLI · ~/Projects/garden main                   │
 │                                                                                                                                                              │
+│   0.0%   160M  ━━━━━━━━━━   5%          ▁▁▁▁       0.3%   8420  ○ idle      6m  Antigravity  Fix the flaky upload test · CLI · uploader fix/flaky-upload     │
 │                                                                                                                                                              │
+│   0.0%   150M  ━━━━━━━━━━   5%           ▁▁▁       0.4%   5120  ‖ suspended     Claude       notes · CLI · ~/notes                                           │
 │                                                                                                                                                              │
+│   0.0%    96M  ━━━━━━━━━━   3%          ▁▁▁▁       0.0%   4410                  Claude       helper · Claude CLI · no session registration                   │
+│                                                                                                                                                              │
+│   0.0%    52M  ━━━━━━━━━━   2%          ▁▁▁▁       0.0%   7740                  Codex        helper · Codex node launcher                                    │
+│                                                                                                                                                              │
+│   0.0%    24M  ━━━━━━━━━━   1%          ▁▁▁▁       0.0%   7690                  Codex        helper · Codex daemon supervisor                                │
 │                                                                                                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-   q  quit    ↑↓  pick    PgUp PgDn  page    Esc  back    Tab  by MEM    ?  help                                                ◐ 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  pick    PgUp PgDn  page    Esc  back    Tab  by CPU    ?  help                                                ◐ 2 coverage gaps · scan 38 ms  

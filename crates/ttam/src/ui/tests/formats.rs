@@ -762,7 +762,7 @@ fn worktrees_of_a_repository_read_apart_at_every_width() {
         for (open, heading, column, next) in [
             (None, "STATE  ", "PROJECT", Some("MODEL")),
             (Some('W'), "TIME↓", "PROJECT", None),
-            (Some('R'), "CPU↓", "PROCESS", None),
+            (Some('R'), "MEM↓", "PROCESS", None),
         ] {
             let mut state = UiState::without_timeline();
             state.shown.events = false;

@@ -185,7 +185,7 @@ pub(super) fn projects_and_resources(out: &mut Vec<Scenario>, demo: &Snapshot) {
         );
     }
     out.push(
-        Scenario::new("dark-100x24-resources-mem", demo.clone(), 100, 24)
+        Scenario::new("dark-100x24-resources-cpu", demo.clone(), 100, 24)
             .with(vec![Step::Key(Char('R')), Step::Key(Tab)])
             .review(),
     );

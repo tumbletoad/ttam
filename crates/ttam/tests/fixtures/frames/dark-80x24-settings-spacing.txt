@@ -5,7 +5,7 @@
  │       Demo: changes apply to this session and are never saved.             │ 
  │                                                                            │ 
  │     panes.resources  true                                                  │ 
- │       RESOURCES, the processes using the most CPU.                         │ 
+ │       RESOURCES, processes by resident memory.                             │ 
  │     panes.helpers    false                                                 │ 
  │       HELPERS, the helper processes.                                       │ 
  │     panes.coverage   false                                                 │ 

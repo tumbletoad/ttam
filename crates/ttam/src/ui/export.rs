@@ -202,6 +202,7 @@ pub(super) fn without_cpu_rates(mut snapshot: Snapshot) -> Snapshot {
     }
     for helper in &mut snapshot.helpers {
         helper.cpu_percent = None;
+        helper.cpu_history.clear();
     }
     snapshot
 }
@@ -217,6 +218,7 @@ pub(super) fn with_small_resources(mut snapshot: Snapshot) -> Snapshot {
     }
     for helper in &mut snapshot.helpers {
         helper.cpu_percent = Some(0.0);
+        helper.cpu_history = vec![0.0, 0.0];
         helper.rss_bytes = 0;
     }
     snapshot

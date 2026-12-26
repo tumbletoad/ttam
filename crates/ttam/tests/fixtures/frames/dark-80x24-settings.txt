@@ -15,7 +15,7 @@
  │     panes.events     true                                                  │ 
  │       EVENTS, session starts and exits.                                    │ 
  │ ›   panes.resources  true                                                  │ 
- │       RESOURCES, the processes using the most CPU.                         │ 
+ │       RESOURCES, processes by resident memory.                             │ 
  │   ● panes.helpers    true                                                  │ 
  │       default: false                                                       │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 

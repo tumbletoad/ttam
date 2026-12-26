@@ -118,9 +118,11 @@ for (const at of CELLS.cases) {
   test(`a host lists every agent on that process and links only direct matches: ${at.name}`, () => {
     const { pane, setup, snapshot } = paneOf(at);
     const list = (/** @type {string | null} */ key) => resourcesPane(pane.table, setup.home, at.now_ms, "cpu", true, key);
-    for (const { key, host } of list(null)?.rows ?? []) {
+    for (const { key, host, row_id } of list(null)?.rows ?? []) {
       const expected = snapshot.agents.filter((agent) => keyOf(agent.owner) === key);
-      if (expected.length === 0) {
+      const matches = expected.map((a) => a.row_id).filter((id) => pane.rows.some((r) => r.kind === "agent" && r.found && r.row_id === id));
+      if (expected.length <= 1) {
+        assert.equal(row_id, matches[0] ?? null);
         assert.equal(host, null);
         continue;
       }
@@ -128,7 +130,6 @@ for (const at of CELLS.cases) {
       const agents = list(key);
       assert.equal(agents?.showing?.key, key);
       assert.equal(agents.rows.length, expected.length);
-      const matches = expected.map((a) => a.row_id).filter((id) => pane.rows.some((r) => r.kind === "agent" && r.found && r.row_id === id));
       assert.deepEqual(agents.rows.flatMap(({ row_id }) => row_id ?? []).sort(), matches.sort());
     }
   });

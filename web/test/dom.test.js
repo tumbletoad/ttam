@@ -1400,5 +1400,5 @@ test("RESOURCES names its columns, says which one sorts it, and keeps the lines 
   assert.deepEqual(at.resources.children[2]?.children.slice(0, 3).map((cell) => cell.textContent), ["0.0%", "380M", "━━━━━━━━━━  12%"]);
   ended = true;
   show(START_MS, 4, NOTHING, new Set(), { resources: "mem" });
-  assert.deepEqual(heads()?.map(([label]) => label), ["CPU", "MEM↓", "MEM SHARE", "PID", "PROVIDER", "PROCESS"]);
+  assert.deepEqual(heads()?.map(([label]) => label), ["CPU", "MEM↓", "MEM SHARE", "RECENT CPU", "PEAK CPU", "PID", "PROVIDER", "PROCESS"]);
 });

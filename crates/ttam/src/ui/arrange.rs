@@ -205,7 +205,7 @@ impl CardRow {
         if self.columns.len() == 2
             && let Some(i) = processes
         {
-            // Aim for 7/12, keeping room for CPU SHARE on laptop screens
+            // Aim for 7/12, keeping room for MEM SHARE on laptop screens
             // without taking more than 5/8 from the other card.
             let cells = u32::from(free);
             let width = (cells * 7)

@@ -105,6 +105,8 @@ pub struct Helper {
     pub cpu_percent: Option<f32>,
     #[serde(with = "crate::wire::safe")]
     pub rss_bytes: u64,
+    /// Known rates since the latest gap, oldest first.
+    pub cpu_history: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Serialize)]

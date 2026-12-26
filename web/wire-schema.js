@@ -690,7 +690,8 @@ export const documents = {
           "detail",
           "provider",
           "cpu_percent",
-          "rss_bytes"
+          "rss_bytes",
+          "cpu_history"
         ],
         "properties": {
           "owner": {
@@ -717,7 +718,17 @@ export const documents = {
           },
           "rss_bytes": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v9.schema.json#/$defs/SafeUInt"
+          },
+          "cpu_history": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v9.schema.json#/$defs/CpuHistory"
           }
+        }
+      },
+      "CpuHistory": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "minimum": 0
         }
       },
       "ResourceUsage": {
@@ -739,11 +750,7 @@ export const documents = {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v9.schema.json#/$defs/SafeUInt"
           },
           "cpu_history": {
-            "type": "array",
-            "items": {
-              "type": "number",
-              "minimum": 0
-            }
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v9.schema.json#/$defs/CpuHistory"
           }
         }
       },
@@ -1628,6 +1635,7 @@ export const refs = {
   "Agent": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v9.schema.json#/$defs/Agent",
   "EndedSession": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v9.schema.json#/$defs/EndedSession",
   "Helper": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v9.schema.json#/$defs/Helper",
+  "CpuHistory": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v9.schema.json#/$defs/CpuHistory",
   "ResourceUsage": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v9.schema.json#/$defs/ResourceUsage",
   "Diagnostic": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v9.schema.json#/$defs/Diagnostic",
   "Event": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v9.schema.json#/$defs/Event",

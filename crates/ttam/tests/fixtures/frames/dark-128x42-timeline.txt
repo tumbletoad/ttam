@@ -34,9 +34,9 @@
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ EVENTS ──────────────────────────────────────────╮ ╭ RESOURCES ────────────────────────────────────────────────────────────╮ 
  │   3m ▲ Review the cache eviction started         │ │ all 3 hosts + 5 helpers · CPU 31.4% · MEM 1.6G     R open  1–3 of 8 ↓ │ 
- │   4m ▲ Claude · scan fixtures started            │ │   CPU↓ CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROCESS           │ 
- │   5m ▲ Codex · Map endpoints started             │ │  23.4% ━━━━  75%  412M ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui           │ 
- │   7m ▲ Codex · Release checklist started         │ │   6.8% ━━━━  22%  220M      ▁▂▃▂▂▂▂      9.0%  7801 API documentati…  │ 
- │   9m ▼ Draft the tile format notes ended         │ │   1.2% ━━━━   4%  340M        ▁▁▂▁▁      3.9%  7700 2 threads         │ 
+ │   4m ▲ Claude · scan fixtures started            │ │    CPU  MEM↓ MEM SHARE   RECENT CPU  PEAK CPU   PID PROCESS           │ 
+ │   5m ▲ Codex · Map endpoints started             │ │  23.4%  412M ━━━━  26% ▂▂▃▆▅▄▆█▆▅▄▅     40.0% 41230 ttam-ui           │ 
+ │   7m ▲ Codex · Release checklist started         │ │   1.2%  340M ━━━━  21%        ▁▁▂▁▁      3.9%  7700 2 threads         │ 
+ │   9m ▼ Draft the tile format notes ended         │ │   0.0%  260M ━━━━  16%         ▁▂▁▁      8.5%  7802 helper · Codex…   │ 
  ╰──────────────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────╯ 
   q quit  ↑↓ select  / filter  Esc clear  Enter open  x kill  p e r h c panes  E events  s settings  ? help           C 2 gaps  

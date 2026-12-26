@@ -35,9 +35,10 @@ pub(super) const AGENTS: usize = 14;
 /// Hosts whose agents have been idle for this long are added up in the title.
 const LONG_IDLE_MS: u64 = 3_600_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Order {
     Cpu,
+    #[default]
     Memory,
 }
 
@@ -161,10 +162,12 @@ impl Process<'_> {
     }
 
     fn history(&self) -> &[f32] {
-        let Source::Host(Host { usage: Some(r), .. }) = self.source else {
-            return &[];
+        let history = match self.source {
+            Source::Host(Host { usage: Some(r), .. }) => &r.cpu_history,
+            Source::Host(_) => return &[],
+            Source::Helper(h) => &h.cpu_history,
         };
-        &r.cpu_history[r.cpu_history.len().saturating_sub(READINGS)..]
+        &history[history.len().saturating_sub(READINGS)..]
     }
 
     fn name(&self, width: usize, table: &Table, ctx: &ViewContext) -> Vec<Seg> {
@@ -263,14 +266,16 @@ fn rank(rows: &mut [Process<'_>], order: Order) {
     // Known zero outranks a missing rate. Break ties deterministically
     // even when a new collection lists the processes in another order.
     rows.sort_unstable_by(|a, b| {
-        let cmp = |by: Order| {
-            by.amount(b)
-                .unwrap_or(-1.0)
-                .total_cmp(&by.amount(a).unwrap_or(-1.0))
-        };
-        cmp(order)
-            .then_with(|| cmp(order.other()))
-            .then(a.key.cmp(&b.key))
+        let memory = b.memory.cmp(&a.memory);
+        match order {
+            Order::Cpu => b
+                .cpu
+                .partial_cmp(&a.cpu)
+                .unwrap_or(Ordering::Equal)
+                .then(memory),
+            Order::Memory => memory,
+        }
+        .then(a.key.cmp(&b.key))
     });
 }
 
@@ -350,8 +355,8 @@ impl Table {
         let pid = take(pid, 10, true);
         let hosts = rows.iter().any(|row| matches!(row.source, Source::Host(_)));
         let mut share = take(5, 9, true);
-        let recent = if hosts { take(READINGS, 10, true) } else { 0 };
-        let peak = if hosts { take(9, 12, true) } else { 0 };
+        let recent = take(READINGS, 10, true);
+        let peak = take(9, 12, true);
         // Reserve the share bar before spending space on secondary labels.
         if share > 0 {
             share += take(4, 15, false);
@@ -617,14 +622,22 @@ impl Cursor {
 
     pub(super) fn can_open(&self, view: &View<'_>) -> bool {
         !self.inside()
-            && self
-                .host(view)
-                .is_some_and(|key| view.s.agents.iter().any(|a| a.owner == key))
+            && self.host(view).is_some_and(|key| {
+                view.s
+                    .agents
+                    .iter()
+                    .filter(|a| a.owner == key)
+                    .nth(1)
+                    .is_some()
+            })
     }
 
-    pub(super) fn agent(&self, view: &View<'_>) -> Option<&str> {
+    pub(super) fn agent<'a>(&'a self, view: &View<'a>) -> Option<&'a str> {
         let key = self.host(view)?;
-        let id = self.agents.as_ref()?.picked.as_deref()?;
+        let id = match &self.agents {
+            Some(agents) => agents.picked.as_deref()?,
+            None => view.s.agents.iter().find(|a| a.owner == key)?.id.as_str(),
+        };
         // A refresh may have moved the row onto another process or
         // left it visible only as the parent of a filter match.
         view.selectable_agents()
@@ -829,7 +842,7 @@ pub(super) fn draw_card(
 ) {
     let t = ctx.theme;
     let focus = state.panel.resource_order();
-    let order = focus.unwrap_or(Order::Cpu);
+    let order = focus.unwrap_or_default();
     let show_key = state.on_dashboard();
     let cursor = &mut state.resources;
     if focus.is_none() {

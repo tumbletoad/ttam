@@ -33,8 +33,8 @@
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ EVENTS ───────────────────────────────────────────────────────╮ ╭ RESOURCES ───────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity  Review the cache eviction started       │ │ all 10 hosts + 5 helpers · CPU — · MEM 3.1G                          R open  1–2 of 15 ↓ │ 
- │   4m  ▲  Claude       scan fixtures             started       │ │   CPU↓   CPU SHARE   MEM   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                │ 
- │   5m  ▲  Codex        Map endpoints             started       │ │      —           —  412M            —         — 41230 Claude      ttam-ui · T3 Code      │ 
- │   7m  ▲  Codex        Release checklist         started       │ │      —           —  380M            —         —  3812 Claude      dev-72 · CLI           │ 
+ │   4m  ▲  Claude       scan fixtures             started       │ │    CPU  MEM↓   MEM SHARE   RECENT CPU  PEAK CPU   PID PROVIDER    PROCESS                │ 
+ │   5m  ▲  Codex        Map endpoints             started       │ │      —  412M ━━━━━━  13%            —         — 41230 Claude      ttam-ui · T3 Code      │ 
+ │   7m  ▲  Codex        Release checklist         started       │ │      —  380M ━━━━━━  12%            —         —  3812 Claude      dev-72 · CLI           │ 
  ╰───────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    ↑↓  select    w  waiting    /  filter    p e r h c  panes    E  events    s  settings    ?  help                  C 2 coverage gaps · scan 38 ms  

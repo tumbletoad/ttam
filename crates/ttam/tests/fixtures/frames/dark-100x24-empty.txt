@@ -17,8 +17,8 @@
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ RESOURCES ─────────────────────────────────────────────────────────────────────────────────────╮ 
  │ 0 hosts, 5 helpers · CPU 0.0% · MEM 620M                                    R open  1–2 of 5 ↓ │ 
- │   CPU↓        CPU SHARE    MEM   PID  PROVIDER  PROCESS                                        │ 
- │   0.0%                —   260M  7802  Codex     helper · Codex app server · VS Code · no loa…  │ 
- │   0.0%                —   188M  4420  Claude    helper · Claude CLI · no prompt seen, sdk-cl…  │ 
+ │    CPU   MEM↓        MEM SHARE    RECENT CPU   PEAK CPU   PID  PROVIDER  PROCESS               │ 
+ │   0.0%   260M  ━━━━━━━━━━  42%          ▁▃▁▁       8.5%  7802  Codex     helper · Codex app…   │ 
+ │   0.0%   188M  ━━━━━━━━━━  30%          ▁▁▁▁       0.0%  4420  Claude    helper · Claude CLI   │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit   /  filter   p e r h c  panes   E  events   s  settings   ?  help                    ✓  

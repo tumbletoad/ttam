@@ -821,7 +821,12 @@
       "detail": null,
       "provider": "codex",
       "cpu_percent": 0.0,
-      "rss_bytes": 25165824
+      "rss_bytes": 25165824,
+      "cpu_history": [
+        0.0,
+        0.0,
+        0.0
+      ]
     },
     {
       "owner": {
@@ -832,7 +837,12 @@
       "detail": null,
       "provider": "cursor",
       "cpu_percent": 0.3,
-      "rss_bytes": 123731968
+      "rss_bytes": 123731968,
+      "cpu_history": [
+        0.3,
+        0.3,
+        0.3
+      ]
     },
     {
       "owner": {
@@ -843,7 +853,12 @@
       "detail": null,
       "provider": "cursor",
       "cpu_percent": 0.0,
-      "rss_bytes": 146800640
+      "rss_bytes": 146800640,
+      "cpu_history": [
+        0.0,
+        0.0,
+        0.0
+      ]
     },
     {
       "owner": {
@@ -854,7 +869,12 @@
       "detail": "no prompt seen, cli session",
       "provider": "claude",
       "cpu_percent": 0.0,
-      "rss_bytes": 199229440
+      "rss_bytes": 199229440,
+      "cpu_history": [
+        0.0,
+        0.0,
+        0.0
+      ]
     }
   ],
   "resources": [

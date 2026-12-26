@@ -13,7 +13,7 @@ import { blank, bytes, clean, cpuText, f32, lineOf, plural, seg, surfaceText, wh
 /** @typedef {import("./agents.js").Table} Table */
 /** What the list is sorted by. @typedef {"cpu" | "mem"} Order */
 /** @typedef {{ shown: Shown, lasted: number | null }} State `lasted` in ms, where that is known. */
-/** @typedef {{ state: State, agent: Agent | null }} Host `agent` is the first that no other agent of the process started. */
+/** @typedef {{ state: State, agent: Agent | null, single: number | null }} Host `agent` is the first that no other agent of the process started. */
 /** @typedef {{ owner: ProcessKey, cpu: number | null, mem: number, host: Host | null, helper: Helper | null, history: readonly number[] }} Process */
 /** @typedef {{ id: string, label: string, align: "left" | "right", sorts?: boolean }} Column Whether its heading sorts the list. */
 /** A list that its headings sort: `head` sums it up, also while it is closed and has no rows, and `whole` is the last cell where nothing is cut. Its optional `prefix` stands in for a hidden column. A `row_id` leads to a session in AGENTS. @typedef {{ title: Seg[], head: Seg[], order: string, columns: readonly Column[], rows: readonly { key: string, cells: Seg[][], whole: Seg[], prefix?: Seg | undefined, row_id?: string | null, host?: number | null }[] }} List */
@@ -25,7 +25,7 @@ const READINGS = 12;
 /** From the least to the busiest, and then one that waits for you. @type {readonly Shown[]} */
 const BUSY = ["idle", "failed", "suspended", "quiet", "unknown", "shell", "working", "waiting"];
 
-/** The columns from left to right. SHARE follows the one it is of. Only a host has recent uses and agents. @param {Order} order @param {boolean} hosts @returns {Column[]} */
+/** The columns from left to right. SHARE follows the one it is of. Only a host has agents. @param {Order} order @param {boolean} hosts @returns {Column[]} */
 export function columnsOf(order, hosts) {
   /** @param {string} id @param {string} label @returns {Column} */
   const right = (id, label) => ({ id, label, align: "right" });
@@ -33,7 +33,7 @@ export function columnsOf(order, hosts) {
   const [cpu, mem] = [{ ...right("cpu", "CPU"), sorts: true }, { ...right("mem", "MEM"), sorts: true }];
   return [
     ...(order === "cpu" ? [cpu, share, mem] : [cpu, mem, share]),
-    ...(hosts ? [right("recent", "RECENT CPU"), right("peak", "PEAK CPU")] : []),
+    right("recent", "RECENT CPU"), right("peak", "PEAK CPU"),
     right("pid", "PID"),
     ...(hosts ? [/** @type {const} */ ({ id: "agents", label: "AGENTS", align: "left" })] : []),
     { id: "app", label: "PROVIDER", align: "left" },
@@ -70,7 +70,7 @@ function processesOf(table, atMs) {
     const state = stateAt(table, index, atMs);
     const own = table.owned(index).kind === "in_parent" ? null : agent;
     const host = hosts.get(keyOf(agent.owner));
-    hosts.set(keyOf(agent.owner), host === undefined ? { state, agent: own } : { state: joined(host.state, state), agent: host.agent ?? own });
+    hosts.set(keyOf(agent.owner), host === undefined ? { state, agent: own, single: index } : { state: joined(host.state, state), agent: host.agent ?? own, single: null });
   });
   return [
     ...snapshot.resources.map((r) => ({
@@ -81,7 +81,7 @@ function processesOf(table, atMs) {
       helper: null,
       history: r.cpu_history,
     })),
-    ...snapshot.helpers.map((h) => ({ owner: h.owner, cpu: h.cpu_percent === null ? null : f32(h.cpu_percent), mem: h.rss_bytes, host: null, helper: h, history: [] })),
+    ...snapshot.helpers.map((h) => ({ owner: h.owner, cpu: h.cpu_percent === null ? null : f32(h.cpu_percent), mem: h.rss_bytes, host: null, helper: h, history: h.cpu_history })),
   ];
 }
 
@@ -169,7 +169,7 @@ function onHost(table, key, atMs, home) {
  * @param {string | null} [picked] The host whose agents to show.
  * @returns {(List & { showing: { key: string, name: Seg } | null }) | null}
  */
-export function resourcesPane(table, home, atMs, order = "cpu", open = true, picked = null) {
+export function resourcesPane(table, home, atMs, order = "mem", open = true, picked = null) {
   const processes = processesOf(table, atMs);
   if (processes.length === 0) return null;
   const columns = columnsOf(order, table.snapshot.resources.length > 0);
@@ -188,9 +188,8 @@ export function resourcesPane(table, home, atMs, order = "cpu", open = true, pic
     }
   }
   // A rate that is not known comes after a zero.
-  const [by, then] = order === "cpu" ? /** @type {const} */ (["cpu", "mem"]) : /** @type {const} */ (["mem", "cpu"]);
-  const ranked = processes.toSorted((a, b) => (b[by] ?? -1) - (a[by] ?? -1) || (b[then] ?? -1) - (a[then] ?? -1) || byProcess(a.owner, b.owner));
-  const total = processes.reduce((/** @type {number | null} */ sum, p) => (sum === null || p[by] === null ? null : sum + p[by]), 0);
+  const ranked = processes.toSorted((a, b) => (b[order] ?? -1) - (a[order] ?? -1) || b.mem - a.mem || byProcess(a.owner, b.owner));
+  const total = processes.reduce((/** @type {number | null} */ sum, p) => (sum === null || p[order] === null ? null : sum + p[order]), 0);
   const recentOf = (/** @type {Process} */ p) => p.history.slice(-READINGS).map(f32);
   const top = Math.max(25, ...processes.flatMap(recentOf));
   const rows = ranked.map((p) => {
@@ -201,7 +200,7 @@ export function resourcesPane(table, home, atMs, order = "cpu", open = true, pic
     /** @type {Record<string, Seg[]>} */
     const cells = {
       cpu: [seg(cpuText(p.cpu), p.cpu === null ? "shade" : cpuRole(p.cpu))],
-      share: shareSegs(p[by], total),
+      share: shareSegs(p[order], total),
       mem: [seg(bytes(p.mem), "soft")],
       recent: recent.length > 0 ? bars(recent, top, tone) : [seg("—", "shade")],
       peak: [seg(recent.length > 0 ? cpuText(Math.max(...recent)) : "—", "dim")],
@@ -210,7 +209,9 @@ export function resourcesPane(table, home, atMs, order = "cpu", open = true, pic
       app: [seg(provider === null ? "—" : providerOf(table.providers, provider).label, tone)],
       name,
     };
-    return { key: keyOf(p.owner), host: p.host ? p.owner.pid : null, cells: columns.map(({ id }) => cells[id] ?? []), whole };
+    const single = p.host?.single;
+    const row_id = single != null && table.found.has(single) ? p.host?.agent?.row_id ?? null : null;
+    return { key: keyOf(p.owner), host: single === null ? p.owner.pid : null, row_id, cells: columns.map(({ id }) => cells[id] ?? []), whole };
   });
   return { ...pane, rows };
 }

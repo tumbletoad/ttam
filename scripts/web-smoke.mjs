@@ -1676,7 +1676,7 @@ async function changed(tab, dir) {
       id: "resources",
       key: "R",
       sums: "all 10 hosts + 5 helpers · CPU ",
-      sort: "mem",
+      sort: "cpu",
       rows: 15,
       sizes: [
         [1440, 900, "cpu mem share recent peak pid agents app name", 21],
@@ -1745,6 +1745,7 @@ async function changed(tab, dir) {
       check((await evaluate(tab, folder)) === first, "All projects returns to the chosen folder");
       await click(tab, '#projects [data-order="waited"]');
     } else {
+      await click(tab, '#resources [data-order="mem"]');
       await press(tab, "ArrowDown");
       const host = "document.activeElement?.dataset.host";
       const first = await evaluate(tab, host);

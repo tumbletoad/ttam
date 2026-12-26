@@ -430,15 +430,21 @@
     },
     "Helper": {
       "type": "object",
-      "required": ["owner", "label", "detail", "provider", "cpu_percent", "rss_bytes"],
+      "required": ["owner", "label", "detail", "provider", "cpu_percent", "rss_bytes", "cpu_history"],
       "properties": {
         "owner": { "$ref": "#/$defs/ProcessKey" },
         "label": { "type": "string" },
         "detail": { "$ref": "#/$defs/NullableString" },
         "provider": { "anyOf": [{ "$ref": "#/$defs/Provider" }, { "type": "null" }] },
         "cpu_percent": { "$ref": "#/$defs/CpuPercent" },
-        "rss_bytes": { "$ref": "#/$defs/SafeUInt" }
+        "rss_bytes": { "$ref": "#/$defs/SafeUInt" },
+        "cpu_history": { "$ref": "#/$defs/CpuHistory" }
       }
+    },
+    "CpuHistory": {
+      "type": "array",
+      "items": { "type": "number", "minimum": 0 },
+      "description": "The known CPU percentages since the latest gap, oldest first. Empty while none is known."
     },
     "ResourceUsage": {
       "type": "object",
@@ -447,11 +453,7 @@
         "owner": { "$ref": "#/$defs/ProcessKey" },
         "cpu_percent": { "$ref": "#/$defs/CpuPercent" },
         "rss_bytes": { "$ref": "#/$defs/SafeUInt" },
-        "cpu_history": {
-          "type": "array",
-          "items": { "type": "number", "minimum": 0 },
-          "description": "The known CPU percentages since the latest gap, oldest first. Empty while none is known."
-        }
+        "cpu_history": { "$ref": "#/$defs/CpuHistory" }
       }
     },
     "Diagnostic": {
